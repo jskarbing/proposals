@@ -49,10 +49,11 @@ CustomColumns: list[Column] = [
 ]
 
 ''' Create CSV from logs '''
-def main(): 
-    # Find log path
-    all_logs = list_eval_logs()         # lists all eval logs in the directory
-    log_paths = [all_logs[0].name]      # pick the logs we want to include in the csv. currently chooses only the most recent log.
+def export_csv_from_logs(log_paths = [list_eval_logs()[0].name]): 
+
+    """ Args:
+            log_paths: list of log_paths for the logs that should populate the CSV. If not given, this defaults to a list containing only the most recent log.
+    """
 
     # Create dataframe
     df = samples_df(logs=log_paths, columns= CustomColumns + SampleAssistantMessage + SampleReasoning)
@@ -64,4 +65,4 @@ def main():
     df[df.columns].to_csv(f"outputs/{datetime.now().strftime("%Y-%m-%d_%H-%M-%S")}_inspect_outputs.csv", index=False)
 
 if __name__ == '__main__':
-    main()
+    export_csv_from_logs()
