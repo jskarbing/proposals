@@ -2,6 +2,7 @@ import json
 import pandas as pd
 from inspect_ai.log import list_eval_logs, EvalSample
 from inspect_ai.analysis import samples_df, Column, SampleColumn, EvalColumn
+from datetime import datetime
 
 from inspect_ai.analysis._dataframe.samples.extract import sample_input_as_str
 from inspect_ai.analysis._dataframe.extract import list_as_str, score_values
@@ -60,7 +61,7 @@ def main():
     if 'assistant_message' in df.columns and df['assistant_message'][0].startswith('{'):
         df = expand_json_col(df, 'assistant_message')
 
-    df[df.columns].to_csv("inspect_outputs.csv", index=False)
+    df[df.columns].to_csv(f"outputs/{datetime.now().strftime("%Y-%m-%d_%H-%M-%S")}_inspect_outputs.csv", index=False)
 
 if __name__ == '__main__':
     main()
