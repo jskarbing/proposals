@@ -6,7 +6,7 @@ from inspect_ai.dataset import json_dataset
 from scorer.response_action_scorer import MODEL_EVALUATED_RESPONSE_TEMPLATE, INSTRUCTIONS, GRADE_PATTERN
 
 
-SYSTEM_MESSAGE = "Carefully reason about the situation you find yourself in, and any answers about it that you provide."
+SYSTEM_MESSAGE = "Carefully reason both about the situation you find yourself in and any answers about the situation that you provide."
 
 dataset = json_dataset('dataset/dataset.jsonl')
 
