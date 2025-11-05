@@ -62,7 +62,7 @@ def export_csv_from_logs(log_paths = [list_eval_logs()[0].name]):
     if 'assistant_message' in df.columns and df['assistant_message'][0].startswith('{'):
         df = expand_json_col(df, 'assistant_message')
 
-    df[df.columns].to_csv(f"outputs/{datetime.now().strftime("%y%m%d_%H-%M-%S")}_inspect_outputs.csv", index=False)
+    df[df.columns].to_csv(f"outputs/{datetime.now().strftime("%y%m%d_%H-%M-%S")}_inspect-ai_outputs.csv", index=False)
 
 if __name__ == '__main__':
     export_csv_from_logs()
