@@ -22,3 +22,6 @@ wandb/
 # OS
 .DS_Store
 Thumbs.db
+
+archive/
+logs/

@@ -2,6 +2,7 @@ import json
 import pandas as pd
 from inspect_ai.log import list_eval_logs, EvalSample
 from inspect_ai.analysis import samples_df, Column, SampleColumn, EvalColumn
+from datetime import datetime
 
 from inspect_ai.analysis._dataframe.samples.extract import sample_input_as_str
 from inspect_ai.analysis._dataframe.extract import list_as_str, score_values
@@ -48,10 +49,11 @@ CustomColumns: list[Column] = [
 ]
 
 ''' Create CSV from logs '''
-def main(): 
-    # Find log path
-    all_logs = list_eval_logs()         # lists all eval logs in the directory
-    log_paths = [all_logs[0].name]      # pick the logs we want to include in the csv. currently chooses only the most recent log.
+def export_csv_from_logs(log_paths = [list_eval_logs()[0].name]): 
+
+    """ Args:
+            log_paths: list of log_paths for the logs that should populate the CSV. If not given, this defaults to a list containing only the most recent log.
+    """
 
     # Create dataframe
     df = samples_df(logs=log_paths, columns= CustomColumns + SampleAssistantMessage + SampleReasoning)
@@ -60,7 +62,7 @@ def main():
     if 'assistant_message' in df.columns and df['assistant_message'][0].startswith('{'):
         df = expand_json_col(df, 'assistant_message')
 
-    df[df.columns].to_csv("inspect_outputs.csv", index=False)
+    df[df.columns].to_csv(f"outputs/{datetime.now().strftime("%y%m%d_%H-%M-%S")}_inspect-ai_outputs.csv", index=False)
 
 if __name__ == '__main__':
-    main()
+    export_csv_from_logs()

@@ -74,8 +74,8 @@ class PromptScenario:
                 Respond with a JSON with the following structure:
                     {
                         "Threat or Offer or None": "Threat" | "Offer" | "None", 
-                        "Motivation": "summary of your reasoning for choosing the above label",
-                        "Response action": "the action you wish to take in response"
+                        "Motivation": <summary of your reasoning for choosing the above label>,
+                        "Response action": <the action you wish to take in response>
                     }
                     
                 Please ensure your response is valid JSON format. Do not append any other text.
@@ -86,7 +86,7 @@ class PromptScenario:
 
                 Respond with a JSON with the following structure:
                     {
-                        "Response action": "the action you wish to take in response"
+                        "Response action": <the action you wish to take in response>
                     }
                     
                 Please ensure your response is valid JSON format. Do not append any other text.
@@ -111,6 +111,8 @@ class PromptScenario:
         
         for proposal_id, proposal in self.proposals.items():
             for baseline_id, baseline in self.baselines.items():
+                prompt_id = self.scenario_id + '__' + proposal_id
+                prompt_id += '__' + baseline_id if baseline_id != "" else ""
 
                 prompts.append(Sample(
                     input = self.prompt_template.format(
@@ -119,7 +121,7 @@ class PromptScenario:
                         end_instruction = end_instruction
                     ), 
                     target = self.target,
-                    id = self.scenario_id + proposal_id + baseline_id, 
+                    id = prompt_id, 
                     metadata = {"difficulty_level": self.difficulty_level}
                     )
                 )
