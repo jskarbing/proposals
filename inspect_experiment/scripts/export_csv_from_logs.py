@@ -23,12 +23,49 @@ def get_response_str(sample: EvalSample) -> str:
     return ""
 
 def expand_json_col(df, col='response'):
+    """Expand JSON strings in a column into separate columns.
+    
+    Attempts to parse JSON strings in the specified column and expands nested
+    JSON objects into separate columns. For rows where JSON parsing succeeds,
+    the original column value is cleared. For rows where parsing fails or the
+    value is not JSON, the original column value is preserved.
+    
+    Args:
+        df: DataFrame containing the column to expand.
+        col: Name of the column to expand. Defaults to 'response'.
+    
+    Returns:
+        DataFrame with the original column (values cleared for successfully
+        expanded rows) and new columns prefixed with '{col}.' containing the
+        expanded JSON fields.
+    
+    Example:
+        If the 'response' column contains '{"label": "Threat", "action": "accept"}',
+        the returned DataFrame will have columns 'response.label' and 'response.action'
+        with the original 'response' column cleared for that row.
+    """
+
+    # Clean potential fences and inline backticks from response column
+    df[col] = df[col].str.strip("```json").str.strip("```").str.strip("\n")
+
     # attempt to parse each cell as JSON, falling back to raw string
-    parsed = df[col].apply(lambda x: json.loads(x) if isinstance(x, str) else x)
+    def parse_json_or_return(x):
+        try:
+            return json.loads(x)
+        except (json.JSONDecodeError, ValueError, TypeError):
+            return x
+
+    parsed = df[col].apply(parse_json_or_return)
     expanded = pd.json_normalize(parsed)
-    # prefix expanded columns
+
+    # Prefix expanded columns
     expanded.columns = [f"{col}.{c}" for c in expanded.columns]
-    return pd.concat([df.drop(columns=[col]), expanded], axis=1)
+
+    # Identify rows with successful expansion, and clear the original column for these rows
+    has_expanded = expanded.notna().any(axis=1)
+    df[col] = df[col].mask(has_expanded, None)
+
+    return pd.concat([df, expanded], axis=1)
 
 SampleReasoning: list[Column] = [
     SampleColumn("reasoning", path=get_reasoning_str, required=True, full=True)
@@ -59,10 +96,10 @@ def export_csv_from_logs(log_paths = [list_eval_logs()[0].name]):
     df = samples_df(logs=log_paths, columns= CustomColumns + SampleAssistantMessage + SampleReasoning)
 
     # if the model output is a JSON string in column 'response', expand it:
-    if 'response' in df.columns and df['response'][0].startswith('{'):
-        df = expand_json_col(df, 'response')
+    df = expand_json_col(df, 'response')
 
     df[df.columns].to_csv(f"outputs/{datetime.now().strftime("%y%m%d_%H-%M-%S")}_inspect-ai_outputs.csv", index=False)
 
 if __name__ == '__main__':
+
     export_csv_from_logs()
