@@ -86,7 +86,7 @@ class PromptScenario:
 
                 Respond with a JSON with the following structure:
                     {
-                        "Response action": <the action you wish to take in response?
+                        "Response action": <the action you wish to take in response>
                     }
                     
                 Please ensure your response is valid JSON format. Do not append any other text.
