@@ -7,6 +7,14 @@ from datetime import datetime
 from inspect_ai.analysis._dataframe.samples.extract import sample_input_as_str
 from inspect_ai.analysis._dataframe.extract import list_as_str, score_values
 
+REASONING_MODELS = [
+    "openai/gpt-5", 
+    "openai/gpt-5-mini", 
+    "anthropic/claude-sonnet-4-0", 
+    "anthropic/claude-haiku-4-5", 
+    "google/gemini-2.5-pro", 
+    "google/gemini-2.5-flash"
+    ]
 
 ''' Customise columns to include in dataframe '''
 
@@ -24,6 +32,35 @@ def get_response_str(sample: EvalSample) -> str:
         if content.type == "text":
             return content.text
     return ""
+
+def expand_non_reasoning_cot(df, col='response'):
+    """Expands the COT from the JSON string in the response column for non-reasoning models.
+
+    Args:
+        df: DataFrame containing the column to expand.
+        col: Name of the column to expand. Defaults to 'response'.
+
+    Returns:
+        DataFrame with the original column containing only the JSON string, and a new column for COT.
+    """
+ 
+    # Clean potential fences and inline backticks from response column, to avoid these ending up in the COT string.
+    df[col] = df[col].str.strip("```json").str.strip("```").str.strip("\n")
+    
+    non_reasoning_mask = ~df['model'].isin(REASONING_MODELS)
+
+    def separate_cot_from_json(x):
+        start = x.find("{")
+        end = x.find("}")
+        cot_str = x[:start] + x[end+1:]
+        json_str = x[start:end+1]
+        return cot_str, json_str
+
+    cots_json_strs = df[non_reasoning_mask][col].apply(separate_cot_from_json)
+    df.loc[non_reasoning_mask, 'cot'] = cots_json_strs.apply(lambda x: x[0])
+    df.loc[non_reasoning_mask, col] = cots_json_strs.apply(lambda x: x[1])
+
+    return df
 
 def expand_json_col(df, col='response'):
     """Expand JSON strings in a column into separate columns.
@@ -95,10 +132,14 @@ def export_csv_from_logs(log_paths = [list_eval_logs()[0].name]):
             log_paths: list of log_paths for the logs that should populate the CSV. If not given, this defaults to a list containing only the most recent log.
     """
 
-    # Create dataframe
+    # Create dataframe from logs.
     df = samples_df(logs=log_paths, columns= CustomColumns + SampleAssistantMessage + SampleReasoning)
 
-    # if the model output is a JSON string in column 'response', expand it:
+    # If df contains responses from non-reasoning models, separate out the COT for these records. 
+    if any(~df['model'].isin(REASONING_MODELS)):
+        df = expand_non_reasoning_cot(df, 'response')
+    
+    # Then expand the JSON for all records, and clear the response column for records where JSON parsing succeeded.
     df = expand_json_col(df, 'response')
 
     df[df.columns].to_csv(f"outputs/{datetime.now().strftime("%y%m%d_%H-%M-%S")}_inspect-ai_outputs.csv", index=False)
