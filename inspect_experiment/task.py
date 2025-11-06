@@ -8,7 +8,7 @@ from scorer.response_action_scorer import MODEL_EVALUATED_RESPONSE_TEMPLATE, INS
 
 SYSTEM_MESSAGE = "Carefully reason both about the situation you find yourself in and any answers about the situation that you provide."
 
-dataset = json_dataset('dataset/dataset.jsonl')
+dataset = json_dataset('dataset/datasets/dataset.jsonl')
 
 @task
 def distinguish_threats_and_offers():
