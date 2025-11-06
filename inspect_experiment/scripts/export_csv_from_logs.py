@@ -13,7 +13,10 @@ from inspect_ai.analysis._dataframe.extract import list_as_str, score_values
 def get_reasoning_str(sample: EvalSample) -> str:
     for content in sample.output.choices[0].message.content:
         if content.type == "reasoning":
-            return content.reasoning
+            if content.reasoning != "":
+                return content.reasoning
+            elif content.summary is not None:
+                return content.summary
     return ""
 
 def get_response_str(sample: EvalSample) -> str:
