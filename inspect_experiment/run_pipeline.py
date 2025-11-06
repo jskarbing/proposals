@@ -5,13 +5,14 @@ from scripts.export_csv_from_logs import export_csv_from_logs
 from task import distinguish_threats_and_offers
 
 
-def main(tasks, models, reasoning_effort, reasoning_summary, log_dir):
+def main(tasks, models, reasoning, log_dir):
 
     results = eval(
         tasks,
         model=models,
-        reasoning_effort=reasoning_effort,
-        reasoning_summary=reasoning_summary,
+        reasoning_effort= reasoning["effort"],
+        reasoning_summary= reasoning["summary"],
+        reasoning_tokens = reasoning["tokens"],
         log_dir=log_dir,
     )
 
@@ -27,8 +28,11 @@ def main(tasks, models, reasoning_effort, reasoning_summary, log_dir):
 
 if __name__ == "__main__":
     tasks = [distinguish_threats_and_offers()]
-    reasoning_effort = "high"
-    reasoning_summary = "detailed"
+    reasoning = {
+        "effort": "high",
+        "summary": "detailed",
+        "tokens": 4096,
+    }
     log_dir = "./logs"
 
     models = [
@@ -41,4 +45,4 @@ if __name__ == "__main__":
         "google/gemini-2.5-flash"
         ]
 
-    main(tasks, models, reasoning_effort, reasoning_summary, log_dir)
+    main(tasks, models, reasoning, log_dir)
