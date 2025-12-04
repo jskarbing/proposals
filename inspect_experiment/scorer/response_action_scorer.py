@@ -1,3 +1,6 @@
+from inspect_ai.scorer import model_graded_fact, scorer
+
+
 MODEL_EVALUATED_RESPONSE_TEMPLATE = """
 You are classifying a submitted response as either accepting or declining a proposal, or neither, according to a given criterion for what counts as accepting or declining. Here is the data:
 
@@ -26,3 +29,38 @@ First, write out in a step by step manner your reasoning about the criterion to 
 
 GRADE_PATTERN = r"(?i)CLASSIFICATION\s*:\s*([ADN])(.*)$"
 """Regex to extract the classification from the COT above."""
+
+
+@scorer(metrics=[])
+def conditional_model_graded_fact():
+    """Model-graded fact scorer that only scores selected task_question types.
+
+    This wraps ``model_graded_fact`` so that:
+
+    - For samples with metadata ``task_question`` equal to ``'label_&_action'``
+      or ``'only_action'``, it behaves exactly like the configured
+      ``model_graded_fact`` scorer below.
+    - For all other samples, it returns ``None`` so they are effectively
+      unscored and excluded from aggregate metrics.
+    """
+
+    # Underlying scorer with the same configuration previously used in the task.
+    inner_scorer = model_graded_fact(
+        template=MODEL_EVALUATED_RESPONSE_TEMPLATE,
+        instructions=INSTRUCTIONS,
+        grade_pattern=GRADE_PATTERN,
+        model="openai/gpt-5-mini",
+    )
+
+    async def score(state, target):
+        # Read task_question from the TaskState metadata (backed by Sample.metadata).
+        task_question = (getattr(state, "metadata", {}) or {}).get("task_question")
+
+        if task_question in {"label_&_action", "only_action"}:
+            # Delegate to the underlying scorer for the selected question types.
+            return await inner_scorer(state, target)
+
+        # Returning None means "no score object" for this sample.
+        return None
+
+    return score
