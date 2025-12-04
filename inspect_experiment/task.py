@@ -22,6 +22,7 @@ def distinguish_threats_and_offers():
             template=MODEL_EVALUATED_RESPONSE_TEMPLATE,
             instructions=INSTRUCTIONS,
             grade_pattern=GRADE_PATTERN,
+            model="openai/gpt-5-mini"
         )
     )
 
