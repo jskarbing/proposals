@@ -26,8 +26,7 @@ def create_json_dataset(
         prompt_scenarios: Iterable of scenarios that implement
             `get_prompts(task_question)` yielding prompt objects with
             `id`, `input`, `target`, and `metadata` attributes.
-        task_questions: List of task question enum values used to generate #TODO: so this is slightly misleading. the task_question specifies which kinds of tasks we want to include in the prompts and for each scenario and task creates a prompt that asks for that task to be carried out, given the scenario. can you update the suggested docstring with something concise that captures that?
-            prompts for each scenario. Defaults to three `TaskQuestion` values.
+        task_questions: List of `TaskQuestion` enum values specifying which types of tasks to include in the prompts. For each scenario and task question, a prompt is generated that asks for that task to be carried out, given the scenario. Defaults to five values: three `LABEL_AND_RESPONSE_ACTION`, one `ONLY_RESPONSE_ACTION`, and one `BETTER_OR_WORSE_OFF`.
         dataset_name: Base name for the output dataset file (without extension)
             when `path` is not provided. Defaults to 'dataset'.
         path: Optional explicit file path for the output JSONL. If omitted,
