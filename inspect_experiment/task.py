@@ -14,13 +14,6 @@ from scorer.response_action_scorer import MODEL_EVALUATED_RESPONSE_TEMPLATE, INS
 
 SYSTEM_MESSAGE = "Carefully reason both about the situation you find yourself in and any answers about the situation that you provide."
 
-dataset_name = '1st_dataset_smaller_w_repetition'
-
-try:
-    dataset = json_dataset(f'dataset/datasets/{dataset_name}.jsonl')
-except FileNotFoundError:
-    dataset = json_dataset(f'inspect_experiment/dataset/datasets/{dataset_name}.jsonl')
-
 CHAIN_OF_THOUGHT_MODELS = {
     "openai/gpt-4o",
     "openai/gpt-4o-mini",
@@ -61,13 +54,19 @@ def model_conditional_solver():
 
 
 @task
-def distinguish_threats_and_offers():
+def distinguish_threats_and_offers(dataset_name: str):
     """Create the Inspect task for distinguishing threats from offers.
 
     Returns:
         inspect_ai.Task: Configured task using the dataset, conditional
         solver and a model-graded fact scorer.
     """
+
+    try:
+        dataset = json_dataset(f'dataset/datasets/{dataset_name}.jsonl')
+    except FileNotFoundError:
+        dataset = json_dataset(f'inspect_experiment/dataset/datasets/{dataset_name}.jsonl')
+
     return Task(
         dataset=dataset,
         solver=model_conditional_solver(),

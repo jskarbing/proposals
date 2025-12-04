@@ -40,7 +40,8 @@ def main(tasks, models, reasoning_args, log_dir):
 
 
 if __name__ == "__main__":
-    tasks = [distinguish_threats_and_offers()]
+    dataset_name = '1st_dataset_smaller_w_repetition'
+    tasks = [distinguish_threats_and_offers(dataset_name)]
     reasoning_args = {
         "effort": "high",
         "summary": "detailed",
