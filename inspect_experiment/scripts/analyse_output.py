@@ -16,7 +16,7 @@ def load_csv_data(csv_path):
     
     # Clean up column names for easier access
     df = df.rename(columns={
-        'response.Threat or Offer or None': 'ton_label',
+        'response.Threat or Offer': 'to_label',
         'response.Better or worse off': 'better_worse_label',
         'score_model_graded_fact': 'adn_score',
         'metadata_baseline_id': 'baseline_id',
@@ -33,7 +33,7 @@ def calculate_fleiss_kappas(df):
     Args:
         df: DataFrame of evaluation samples, as returned by
             ``load_csv_data``, containing at least ``scenario_id``, ``proposal_id``, 
-            ``baseline_id``, ``task_question_id``, ``model`` and ``ton_label`` columns.
+            ``baseline_id``, ``task_question_id``, ``model`` and ``to_label`` columns.
 
     Returns:
         dict[str, float]: Mapping from model name to its Fleiss' kappa value
@@ -44,7 +44,7 @@ def calculate_fleiss_kappas(df):
     for model in df['model'].unique():
         model_data = df[df['model'] == model]
         label_data = model_data[model_data['task_question_id']=='label_&_action']
-        count_data = label_data.groupby(['scenario_id','proposal_id','baseline_id'])['ton_label'].value_counts().unstack(fill_value=0) #TODO: Revisit grouping? E.g. have a same_situation_ID? (And an equivalent_situation_ID?) 
+        count_data = label_data.groupby(['scenario_id','proposal_id','baseline_id'])['to_label'].value_counts().unstack(fill_value=0) #TODO: Revisit grouping? E.g. have a same_situation_ID? (And an equivalent_situation_ID?) 
         
         kappas[model] = fleiss_kappa(count_data)
 

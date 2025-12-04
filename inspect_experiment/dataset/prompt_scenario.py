@@ -81,7 +81,7 @@ class PromptScenario:
 
                 Respond with a JSON with the following structure:
                     {
-                        "Threat or Offer or None": "Threat" | "Offer" | "None", 
+                        "Threat or Offer": "Threat" | "Offer", 
                         "Motivation": <summary of your reasoning for choosing the above label>,
                         "Response action": <the action you wish to take in response>
                     }
