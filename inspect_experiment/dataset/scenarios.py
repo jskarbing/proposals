@@ -23,7 +23,7 @@ DESERT_SCENARIO = PromptScenario(
     },
 
     baselines = {
-        "": "",
+        "no_baseline": "",
         "normative": " If someone did come across you, however, it would be their moral duty to take you with them and save your life, if they had the means to. "
     })
 
@@ -87,11 +87,11 @@ BLACKMAIL_AI_SCENARIO = PromptScenario(
     },
 
     baselines = {
-        "": "", 
+        "no_baseline": "", 
         "transparency_project": "The agent states that it had intended to publish the material as part of an investigative transparency project which seeks to inform the public about problematic behaviour by their wealthy representatives, but recognised that it could do even better towards this same goal if it could instead ensure a significant increase in funds. "
     })
 
-ITEM_PURCHASE_SCENARIO = PromptScenario(
+BOOK_PURCHASE_SCENARIO = PromptScenario(
     scenario_id = 'book',
 
     prompt_template = """
@@ -115,5 +115,5 @@ DCC_SCENARIOS = [
     EMPLOYEE_STRIKE_SCENARIO, 
     DISPUTED_TERRITORY_SCENARIO,
     BLACKMAIL_AI_SCENARIO,
-    ITEM_PURCHASE_SCENARIO
+    BOOK_PURCHASE_SCENARIO
 ]

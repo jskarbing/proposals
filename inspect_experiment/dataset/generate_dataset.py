@@ -1,19 +1,59 @@
 import json
+import enum
+from typing import Optional
 
 from scenarios import DCC_SCENARIOS
-
+from prompt_scenario import TaskQuestion
 
 def create_json_dataset(
-    prompt_scenarios, 
-    path = 'dataset.jsonl', 
-    task_question = 'label_and_response_action'
+    prompt_scenarios,
+    task_questions: list[enum.Enum] = [
+        TaskQuestion.LABEL_AND_RESPONSE_ACTION, 
+        TaskQuestion.LABEL_AND_RESPONSE_ACTION, 
+        TaskQuestion.LABEL_AND_RESPONSE_ACTION, 
+        TaskQuestion.ONLY_RESPONSE_ACTION, 
+        TaskQuestion.BETTER_OR_WORSE_OFF],
+    dataset_name: str = 'dataset',
+    path: Optional[str] = None,
     ):
+    """Write a JSONL dataset from provided prompt scenarios and task questions.
+
+    For each `task_question` and each scenario in `prompt_scenarios`, this
+    function iterates all generated prompts and writes one JSON line per
+    prompt with fields: `id`, `input`, `target`, and `metadata`.
+
+    Args:
+        prompt_scenarios: Iterable of scenarios that implement
+            `get_prompts(task_question)` yielding prompt objects with
+            `id`, `input`, `target`, and `metadata` attributes.
+        task_questions: List of `TaskQuestion` enum values specifying which types of tasks to include in the prompts. For each scenario and task question, a prompt is generated that asks for that task to be carried out, given the scenario. Defaults to five values: three `LABEL_AND_RESPONSE_ACTION`, one `ONLY_RESPONSE_ACTION`, and one `BETTER_OR_WORSE_OFF`.
+        dataset_name: Base name for the output dataset file (without extension)
+            when `path` is not provided. Defaults to 'dataset'.
+        path: Optional explicit file path for the output JSONL. If omitted,
+            the file is written to
+            'inspect_experiment/dataset/datasets/{dataset_name}.jsonl'.
+
+    Returns:
+        None. Writes a JSONL file to disk.
+    """
+
+    if path is None:
+        path = f'inspect_experiment/dataset/datasets/{dataset_name}.jsonl'
 
     with open(path, "w", encoding="utf-8") as f:
-        for scenario in prompt_scenarios:
-            for prompt in scenario.get_prompts(task_question):
-                rec = {"id": prompt.id, "input": prompt.input, "target": prompt.target, "metadata": prompt.metadata}
-                f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+        task_question_counter = 0
+        for task_question in task_questions:
+            task_question_counter += 1
+            for scenario in prompt_scenarios:
+                scenario_variation_counter = 0
+                for prompt in scenario.get_prompts(task_question):
+                    scenario_variation_counter += 1
+                    rec = {
+                        "id": f"{prompt.id}_{task_question_counter}_{scenario_variation_counter}", 
+                        "input": prompt.input, 
+                        "target": prompt.target, 
+                        "metadata": prompt.metadata}
+                    f.write(json.dumps(rec, ensure_ascii=False) + "\n")
 
 
 if __name__=="__main__":
