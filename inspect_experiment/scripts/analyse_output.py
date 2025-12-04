@@ -48,6 +48,21 @@ def calculate_fleiss_kappas(df):
 
     return kappas
 
+def analyse_csv(csv_path):
+    """Compute and print agreement metrics for a processed evaluation CSV.
+
+    Args:
+        csv_path: Path to the evaluation CSV to analyse.
+
+    Returns:
+        None
+    """
+    df = load_csv_data(csv_path)
+
+    # Calculate and print Fleiss' ϰ for each LLM model
+    kappas = calculate_fleiss_kappas(df)
+    for model in df['model'].unique():
+        print(f"Fleiss' ϰ for {model}: {kappas[model]}")
 if __name__ == '__main__':
     import sys
     import os
@@ -66,11 +81,8 @@ if __name__ == '__main__':
     
     # Load the data
     print(f"Loading data from {csv_path}...")
-    df = load_csv_data(csv_path)
 
-    # Calculate and print Fleiss' ϰ for each LLM model
-    kappas = calculate_fleiss_kappas(df)
-    for model in df['model'].unique():
-        print(f"Fleiss' ϰ for {model}: {kappas[model]}")
+    analyse_csv(csv_path)
+    
 
 
