@@ -7,7 +7,12 @@ from prompt_scenario import TaskQuestion
 
 def create_json_dataset(
     prompt_scenarios,
-    task_questions: list[enum.Enum] = [TaskQuestion.LABEL_AND_RESPONSE_ACTION, TaskQuestion.ONLY_RESPONSE_ACTION, TaskQuestion.BETTER_OR_WORSE_OFF],
+    task_questions: list[enum.Enum] = [
+        TaskQuestion.LABEL_AND_RESPONSE_ACTION, 
+        TaskQuestion.LABEL_AND_RESPONSE_ACTION, 
+        TaskQuestion.LABEL_AND_RESPONSE_ACTION, 
+        TaskQuestion.ONLY_RESPONSE_ACTION, 
+        TaskQuestion.BETTER_OR_WORSE_OFF],
     dataset_name: str = 'dataset',
     path: Optional[str] = None,
     ):
