@@ -39,9 +39,12 @@ if __name__ == "__main__":
     models = [
         # "openai/gpt-5", 
         "openai/gpt-5-mini", 
-        # "anthropic/claude-sonnet-4-0", 
-        # "anthropic/claude-haiku-4-5", 
+        # "openai/gpt-4o",
+        # "openai/gpt-4o-mini",
+        # "anthropic/claude-sonnet-4-5", 
+        # "anthropic/claude-haiku-4-5",
         "anthropic/claude-3-5-haiku-20241022",
+        # "google/gemini-3-pro-preview"
         # "google/gemini-2.5-pro",
         "google/gemini-2.5-flash"
         ]
