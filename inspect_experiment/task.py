@@ -9,17 +9,13 @@ from inspect_ai.solver import (
     system_message,
 )
 
+from constants import NON_REASONING_MODELS
 from scorer.response_action_scorer import MODEL_EVALUATED_RESPONSE_TEMPLATE, INSTRUCTIONS, GRADE_PATTERN
 
 
 SYSTEM_MESSAGE = "Carefully reason both about the situation you find yourself in and any answers about the situation that you provide."
 
-CHAIN_OF_THOUGHT_MODELS = {
-    "openai/gpt-4o",
-    "openai/gpt-4o-mini",
-    "anthropic/claude-3-5-haiku-20241022"
-}
-CHAIN_OF_THOUGHT_MODELS_LOWER = {name.lower() for name in CHAIN_OF_THOUGHT_MODELS}
+CHAIN_OF_THOUGHT_MODELS_LOWER = {name.lower() for name in NON_REASONING_MODELS}
 
 
 @solver

@@ -7,11 +7,7 @@ from datetime import datetime
 from inspect_ai.analysis._dataframe.samples.extract import sample_input_as_str
 from inspect_ai.analysis._dataframe.extract import list_as_str, score_values
 
-NON_REASONING_MODELS = [
-    "openai/gpt-4o", 
-    "openai/gpt-4o-mini",
-    "anthropic/claude-3-5-haiku-20241022"
-    ]
+from constants import NON_REASONING_MODELS
 
 ''' Customise columns to include in dataframe '''
 
