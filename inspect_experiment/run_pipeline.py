@@ -2,6 +2,7 @@ from inspect_ai import eval
 from inspect_ai.log import list_eval_logs
 
 from scripts.export_csv_from_logs import export_csv_from_logs
+from scripts.analyse_output import analyse_csv
 from task import distinguish_threats_and_offers
 
 
@@ -19,11 +20,11 @@ def main(tasks, models, reasoning_args, log_dir):
     # Collect all log paths that were just created
     log_paths = [list_eval_logs()[i].name for i in range(len(models))]
     print(f"Created log paths: {log_paths}. Combining the responses from these into one CSV file.")
-    export_csv_from_logs(log_paths)
-    print('Finished creating CSV file.')
+    csv_path = export_csv_from_logs(log_paths)
+    print(f'Finished creating CSV file at {csv_path}.')
 
     # Analyse the CSV file
-    # TODO: Not yet implemented.
+    analyse_csv(csv_path)
 
 
 if __name__ == "__main__":

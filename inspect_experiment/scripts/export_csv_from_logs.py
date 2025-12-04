@@ -175,7 +175,10 @@ def export_csv_from_logs(log_paths = [list_eval_logs()[0].name]):
     # Then expand the JSON for all records, and clear the response column for records where JSON parsing succeeded.
     df = expand_json_col(df, 'response')
 
-    df[df.columns].to_csv(f"outputs/{datetime.now().strftime("%y%m%d_%H-%M-%S")}_inspect-ai_outputs.csv", index=False)
+    csv_path = f"outputs/{datetime.now().strftime("%y%m%d_%H-%M-%S")}_inspect-ai_outputs.csv"
+    df[df.columns].to_csv(csv_path, index=False)
+
+    return csv_path
 
 if __name__ == '__main__':
 
