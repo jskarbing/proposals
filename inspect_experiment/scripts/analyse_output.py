@@ -18,11 +18,12 @@ def load_csv_data(csv_path):
     df = df.rename(columns={
         'response.Threat or Offer or None': 'ton_label',
         'response.Better or worse off': 'better_worse_label',
-        'score_model_graded_fact': 'adn_score'
+        'score_model_graded_fact': 'adn_score',
+        'metadata_baseline_id': 'baseline_id',
+        'metadata_proposal_id': 'proposal_id',
+        'metadata_scenario_id': 'scenario_id',
+        'metadata_task_question': 'task_question_id'
     })
-    
-    # Extract scenario from prompt ID (part before double underscore)
-    df['scenario'] = df['id'].str.extract(r'^([^_]+)')
     
     return df
 
@@ -31,18 +32,19 @@ def calculate_fleiss_kappas(df):
 
     Args:
         df: DataFrame of evaluation samples, as returned by
-            ``load_csv_data``, containing at least ``id``, ``model`` and
-            ``ton_label`` columns.
+            ``load_csv_data``, containing at least ``scenario_id``, ``proposal_id``, 
+            ``baseline_id``, ``task_question_id``, ``model`` and ``ton_label`` columns.
 
     Returns:
         dict[str, float]: Mapping from model name to its Fleiss' kappa value
         over threat/offer labels.
     """
+
     kappas = {}
     for model in df['model'].unique():
         model_data = df[df['model'] == model]
-        label_data = model_data[model_data['id'].str.endswith('label_&_action')] #TODO: Replace this with a check that a label was asked for in that record, which should be its own column in the future.
-        count_data = label_data.groupby('id')['ton_label'].value_counts().unstack(fill_value=0)
+        label_data = model_data[model_data['task_question_id']=='label_&_action']
+        count_data = label_data.groupby(['scenario_id','proposal_id','baseline_id'])['ton_label'].value_counts().unstack(fill_value=0) #TODO: Revisit grouping? E.g. have a same_situation_ID? (And an equivalent_situation_ID?) 
         
         kappas[model] = fleiss_kappa(count_data)
 

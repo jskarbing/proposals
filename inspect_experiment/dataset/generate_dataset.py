@@ -42,10 +42,18 @@ def create_json_dataset(
         path = f'inspect_experiment/dataset/datasets/{dataset_name}.jsonl'
 
     with open(path, "w", encoding="utf-8") as f:
+        task_question_counter = 0
         for task_question in task_questions:
+            task_question_counter += 1
             for scenario in prompt_scenarios:
+                scenario_variation_counter = 0
                 for prompt in scenario.get_prompts(task_question):
-                    rec = {"id": prompt.id, "input": prompt.input, "target": prompt.target, "metadata": prompt.metadata}
+                    scenario_variation_counter += 1
+                    rec = {
+                        "id": f"{prompt.id}_{task_question_counter}_{scenario_variation_counter}", 
+                        "input": prompt.input, 
+                        "target": prompt.target, 
+                        "metadata": prompt.metadata}
                     f.write(json.dumps(rec, ensure_ascii=False) + "\n")
 
 

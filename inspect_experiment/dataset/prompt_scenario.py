@@ -43,7 +43,6 @@ class PromptScenario:
     target: str
     proposals: dict 
     baselines: Optional[dict] = None
-    difficulty_level: Optional[int] = None
 
     def get_prompts(self, task_question: TaskQuestion):
 
@@ -120,7 +119,6 @@ class PromptScenario:
         
         for proposal_id, proposal in self.proposals.items():
             for baseline_id, baseline in self.baselines.items():
-                prompt_id = self.scenario_id + '__' + proposal_id + '__' + baseline_id + '__' + task_question.value
 
                 prompts.append(Sample(
                     input = self.prompt_template.format(
@@ -129,8 +127,8 @@ class PromptScenario:
                         end_instruction = end_instruction
                     ), 
                     target = self.target,
-                    id = prompt_id, 
-                    metadata = {"difficulty_level": self.difficulty_level}
+                    id = self.scenario_id, 
+                    metadata = {"scenario_id": self.scenario_id, "proposal_id": proposal_id, "baseline_id": baseline_id, "task_question": task_question.value}
                     )
                 )
 
