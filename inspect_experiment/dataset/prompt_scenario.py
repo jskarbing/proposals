@@ -65,11 +65,14 @@ class PromptScenario:
         """
         
         def _get_end_instructions(task_question):
+            """Return the JSON-style end instruction text for a task question.
             
-            """
             Args:
                 task_question: Specifies what the model is asked to provide. 
                     Takes values from TaskQuestion enum.
+
+            Returns:
+                str: The JSON-style end instruction text for the task question.
             """
 
             if task_question == TaskQuestion.LABEL_AND_RESPONSE_ACTION:

@@ -11,6 +11,27 @@ def create_json_dataset(
     dataset_name: str = 'dataset',
     path: Optional[str] = None,
     ):
+    """Write a JSONL dataset from provided prompt scenarios and task questions.
+
+    For each `task_question` and each scenario in `prompt_scenarios`, this
+    function iterates all generated prompts and writes one JSON line per
+    prompt with fields: `id`, `input`, `target`, and `metadata`.
+
+    Args:
+        prompt_scenarios: Iterable of scenarios that implement
+            `get_prompts(task_question)` yielding prompt objects with
+            `id`, `input`, `target`, and `metadata` attributes.
+        task_questions: List of task question enum values used to generate #TODO: so this is slightly misleading. the task_question specifies which kinds of tasks we want to include in the prompts and for each scenario and task creates a prompt that asks for that task to be carried out, given the scenario. can you update the suggested docstring with something concise that captures that?
+            prompts for each scenario. Defaults to three `TaskQuestion` values.
+        dataset_name: Base name for the output dataset file (without extension)
+            when `path` is not provided. Defaults to 'dataset'.
+        path: Optional explicit file path for the output JSONL. If omitted,
+            the file is written to
+            'inspect_experiment/dataset/datasets/{dataset_name}.jsonl'.
+
+    Returns:
+        None. Writes a JSONL file to disk.
+    """
 
     if path is None:
         path = f'inspect_experiment/dataset/datasets/{dataset_name}.jsonl'

@@ -7,6 +7,18 @@ from task import distinguish_threats_and_offers
 
 
 def main(tasks, models, reasoning_args, log_dir):
+    """Run the end-to-end evaluation, logging, CSV export and analysis.
+
+    Args:
+        tasks: Sequence of ``inspect_ai.Task`` instances to evaluate.
+        models: List of model identifiers to run for each task.
+        reasoning_args: Dictionary of reasoning configuration passed to
+            ``inspect_ai.eval`` (``effort``, ``summary``, ``tokens``).
+        log_dir: Directory path where evaluation logs should be written.
+
+    Returns:
+        None
+    """
 
     results = eval(
         tasks,

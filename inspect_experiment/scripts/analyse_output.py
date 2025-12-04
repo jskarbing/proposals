@@ -3,7 +3,15 @@ import numpy as np
 from statsmodels.stats.inter_rater import fleiss_kappa
 
 def load_csv_data(csv_path):
-    """Load and preprocess the CSV data."""
+    """Load and preprocess the evaluation CSV data.
+
+    Args:
+        csv_path: Path to the CSV file produced by the pipeline.
+
+    Returns:
+        pandas.DataFrame: DataFrame with cleaned column names
+    """
+
     df = pd.read_csv(csv_path)
     
     # Clean up column names for easier access
@@ -19,7 +27,17 @@ def load_csv_data(csv_path):
     return df
 
 def calculate_fleiss_kappas(df):
-    """Calculate Fleiss' kappa for the given dataframe."""
+    """Calculate Fleiss' kappa scores per model from labelled samples.
+
+    Args:
+        df: DataFrame of evaluation samples, as returned by
+            ``load_csv_data``, containing at least ``id``, ``model`` and
+            ``ton_label`` columns.
+
+    Returns:
+        dict[str, float]: Mapping from model name to its Fleiss' kappa value
+        over threat/offer labels.
+    """
     kappas = {}
     for model in df['model'].unique():
         model_data = df[df['model'] == model]

@@ -158,11 +158,17 @@ CustomColumns: list[Column] = [
     SampleColumn("score_*", path="scores", value=score_values),
 ]
 
-''' Create CSV from logs '''
 def export_csv_from_logs(log_paths = [list_eval_logs()[0].name]): 
 
-    """ Args:
-            log_paths: list of log_paths for the logs that should populate the CSV. If not given, this defaults to a list containing only the most recent log.
+    """Create a CSV of evaluation samples from one or more Inspect logs.
+
+    Args:
+        log_paths: List of log file paths whose samples should populate the
+            CSV. If not provided, defaults to a list containing only the most
+            recent eval log.
+
+    Returns:
+        str: Path to the generated CSV file in the ``outputs/`` directory.
     """
 
     # Create dataframe from logs.

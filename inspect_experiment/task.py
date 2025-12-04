@@ -31,7 +31,16 @@ CHAIN_OF_THOUGHT_MODELS_LOWER = {name.lower() for name in CHAIN_OF_THOUGHT_MODEL
 
 @solver
 def model_conditional_solver():
-    """Choose between standard and CoT prompting based on the evaluated model."""
+    """Return a solver that chooses standard vs. CoT prompting per model.
+
+    The returned async solver inspects the model name in the eval state and
+    routes requests through either a plain ``generate`` chain or a
+    chain-of-thought-augmented pipeline.
+
+    Returns:
+        Callable: An async solver function compatible with ``inspect_ai``
+        that can be passed into a ``Task``.
+    """
 
     async def solve(state, generate_fn):
         state_metadata = getattr(state, "metadata", {}) or {}
@@ -53,6 +62,12 @@ def model_conditional_solver():
 
 @task
 def distinguish_threats_and_offers():
+    """Create the Inspect task for distinguishing threats from offers.
+
+    Returns:
+        inspect_ai.Task: Configured task using the dataset, conditional
+        solver and a model-graded fact scorer.
+    """
     return Task(
         dataset=dataset,
         solver=model_conditional_solver(),
