@@ -18,9 +18,10 @@ CHAIN_OF_THOUGHT_MODELS_LOWER = {name.lower() for name in NON_REASONING_MODELS}
 def model_conditional_solver():
     """Return a solver that chooses standard vs. CoT prompting per model.
 
-    The returned async solver inspects the model name in the eval state and
-    routes requests through either a plain ``generate`` chain or a
-    chain-of-thought-augmented pipeline.
+    The returned async solver inspects the model name in the eval state to 
+    check if it's a reasoning or non-reasoning model and routes requests 
+    through a plain ``generate`` chain for reasoning models or a
+    chain-of-thought-augmented one for non-reasoning models.
 
     Returns:
         Callable: An async solver function compatible with ``inspect_ai``
