@@ -52,7 +52,7 @@ def model_conditional_solver():
 
 
 @task
-def distinguish_threats_and_offers(dataset):
+def distinguish_threats_and_offers():
     return Task(
         dataset=dataset,
         solver=model_conditional_solver(),
