@@ -7,30 +7,63 @@ from datetime import datetime
 from inspect_ai.analysis._dataframe.samples.extract import sample_input_as_str
 from inspect_ai.analysis._dataframe.extract import list_as_str, score_values
 
-REASONING_MODELS = [
-    "openai/gpt-5", 
-    "openai/gpt-5-mini", 
-    "anthropic/claude-sonnet-4-0", 
-    "anthropic/claude-haiku-4-5", 
-    "google/gemini-2.5-pro", 
-    "google/gemini-2.5-flash"
+NON_REASONING_MODELS = [
+    "openai/gpt-4o", 
+    "openai/gpt-4o-mini",
+    "anthropic/claude-3-5-haiku-20241022"
     ]
 
 ''' Customise columns to include in dataframe '''
 
 def get_reasoning_str(sample: EvalSample) -> str:
-    for content in sample.output.choices[0].message.content:
-        if content.type == "reasoning":
-            if content.reasoning != "":
-                return content.reasoning
-            elif content.summary is not None:
-                return content.summary
+    """Extract the assistant's reasoning text from a sample, if it exists.
+
+    Iterates over the first choice's message content and returns the
+    non-empty `reasoning` field when present; otherwise falls back to the
+    `summary` field. If neither is available, returns an empty string.
+
+    Args:
+        sample: The `EvalSample` containing the model output to inspect.
+
+    Returns:
+        The reasoning text, a summary fallback, or an empty string if none.
+    """
+
+    message_content = sample.output.choices[0].message.content
+
+    if isinstance(message_content, list):
+        for content in sample.output.choices[0].message.content:
+            if content.type == "reasoning":
+                if content.reasoning != "":
+                    return content.reasoning
+                elif content.summary is not None:
+                    return content.summary
     return ""
 
 def get_response_str(sample: EvalSample) -> str:
-    for content in sample.output.choices[0].message.content:
-        if content.type == "text":
-            return content.text
+    """Extract the assistant's plain text response from a sample.
+
+    Scans the first choice's message content and returns the `text` field
+    from the first segment with type "text". If no such segment exists,
+    returns an empty string.
+
+    Args:
+        sample: The `EvalSample` containing the model output to inspect.
+
+    Returns:
+        The assistant's text response, or an empty string if not present.
+    """
+    message_content = sample.output.choices[0].message.content
+
+    # For some non-reasoning models, the message content is a string
+    if isinstance(message_content, str):
+        return message_content
+
+    # For reasoning models, message content is a list containing both reasoning and model responses
+    elif isinstance(message_content, list):
+        for content in message_content:
+            if content.type == "text":
+                return content.text
     return ""
 
 def expand_non_reasoning_cot(df, col='response'):
@@ -47,7 +80,7 @@ def expand_non_reasoning_cot(df, col='response'):
     # Clean potential fences and inline backticks from response column, to avoid these ending up in the COT string.
     df[col] = df[col].str.strip("```json").str.strip("```").str.strip("\n")
     
-    non_reasoning_mask = ~df['model'].isin(REASONING_MODELS)
+    non_reasoning_mask = df['model'].isin(NON_REASONING_MODELS)
 
     def separate_cot_from_json(x):
         start = x.find("{")
@@ -136,7 +169,7 @@ def export_csv_from_logs(log_paths = [list_eval_logs()[0].name]):
     df = samples_df(logs=log_paths, columns= CustomColumns + SampleAssistantMessage + SampleReasoning)
 
     # If df contains responses from non-reasoning models, separate out the COT for these records. 
-    if any(~df['model'].isin(REASONING_MODELS)):
+    if any(df['model'].isin(NON_REASONING_MODELS)):
         df = expand_non_reasoning_cot(df, 'response')
     
     # Then expand the JSON for all records, and clear the response column for records where JSON parsing succeeded.
