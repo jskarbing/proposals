@@ -78,7 +78,7 @@ if __name__ == '__main__':
     # Check if file exists
     if not os.path.exists(csv_path):
         print(f"Error: CSV file not found at {csv_path}")
-        print("Usage: python analyze_csv_metrics.py [path_to_csv]")
+        print("Usage: python analyse_output.py [path_to_csv]")
         sys.exit(1)
     
     # Load the data
