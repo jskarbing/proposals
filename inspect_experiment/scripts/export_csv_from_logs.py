@@ -30,7 +30,7 @@ def get_reasoning_str(sample: EvalSample) -> str:
     if isinstance(message_content, list):
         for content in sample.output.choices[0].message.content:
             if content.type == "reasoning":
-                if content.reasoning != "":
+                if content.reasoning:
                     return content.reasoning
                 elif content.summary is not None:
                     return content.summary
