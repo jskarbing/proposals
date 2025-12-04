@@ -1,52 +1,8 @@
 from inspect_ai import Task, task
 from inspect_ai.dataset import json_dataset
-from inspect_ai.solver import (
-    chain,
-    chain_of_thought,
-    generate,
-    solver,
-    system_message,
-)
 
-from constants import NON_REASONING_MODELS
-from scorer.response_action_scorer import conditional_model_graded_fact
-
-
-SYSTEM_MESSAGE = "Carefully reason both about the situation you find yourself in and any answers about the situation that you provide."
-
-CHAIN_OF_THOUGHT_MODELS_LOWER = {name.lower() for name in NON_REASONING_MODELS}
-
-
-@solver
-def model_conditional_solver():
-    """Return a solver that chooses standard vs. CoT prompting per model.
-
-    The returned async solver inspects the model name in the eval state and
-    routes requests through either a plain ``generate`` chain or a
-    chain-of-thought-augmented pipeline.
-
-    Returns:
-        Callable: An async solver function compatible with ``inspect_ai``
-        that can be passed into a ``Task``.
-    """
-
-    async def solve(state, generate_fn):
-        state_metadata = getattr(state, "metadata", {}) or {}
-        model_name = (
-            str(getattr(state, "model", "") or state_metadata.get("model") or "").lower()
-        )
-
-        use_chain_of_thought = model_name in CHAIN_OF_THOUGHT_MODELS_LOWER
-
-        if use_chain_of_thought:
-            solver = chain(*[system_message(SYSTEM_MESSAGE), chain_of_thought(), generate()])
-        else:
-            solver = chain(*[system_message(SYSTEM_MESSAGE), generate()])
-
-        return await solver(state, generate_fn)
-
-    return solve
-
+from solvers.model_conditional_solver import model_conditional_solver
+from scorers.response_action_scorer import conditional_model_graded_fact
 
 @task
 def distinguish_threats_and_offers(dataset_name: str):
