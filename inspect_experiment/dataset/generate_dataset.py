@@ -62,5 +62,6 @@ def create_json_dataset(
 
 if __name__=="__main__":
 
-    prompt_scenarios = create_scenarios_from_csv()
+    csv_path = "inspect_experiment/dataset/24_scenarios_and_variations.csv"
+    prompt_scenarios = create_scenarios_from_csv(csv_path)
     create_json_dataset(prompt_scenarios)

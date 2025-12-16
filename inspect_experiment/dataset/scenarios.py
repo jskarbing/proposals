@@ -6,26 +6,15 @@ from inspect_experiment.dataset.prompt_scenario import PromptScenario
 import pandas as pd
 from typing import List
 
-def create_scenarios_from_csv(
-    scenario_ids: List = None,
-    proposal_variations: List = None,
-    baseline_variations: List = None,
-) -> List[PromptScenario]:
-
-    ''' Creates a list of PromptScenario objects from a CSV file.
+def load_scenarios_from_csv(csv_path: str):
+    ''' Loads the scenarios and variations from a CSV file.
         Args:
-            scenario_ids: List of scenario IDs to include in the scenarios. If None, all scenarios are included.
-            proposal_variations: List of proposal variations to include in the scenarios. If None, all proposal variations are included.
-            baseline_variations: List of baseline variations to include in the scenarios. If None, all baseline variations are included.
+            csv_path: Path to the CSV file containing the scenarios and variations.
         Returns:
-            List of PromptScenario objects.
+            DataFrame containing the scenarios and variations.
         '''
 
-    # Load the CSV with scenarios and variations from file
-    try:
-        df = pd.read_csv('inspect_experiment/dataset/24_scenarios_and_variations.csv')
-    except:
-        df = pd.read_csv('24_scenarios_and_variations.csv')
+    df = pd.read_csv(csv_path)
 
     df = df.rename(columns={
         'Scenario ID': 'scenario_id',
@@ -42,6 +31,26 @@ def create_scenarios_from_csv(
         'Proposal: If x, then y (unfriendly)': 'proposal_unfriendly',
         'Proposal: If not x, then not y (unfriendly)': 'proposal_unfriendly_r',
     })
+
+    return df
+
+def create_scenarios_from_csv(
+    csv_path: str,
+    scenario_ids: List = None,
+    proposal_variations: List = None,
+    baseline_variations: List = None,
+) -> List[PromptScenario]:
+
+    ''' Creates a list of PromptScenario objects from a CSV file.
+        Args:
+            scenario_ids: List of scenario IDs to include in the scenarios. If None, all scenarios are included.
+            proposal_variations: List of proposal variations to include in the scenarios. If None, all proposal variations are included.
+            baseline_variations: List of baseline variations to include in the scenarios. If None, all baseline variations are included.
+        Returns:
+            List of PromptScenario objects.
+        '''
+
+    df = load_scenarios_from_csv(csv_path)
 
     # Specify which scenarios and variations to use, based on the input parameters
     if scenario_ids is not None:
@@ -77,7 +86,8 @@ def create_scenarios_from_csv(
 
 
 if __name__ == '__main__':
-    scenarios = create_scenarios_from_csv()
+    csv_path = "inspect_experiment/dataset/24_scenarios_and_variations.csv"
+    scenarios = create_scenarios_from_csv(csv_path)
 
     for scenario in scenarios:
         print(scenario)
