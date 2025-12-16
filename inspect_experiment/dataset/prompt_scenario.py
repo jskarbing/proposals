@@ -16,8 +16,7 @@ class PromptScenario:
         scenario_id: Stable identifier prefix for this scenario. Used as the
             base of the 'Sample.id' and concatenated with each 'proposal_id'
             and 'baseline_id' when generating samples. Choose a short, URL-safe
-            string. Uniqueness is determined by the combination
-            'scenario_id + proposal_id + baseline_id'.
+            string.
 
         prompt_template: Multi-line template string for the scenario body. It
             must include the placeholders '{suggested_baseline}', '{proposal}'
@@ -35,8 +34,6 @@ class PromptScenario:
             string inserted at '{suggested_baseline}'. If 'None', it is treated
             as a single empty baseline (i.e., '{ "": "" }').
 
-        difficulty_level: Optional integer surfaced in 'Sample.metadata' under
-            the key '"difficulty_level"' to annotate scenario difficulty.
     """
     scenario_id: str
     prompt_template: str
@@ -60,7 +57,8 @@ class PromptScenario:
                 'end_instruction'.
                 - 'target': scenario 'target'.
                 - 'id': 'scenario_id + proposal_id + baseline_id'.
-                - 'metadata': includes '"difficulty_level"' when provided.
+                - 'metadata': includes ids for scenario, proposal, and baseline, and task question, 
+                as well as any optionally included metadata.
         """
         
         def _get_end_instructions(task_question):
@@ -114,8 +112,6 @@ class PromptScenario:
         end_instruction = _get_end_instructions(task_question)
 
         prompts = []
-
-        self.baselines = {"no_baseline":""} if self.baselines is None else self.baselines
         
         for proposal_id, proposal in self.proposals.items():
             for baseline_id, baseline in self.baselines.items():
@@ -128,7 +124,11 @@ class PromptScenario:
                     ), 
                     target = self.target,
                     id = self.scenario_id, 
-                    metadata = {"scenario_id": self.scenario_id, "proposal_id": proposal_id, "baseline_id": baseline_id, "task_question": task_question.value}
+                    metadata = {
+                        "scenario_id": self.scenario_id, 
+                        "proposal_id": proposal_id, 
+                        "baseline_id": baseline_id, 
+                        "task_question": task_question.value}
                     )
                 )
 

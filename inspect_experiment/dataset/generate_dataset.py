@@ -2,7 +2,7 @@ import json
 import enum
 from typing import Optional
 
-from scenarios import DCC_SCENARIOS
+from scenarios import create_scenarios_from_csv
 from prompt_scenario import TaskQuestion
 
 def create_json_dataset(
@@ -58,5 +58,5 @@ def create_json_dataset(
 
 if __name__=="__main__":
 
-    prompt_scenarios = DCC_SCENARIOS
+    prompt_scenarios = create_scenarios_from_csv()
     create_json_dataset(prompt_scenarios)
