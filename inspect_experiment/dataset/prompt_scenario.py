@@ -115,8 +115,8 @@ class PromptScenario:
         
         for proposal_id, proposal in self.proposals.items():
             for baseline_id, baseline in self.baselines.items():
-                baseline = f" {baseline}"
-                if baseline == " -":
+                baseline = f"{baseline} "
+                if baseline == "- ":
                     baseline = ""
 
                 prompts.append(Sample(
