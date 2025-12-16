@@ -40,7 +40,7 @@ class PromptScenario:
     target: str
     proposals: dict 
     baselines: Optional[dict] = None
-
+    additional_metadata: Optional[dict] = None
     def get_prompts(self, task_question: TaskQuestion):
 
         """Generate 'inspect_ai.dataset.Sample's for all combinations in the scenario.
@@ -131,7 +131,9 @@ class PromptScenario:
                         "scenario_id": self.scenario_id, 
                         "proposal_id": proposal_id, 
                         "baseline_id": baseline_id, 
-                        "task_question": task_question.value}
+                        "task_question": task_question.value,
+                        **self.additional_metadata
+                        }
                     )
                 )
 

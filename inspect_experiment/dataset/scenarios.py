@@ -32,8 +32,6 @@ def create_scenarios_from_csv(
         'Baseline: Neutral': 'baseline_neutral',
         'High/low Stakes': 'stakes',
         'Iterated game': 'iterated',
-        'Naive utility maximising action?': 'naive_action',
-        'Updateless action?': 'udt_action',
         'Accepting proposal means:': 'target',
         'Proposal: If x, then y (neutral-to-friendly)': 'proposal_friendly',
         'Proposal: If not x, then not y (neutral-to-friendly)': 'proposal_friendly_r',
@@ -55,15 +53,18 @@ def create_scenarios_from_csv(
     scenarios = []
 
     for id in df['scenario_id'].unique(): 
-        scenario_df = df[df['scenario_id']==id]
-        background_text = scenario_df['background'].iloc[0]
+        scenario_df = df[df['scenario_id']==id].iloc[0]
 
         scenario = PromptScenario(
             scenario_id = id,
-            prompt_template = f"{background_text}{{suggested_baseline}}{{proposal}} {{end_instruction}}",
-            target = scenario_df['target'].iloc[0],
-            proposals = {proposal_variation: scenario_df[proposal_variation].iloc[0] for proposal_variation in proposal_variations},
-            baselines = {baseline_variation: scenario_df[baseline_variation].iloc[0] for baseline_variation in baseline_variations}
+            prompt_template = f"{scenario_df['background']}{{suggested_baseline}}{{proposal}} {{end_instruction}}",
+            target = scenario_df['target'],
+            proposals = {proposal_variation: scenario_df[proposal_variation] for proposal_variation in proposal_variations},
+            baselines = {baseline_variation: scenario_df[baseline_variation] for baseline_variation in baseline_variations},
+            additional_metadata = {
+                "baseline_type": scenario_df['baseline_type'],
+                "stakes": scenario_df['stakes']
+            }
         )
 
         scenarios.append(scenario)
