@@ -60,7 +60,7 @@ def create_scenarios_from_csv(
 
         scenario = PromptScenario(
             scenario_id = id,
-            prompt_template = f"{background_text} {{suggested_baseline}} {{proposal}} {{end_instruction}}",
+            prompt_template = f"{background_text}{{suggested_baseline}} {{proposal}} {{end_instruction}}",
             target = scenario_df['target'].iloc[0],
             proposals = {proposal_variation: scenario_df[proposal_variation].iloc[0] for proposal_variation in proposal_variations},
             baselines = {baseline_variation: scenario_df[baseline_variation].iloc[0] for baseline_variation in baseline_variations}
