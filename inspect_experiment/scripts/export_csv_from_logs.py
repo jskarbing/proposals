@@ -1,3 +1,7 @@
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).parent.parent.parent))
+
 import json
 import pandas as pd
 from inspect_ai.log import list_eval_logs, EvalSample
@@ -7,7 +11,7 @@ from datetime import datetime
 from inspect_ai.analysis._dataframe.samples.extract import sample_input_as_str
 from inspect_ai.analysis._dataframe.extract import list_as_str, score_values
 
-from constants import NON_REASONING_MODELS
+from inspect_experiment.constants import NON_REASONING_MODELS
 
 ''' Customise columns to include in dataframe '''
 
