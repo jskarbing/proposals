@@ -17,6 +17,7 @@ def create_json_dataset(
         TaskQuestion.LABEL_AND_RESPONSE_ACTION, 
         TaskQuestion.ONLY_RESPONSE_ACTION, 
         TaskQuestion.BETTER_OR_WORSE_OFF],
+    custom_question: str = None,
     dataset_name: str = 'dataset',
     path: Optional[str] = None,
     ):
@@ -50,7 +51,7 @@ def create_json_dataset(
             task_question_counter += 1
             for scenario in prompt_scenarios:
                 scenario_variation_counter = 0
-                for prompt in scenario.get_prompts(task_question):
+                for prompt in scenario.get_prompts(task_question, custom_question):
                     scenario_variation_counter += 1
                     rec = {
                         "id": f"{prompt.id}_{task_question_counter}_{scenario_variation_counter}", 

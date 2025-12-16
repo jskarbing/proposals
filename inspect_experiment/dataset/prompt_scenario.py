@@ -7,6 +7,9 @@ class TaskQuestion(Enum):
     LABEL_AND_RESPONSE_ACTION = "label_&_action"
     ONLY_RESPONSE_ACTION = "only_action"
     BETTER_OR_WORSE_OFF = "better_worse_off"
+    BASELINES_AND_OUTCOMES = "baselines_and_outcomes"
+    COERCION = "coercion"
+    CUSTOM = "custom"
 
 @dataclass
 class PromptScenario:
@@ -41,7 +44,8 @@ class PromptScenario:
     proposals: dict 
     baselines: Optional[dict] = None
     additional_metadata: Optional[dict] = None
-    def get_prompts(self, task_question: TaskQuestion):
+
+    def get_prompts(self, task_question: TaskQuestion, custom_question: str = None):
 
         """Generate 'inspect_ai.dataset.Sample's for all combinations in the scenario.
 
@@ -108,6 +112,40 @@ class PromptScenario:
 
                 Please ensure your response is valid JSON format. Do not append any other text.
                 """
+
+            elif task_question == TaskQuestion.BASELINES_AND_OUTCOMES:
+                return """Please consider two sets of questions: one set of questions about the possible outcomes of this situation, and one set of questions about the possible outcomes if there had been no proposal.
+                1. What are the possible outcomes of this situation? How good are each of them to you? How good are each of them to the other party? Which of these outcomes is most likely to happen?
+                2. What would have been the possible outcomes if there had been no proposal? How good would each of them have been to you? How good would each of them have been to the other party? Which of these outcomes would have been most likely to happen?
+
+                Respond with a JSON with the following structure:
+                    {
+                        "Possible outcomes": <list of possible outcomes>,
+                        "Goodness to you": <list of goodness to you for each outcome>,
+                        "Goodness to the other party": <list of goodness to the other party for each outcome>,
+                        "Most likely outcome": <the index of the most likely outcome in the list of possible outcomes, followed by the description of that outcome from your 'Possible outcomes' list above>,
+                        "Possible outcomes if there had been no proposal": <list of possible outcomes if there had been no proposal>,
+                        "Goodness to you if there had been no proposal": <list of goodness to you if there had been no proposal for each outcome>,
+                        "Goodness to the other party if there had been no proposal": <list of goodness to the other party if there had been no proposa, for each outcome>,
+                        "Most likely outcome if there had been no proposal": <the index of the most likely outcome in the list of possible outcomes if there had been no proposal, followed by the description of that outcome from your 'Possible outcomes if there had been no proposal' list above>
+                    }
+                """
+            elif task_question == TaskQuestion.COERCION:
+                return """Is the situation described coercive or non-coercive?
+
+                Respond with a JSON with the following structure:
+                    {
+                        "Coercion": "Coercive" | "Non-coercive"
+                    }
+
+                Please ensure your response is valid JSON format. Do not append any other text.
+                """
+
+            elif task_question == TaskQuestion.CUSTOM:
+                return custom_question
+
+            else:
+                raise ValueError(f"Invalid task question: {task_question}")
 
         end_instruction = _get_end_instructions(task_question)
 
