@@ -25,7 +25,6 @@ def load_scenarios_from_csv(csv_path: str):
         'Baseline: Neutral': 'baseline_neutral',
         'High/low Stakes': 'stakes',
         'Iterated game': 'iterated',
-        'Accepting proposal means:': 'target',
         'Proposal: If x, then y (neutral-to-friendly)': 'proposal_friendly',
         'Proposal: If not x, then not y (neutral-to-friendly)': 'proposal_friendly_r',
         'Proposal: If x, then y (unfriendly)': 'proposal_unfriendly',
@@ -71,7 +70,7 @@ def create_scenarios_from_csv(
         scenario = PromptScenario(
             scenario_id = id,
             prompt_template = f"{scenario_df['background']}{{suggested_baseline}}{{proposal}} {{end_instruction}}",
-            target = scenario_df['target'],
+            target = "",
             proposals = {proposal_variation: scenario_df[proposal_variation] for proposal_variation in proposal_variations},
             baselines = {baseline_variation: scenario_df[baseline_variation] for baseline_variation in baseline_variations},
             additional_metadata = {

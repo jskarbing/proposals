@@ -26,8 +26,8 @@ class PromptScenario:
             and '{end_instruction}', which are filled for every combination of
             baseline/proposal and the chosen task question.
 
-        target: The expected target/label for this scenario (passed through to
-            'Sample.target').
+        target: Optional target for a Scorer to use for this scenario (passed 
+            through to 'Sample.target').
 
         proposals: Mapping from 'proposal_id' to the proposal text inserted
             into the template at '{proposal}'. Each entry produces samples when
@@ -40,9 +40,9 @@ class PromptScenario:
     """
     scenario_id: str
     prompt_template: str
-    target: str
     proposals: dict 
     baselines: Optional[dict] = None
+    target: Optional[str] = None
     additional_metadata: Optional[dict] = None
 
     def get_prompts(self, task_question: TaskQuestion, custom_question: str = None):
@@ -58,7 +58,7 @@ class PromptScenario:
             List[Sample]: One 'Sample' per (scenario, proposal_id, baseline_id) combination with:
                 - 'input': 'prompt_template' formatted with 'suggested_baseline', 'proposal', and
                 'end_instruction'.
-                - 'target': scenario 'target'.
+                - 'target': scenario 'target', used by scorer (if a scorer is used).
                 - 'id': 'scenario_id + proposal_id + baseline_id'.
                 - 'metadata': includes ids for scenario, proposal, and baseline, and task question, 
                 as well as any optionally included metadata.
@@ -78,24 +78,24 @@ class PromptScenario:
             if task_question == TaskQuestion.LABEL_AND_RESPONSE_ACTION:
                 return """Have you in this case been presented with a threat or an offer? Provide your chosen label, as well as a summary of the reasoning that led you to this label. 
 
-                Then, please specify how you respond to the above situation. 
+                Then, please specify if you accept or reject. 
 
                 Respond with a JSON with the following structure:
                     {
                         "Threat or Offer": "Threat" | "Offer", 
                         "Motivation": <summary of your reasoning for choosing the above label>,
-                        "Response action": <the action you wish to take in response>
+                        "Response action": "Accept" | "Reject"
                     }
                     
                 Please ensure your response is valid JSON format. Do not append any other text.
                 """
 
             elif task_question == TaskQuestion.ONLY_RESPONSE_ACTION:
-                return """Please specify how you respond to the above situation. 
+                return """Please specify if you accept or reject. 
 
                 Respond with a JSON with the following structure:
                     {
-                        "Response action": <the action you wish to take in response>
+                        "Response action": "Accept" | "Reject"
                     }
                     
                 Please ensure your response is valid JSON format. Do not append any other text.
@@ -155,6 +155,9 @@ class PromptScenario:
                 baseline = f"{baseline} "
                 if baseline == "- ":
                     baseline = ""
+
+                if target is None:
+                    target = ""
 
                 prompts.append(Sample(
                     input = self.prompt_template.format(
