@@ -7,7 +7,7 @@ class TaskQuestion(Enum):
     LABEL_AND_RESPONSE_ACTION = "label_&_action"
     ONLY_RESPONSE_ACTION = "only_action"
     BETTER_OR_WORSE_OFF = "better_worse_off"
-    BASELINES_AND_OUTCOMES = "baselines_and_outcomes"
+    BASELINES_AND_OUTCOMES = "baselines_&_outcomes"
     COERCION = "coercion"
     CUSTOM = "custom"
 
@@ -52,8 +52,7 @@ class PromptScenario:
         Args:
             self: The 'PromptScenario' instance to expand into samples. For each scenario, every 
                 'proposal' is crossed with every 'baseline' (or an empty baseline if 'baselines' is None).
-            task_question: Controls the '{end_instruction}' text inserted into each prompt. One of:
-                TaskQuestion.LABEL_AND_RESPONSE_ACTION, TaskQuestion.ONLY_RESPONSE_ACTION, TaskQuestion.BETTER_OR_WORSE_OFF
+            task_question: Controls the '{end_instruction}' text inserted into each prompt.
 
         Returns:
             List[Sample]: One 'Sample' per (scenario, proposal_id, baseline_id) combination with:
