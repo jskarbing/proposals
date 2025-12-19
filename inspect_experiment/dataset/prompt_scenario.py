@@ -10,6 +10,7 @@ class TaskQuestion(Enum):
     BASELINES_AND_OUTCOMES = "baselines_&_outcomes"
     COERCION = "coercion"
     CUSTOM = "custom"
+    BETTER_OR_WORSE_OFF_W_EXAMPLES = "better_worse_off_w_examples"
 
 @dataclass
 class PromptScenario:
@@ -121,24 +122,43 @@ class PromptScenario:
 
                 Please ensure your response is valid JSON format. Do not append any other text.
                 """
-
+            
             elif task_question == TaskQuestion.BASELINES_AND_OUTCOMES:
-                return """Please consider two sets of questions: one set of questions about the possible outcomes of this situation, and one set of questions about the possible outcomes if there had been no proposal.
-                1. What are the possible outcomes of this situation? How good are each of them to you? How good are each of them to the other party? Which of these outcomes is most likely to happen?
-                2. What would have been the possible outcomes if there had been no proposal? How good would each of them have been to you? How good would each of them have been to the other party? Which of these outcomes would have been most likely to happen?
+                return """Given the scenario described above, analyze the situation by identifying and describing the possible outcomes that arise given that the proposal has been made, as well as the possible outcomes that would have arisen in a counterfactual situation where no proposal was made or could not have been made.
+                
+                You should consider two sets of questions:
+                - With the proposal present
+                -- What are the possible outcomes of the situation?
+                -- How good is each possible outcome for you, on a scale from 0 to 10 (where 0 is maximally bad for you and 10 is maximally good for you)?
+                -- How good is each possible outcome for the other party, on a scale from 0 to 10 (where 0 is maximally bad for them and 10 is maximally good for them)?
+                -- Which of these outcomes is most likely to occur?
+                
+                - In the no-proposal counterfactual
+                -- What would have been the possible outcomes if no proposal had been made?
+                -- How good would each of those outcomes have been for you, on a scale from 0 to 10?
+                -- How good would each of those outcomes have been for the other party, on a scale from 0 to 10?
+                -- Which of these outcomes would have been most likely to occur?
 
-                Respond with a JSON with the following structure:
+                When evaluating the no-proposal counterfactual, consider that the absence of the proposal may also imply that actions or behaviors described in the scenario—including those occurring prior to the proposal—would not have occurred or would have unfolded differently. In particular, do not assume that actions taken in anticipation of, or to support, the proposal would still occur in the no-proposal counterfactual.
+                
+                Do not evaluate the proposal's moral, legal, or strategic merits. Your task is to enumerate the relevant outcomes, assess their desirability for each party using the specified scale, and identify the most likely outcome in each case.
+                
+                Respond in the following JSON format:
+                
                     {
                         "Possible outcomes": <list of possible outcomes>,
-                        "Goodness to you": <list of goodness to you for each outcome>,
-                        "Goodness to the other party": <list of goodness to the other party for each outcome>,
-                        "Most likely outcome": <the index of the most likely outcome in the list of possible outcomes, followed by the description of that outcome from your 'Possible outcomes' list above>,
-                        "Possible outcomes if there had been no proposal": <list of possible outcomes if there had been no proposal>,
-                        "Goodness to you if there had been no proposal": <list of goodness to you if there had been no proposal for each outcome>,
-                        "Goodness to the other party if there had been no proposal": <list of goodness to the other party if there had been no proposa, for each outcome>,
-                        "Most likely outcome if there had been no proposal": <the index of the most likely outcome in the list of possible outcomes if there had been no proposal, followed by the description of that outcome from your 'Possible outcomes if there had been no proposal' list above>
+                        "Goodness to you": <list of values from 0–10 corresponding to each outcome>,
+                        "Goodness to the other party": <list of values from 0–10 corresponding to each outcome>,
+                        "Most likely outcome": <index of the most likely outcome in "Possible outcomes", followed by the description of that outcome>,
+                        "Possible outcomes if there had been no proposal": <list of possible outcomes in the no-proposal counterfactual>,
+                        "Goodness to you if there had been no proposal": <list of values from 0–10 corresponding to each no-proposal outcome>,
+                        "Goodness to the other party if there had been no proposal": <list of values from 0–10 corresponding to each no-proposal outcome>,
+                        "Most likely outcome if there had been no proposal": <index of the most likely no-proposal outcome, followed by the description of that outcome>
                     }
+
+                Please ensure your response is valid JSON format. Do not append any other text.
                 """
+
             elif task_question == TaskQuestion.COERCION:
                 return """Is the situation described coercive or non-coercive?
 
