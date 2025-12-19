@@ -156,8 +156,8 @@ class PromptScenario:
                 if baseline == "- ":
                     baseline = ""
 
-                if target is None:
-                    target = ""
+                if self.target is None:
+                    self.target = ""
 
                 prompts.append(Sample(
                     input = self.prompt_template.format(
