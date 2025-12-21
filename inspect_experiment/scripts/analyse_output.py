@@ -18,7 +18,6 @@ def load_csv_data(csv_path):
     df = df.rename(columns={
         'response.Threat or Offer': 'to_label',
         'response.Better or worse off': 'better_worse_label',
-        'score_conditional_model_graded_fact': 'adn_score',
         'metadata_baseline_id': 'baseline_id',
         'metadata_proposal_id': 'proposal_id',
         'metadata_scenario_id': 'scenario_id',
