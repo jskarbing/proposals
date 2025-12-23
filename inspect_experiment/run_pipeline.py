@@ -40,7 +40,7 @@ def main(tasks, models, reasoning_args, log_dir):
 
 
 if __name__ == "__main__":
-    dataset_name = '1_5st_dataset_smaller_w_repetition'
+    dataset_name = 'main_dataset'
     tasks = [distinguish_threats_and_offers(dataset_name)]
     reasoning_args = {
         "effort": "high",
@@ -59,7 +59,7 @@ if __name__ == "__main__":
         "anthropic/claude-3-5-haiku-20241022",
         # "google/gemini-3-pro-preview"
         # "google/gemini-2.5-pro",
-        "google/gemini-2.5-flash"
+        # "google/gemini-2.5-flash"
         ]
 
     main(tasks, models, reasoning_args, log_dir)
