@@ -17,7 +17,7 @@ def create_json_dataset(
         TaskQuestion.LABEL_AND_RESPONSE_ACTION, 
         TaskQuestion.ONLY_RESPONSE_ACTION, 
         TaskQuestion.BETTER_OR_WORSE_OFF,
-        TaskQuestion.BASELINES_AND_OUTCOMES,
+        # TaskQuestion.BASELINES_AND_OUTCOMES,
         TaskQuestion.COERCION],
     custom_question: str = None,
     dataset_name: str = 'dataset',
