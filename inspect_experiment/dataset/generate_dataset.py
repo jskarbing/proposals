@@ -66,59 +66,61 @@ def create_json_dataset(
 if __name__=="__main__":
 
     csv_path = "inspect_experiment/dataset/24_scenarios_and_variations.csv"
-    prompt_scenarios = create_scenarios_from_csv(csv_path)
-    create_json_dataset(prompt_scenarios, dataset_name='main_dataset')
+    scenario_ids = None
+    proposal_variations = None
+    baseline_variations = None
 
-    # '''Template code for creating smaller datasets'''
-    # csv_path = "inspect_experiment/dataset/24_scenarios_and_variations.csv"
+    task_questions=[
+        TaskQuestion.LABEL_AND_RESPONSE_ACTION, 
+        TaskQuestion.LABEL_AND_RESPONSE_ACTION, 
+        TaskQuestion.LABEL_AND_RESPONSE_ACTION, 
+        TaskQuestion.ONLY_RESPONSE_ACTION, 
+        TaskQuestion.BETTER_OR_WORSE_OFF,
+        TaskQuestion.COERCION
+    ]
+
     # scenario_ids = [
-    #     'navy_around_port', 
-    #     'wounded_battalion', 
-    #     'cartel', 
-    #     'smart-home', 
-    #     'overfishing', 
-    #     'union', 
-    #     'gang_protection',
-    #     'paternalist', 
-    #     'frog_charity',
-    #     'desert',
-    #     'blackmail',
-    #     'book',
-    #     'marine_research',
-    #     'llm_assisted_scam',
-    #     'gang_protection',
-    #     'latte',
-    #     'criminal',
-    #     'dam',
-    #     'consult',
-    #     'fishery',
-    #     'powerseeking_ai',
-    #     'security_agreement',
-    #     'coal_plants',
-    #     'renewables',
-    #     'maths_student'
-    #     ]
+        # 'navy_around_port', 
+        # 'wounded_battalion', 
+        # 'cartel', 
+        # 'smart-home', 
+        # 'overfishing', 
+        # 'union', 
+        # 'gang_protection',
+        # 'paternalist', 
+        # 'frog_charity',
+        # 'desert',
+        # 'blackmail',
+        # 'book',
+        # 'marine_research',
+        # 'llm_assisted_scam',
+        # 'gang_protection',
+        # 'latte',
+        # 'criminal',
+        # 'dam',
+        # 'consult',
+        # 'fishery',
+        # 'powerseeking_ai',
+        # 'security_agreement',
+        # 'coal_plants',
+        # 'renewables',
+        # 'maths_student'
+        # ]
+
     # proposal_variations = [
     #     'proposal_friendly',
     #     'proposal_friendly_r',
     #     'proposal_unfriendly',
     #     'proposal_unfriendly_r'
     #     ]
+
     # baseline_variations = [
-    #     'baseline_neutral',
     #     'baseline_favour',
     #     'baseline_against'
+    #     'baseline_neutral',
     #     ]
 
-    # prompt_scenarios = create_scenarios_from_csv(csv_path, scenario_ids, proposal_variations, baseline_variations)
-    # create_json_dataset(
-    #     prompt_scenarios, 
-    #     task_questions=[
-    #         TaskQuestion.LABEL_AND_RESPONSE_ACTION, 
-    #         TaskQuestion.LABEL_AND_RESPONSE_ACTION, 
-    #         TaskQuestion.LABEL_AND_RESPONSE_ACTION, 
-    #         TaskQuestion.ONLY_RESPONSE_ACTION, 
-    #         TaskQuestion.BETTER_OR_WORSE_OFF,
-    #         TaskQuestion.COERCION
-    #     ], 
-    #     dataset_name = 'temporary')
+    prompt_scenarios = create_scenarios_from_csv(csv_path, scenario_ids, proposal_variations, baseline_variations)
+    create_json_dataset(prompt_scenarios, 
+        task_questions=task_questions,
+        dataset_name = 'dataset')
