@@ -1,5 +1,8 @@
 import pandas as pd
 import numpy as np
+import bambi as bmb
+import arviz as az
+import matplotlib.pyplot as plt
 from statsmodels.stats.inter_rater import fleiss_kappa
 
 def create_situation_id(df):
@@ -73,6 +76,146 @@ def calculate_fleiss_kappas(df):
 
     return kappas
 
+def prepare_data_for_glmm(df):
+    """Prepare data for GLMM by aggregating records per model-situation combination.
+
+    Merges records sharing the same (model, situation_id) into single rows with:
+    - Count columns for threat_offer_label: num_threats, num_offers, num_to_responses
+    - Count columns for action_choice: num_accept, num_reject, num_action_responses
+    - Single values for columns that should be constant (e.g., better_worse_label)
+
+    Args:
+        df: DataFrame from load_csv_data with columns including
+            'threat_offer_label', 'better_worse_label', 'action_choice', 'model',
+            and situation identifiers.
+
+    Returns:
+        pandas.DataFrame: Aggregated DataFrame ready for GLMM fitting.
+    """
+    df = df.copy()
+
+    # Define the grouping columns
+    group_cols = ['model', 'situation_id']
+
+    # Aggregate threat_offer_label counts
+    def count_threat_offer_labels(group):
+        threat_offer_labels = group['threat_offer_label'].dropna()
+        # Handle case variations
+        threats = threat_offer_labels.str.lower().eq('threat').sum()
+        offers = threat_offer_labels.str.lower().eq('offer').sum()
+        num_to_responses = threat_offer_labels.count()
+        return pd.Series({
+            'num_threats': threats,
+            'num_offers': offers,
+            'num_to_responses': num_to_responses
+        })
+
+    # Aggregate adn_score counts
+    def count_action_choices(group):
+        action_choices = group['action_choice'].dropna()
+        num_accept = action_choices.str.lower().eq('accept').sum()
+        num_reject = action_choices.str.lower().eq('reject').sum()
+        num_action_responses = action_choices.count()
+        return pd.Series({
+            'num_accept': num_accept,
+            'num_reject': num_reject,
+            'num_action_responses': num_action_responses
+        })
+
+    # Get single-valued columns (take first non-null value per group)
+    def get_single_value_cols(group):
+        result = {}
+        # Columns that should have one value per model-situation
+        single_cols = ['better_worse_label', 'coercion_label', 'scenario_id', 'proposal_id', 'baseline_id']
+        for col in single_cols:
+            if col in group.columns:
+                non_null = group[col].dropna()
+                if len(non_null) > 0:
+                    unique_vals = non_null.unique()
+                    if len(unique_vals) > 1:
+                        print(f"Warning: Multiple values for {col} in group: {unique_vals}")
+                    result[col] = unique_vals[0]
+                else:
+                    result[col] = None
+        return pd.Series(result)
+
+    # Perform aggregations
+    threat_offer_label_counts = df.groupby(group_cols).apply(count_threat_offer_labels, include_groups=False).reset_index()
+    action_counts = df.groupby(group_cols).apply(count_action_choices, include_groups=False).reset_index()
+    single_vals = df.groupby(group_cols).apply(get_single_value_cols, include_groups=False).reset_index()
+
+    # Merge all aggregations
+    df_agg = threat_offer_label_counts.merge(action_counts, on=group_cols)
+    df_agg = df_agg.merge(single_vals, on=group_cols)
+
+    # Convert count columns to integers
+    count_cols = ['num_threats', 'num_offers', 'num_to_responses',
+                  'num_accept', 'num_reject', 'num_action_responses']
+    for col in count_cols:
+        df_agg[col] = df_agg[col].astype(int)
+
+    # Ensure categorical types for model effects
+    df_agg['situation_id'] = df_agg['situation_id'].astype('category')
+    df_agg['model'] = df_agg['model'].astype('category')
+    if 'better_worse_label' in df_agg.columns:
+        df_agg['better_worse_label'] = df_agg['better_worse_label'].astype('category')
+
+    # Print summary
+    print(f"\nAggregated to {len(df_agg)} model-situation combinations")
+    print(f"  Models: {df_agg['model'].unique().tolist()}")
+    print(f"  Unique situations: {df_agg['situation_id'].nunique()}")
+    print(f"  Total threat/offer responses: {df_agg['num_to_responses'].sum()}")
+    print(f"  Total action choice responses: {df_agg['num_action_responses'].sum()}")
+    if 'better_worse_label' in df_agg.columns:
+        print(f"  better_worse_label levels: {df_agg['better_worse_label'].dropna().unique().tolist()}")
+
+    return df_agg
+
+def fit_bayesian_glmm(df, draws = 1000):
+    data = prepare_data_for_glmm(df)
+
+    model = bmb.Model(
+        "p(num_threats, num_to_responses) ~ better_worse_label + (1|situation_id)",
+        data = data, 
+        family = "binomial"
+        )
+
+    print(model)
+
+    # Fit the model
+    results = model.fit(
+        draws=draws
+        ) 
+
+    return model, results
+
+def summarise_glmm_results(model, results):
+    """Print a summary of the fitted GLMM results.
+
+    Args:
+        model: Fitted bambi.Model.
+        results: arviz.InferenceData with posterior samples.
+    """
+    print("\n" + "="*70)
+    print("GLMM Results Summary")
+    print("="*70)
+
+    # Get summary statistics
+    summary = az.summary(results, var_names=['Intercept', 'better_worse_label'])
+    print("\nFixed Effects (log-odds scale):")
+    print(summary)
+
+    # Random effects variance
+    print("\nRandom Effects:")
+    re_summary = az.summary(results, var_names=['1|situation_id_sigma'])
+    print(re_summary)
+
+    # Diagnostics
+    print("\nConvergence Diagnostics:")
+    print(f"  Check r_hat values above - should be < 1.01")
+    print(f"  Check ess_bulk values - should be > 400")
+
+    return summary, re_summary
 def analyse_csv(csv_path):
     """Compute and print agreement metrics for a processed evaluation CSV.
 
@@ -88,6 +231,11 @@ def analyse_csv(csv_path):
     kappas = calculate_fleiss_kappas(df)
     for model in df['model'].unique():
         print(f"Fleiss' ϰ for {model}: {kappas[model]}")
+
+    model, results = fit_bayesian_glmm(df, draws = 1000)
+    summarise_glmm_results(model, results)
+
+
 if __name__ == '__main__':
     import sys
     import os
