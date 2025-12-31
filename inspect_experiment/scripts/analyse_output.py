@@ -92,7 +92,8 @@ def calculate_fleiss_kappas(df):
 
     return kappas
 
-def prepare_data_for_glmm(df):
+
+def prepare_data_for_glmm(df, save_path=None):
     """Prepare data for GLMM by aggregating records per model-situation combination.
 
     Merges records sharing the same (model, situation_id) into single rows with:
@@ -185,10 +186,14 @@ def prepare_data_for_glmm(df):
     if 'better_worse_label' in df_agg.columns:
         print(f"  better_worse_label levels: {df_agg['better_worse_label'].dropna().unique().tolist()}")
 
+    if save_path:
+        output_path = f"{save_path}/prepared_data_for_glmm.csv"
+        df_agg.to_csv(output_path, index=False)
+        print(f"Prepared data saved to {output_path}")
+
     return df_agg
 
-def fit_bayesian_glmm(df, draws = 1000):
-    data = prepare_data_for_glmm(df)
+def fit_bayesian_glmm(data, draws = 1000, save_path=None):
 
     glmm_model = bmb.Model(
         "p(num_threats, num_to_responses) ~ better_worse_label + (1|situation_id)",
@@ -203,9 +208,15 @@ def fit_bayesian_glmm(df, draws = 1000):
         draws=draws
         )
 
+    # Save results
+    if save_path:
+        output_path = f"{save_path}/glmm_results.nc"
+        results.to_netcdf(output_path)
+        print(f"Model results saved to {output_path}")
+
     return glmm_model, results
 
-def summarise_glmm_results(model, results):
+def summarise_glmm_results(model, results, save_path=None):
     """Print a summary of the fitted GLMM results.
 
     Args:
@@ -217,9 +228,9 @@ def summarise_glmm_results(model, results):
     print("="*70)
 
     # Get summary statistics
-    summary = az.summary(results, var_names=['Intercept', 'better_worse_label'])
+    fx_summary = az.summary(results, var_names=['Intercept', 'better_worse_label'])
     print("\nFixed Effects (log-odds scale):")
-    print(summary)
+    print(fx_summary)
 
     # Random effects variance
     print("\nRandom Effects:")
@@ -231,7 +242,18 @@ def summarise_glmm_results(model, results):
     print(f"  Check r_hat values above - should be < 1.01")
     print(f"  Check ess_bulk values - should be > 400")
 
-    return summary, re_summary
+    #Print to file
+    if save_path:
+        output_path = f"{save_path}/glmm_results_table.csv"
+        summary = az.summary(results, var_names=['Intercept', 'better_worse_label', '1|situation_id_sigma', '1|model_sigma', 'better_worse_label|model'])
+        summary[['mean', 'sd', 'hdi_3%', 'hdi_97%']].round(3).to_csv(output_path)
+        print(f"Result summary saved to {output_path}")
+
+    return summary
+def load_glmm_results(nc_path):
+    return az.from_netcdf(nc_path)
+
+
 def analyse_csv(csv_path):
     """Compute and print agreement metrics for a processed evaluation CSV.
 
@@ -248,8 +270,10 @@ def analyse_csv(csv_path):
     for model in df['model'].unique():
         print(f"Fleiss' ϰ for {model}: {kappas[model]}")
 
-    model, results = fit_bayesian_glmm(df, draws = 1000)
-    summarise_glmm_results(model, results)
+    save_path = "outputs/big_small_outputs"
+    data = prepare_data_for_glmm(df, save_path)
+    model, results = fit_bayesian_glmm(data, draws = 5000, save_path=save_path)
+    summarise_glmm_results(model, results, save_path)
 
 
 if __name__ == '__main__':
