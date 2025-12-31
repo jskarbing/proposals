@@ -270,7 +270,7 @@ def analyse_csv(csv_path):
     for model in df['model'].unique():
         print(f"Fleiss' ϰ for {model}: {kappas[model]}")
 
-    save_path = "outputs/big_small_outputs"
+    save_path = "inspect_experiment/experiments/1_two_cheap_models"
     data = prepare_data_for_glmm(df, save_path)
     model, results = fit_bayesian_glmm(data, draws = 5000, save_path=save_path)
     summarise_glmm_results(model, results, save_path)
@@ -284,7 +284,7 @@ if __name__ == '__main__':
     if len(sys.argv) > 1:
         csv_path = sys.argv[1]
     else:
-        csv_path = "outputs/big_small_outputs/big_small_experiment__full_output.csv"
+        csv_path = "inspect_experiment/experiments/1_two_cheap_models/2chm_full_run_output.csv"
     
     # Load the data
     print(f"Loading data from {csv_path}...")
