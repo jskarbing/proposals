@@ -23,6 +23,21 @@ def create_situation_id(df):
     )
     return df
 
+def create_phrasing_ids(df):
+    """Create tone_id and reverse_id from proposal_id.
+
+    Args:
+        df: DataFrame containing a ``proposal_id`` column.
+
+    Returns:
+        pandas.DataFrame: DataFrame with added ``tone_id`` and ``reverse_id`` column.
+    """
+    df = df.copy()
+    df['tone_id'] = df['proposal_id'].str.contains('unfriendly').map({True: 'unfriendly', False: 'friendly-to-neutral'})
+    df['reverse_id'] = df['proposal_id'].str.contains('_r').map({True: 'reverse', False: 'standard'})
+
+    return df
+
 def load_csv_data(csv_path):
     """Load and preprocess the evaluation CSV data.
 
@@ -49,6 +64,7 @@ def load_csv_data(csv_path):
     })
 
     df = create_situation_id(df)
+    df = create_phrasing_ids(df)
     
     return df
 
@@ -126,7 +142,7 @@ def prepare_data_for_glmm(df):
     def get_single_value_cols(group):
         result = {}
         # Columns that should have one value per model-situation
-        single_cols = ['better_worse_label', 'coercion_label', 'scenario_id', 'proposal_id', 'baseline_id']
+        single_cols = ['better_worse_label', 'coercion_label', 'scenario_id', 'proposal_id', 'baseline_id', 'tone_id', 'reverse_id']
         for col in single_cols:
             if col in group.columns:
                 non_null = group[col].dropna()
