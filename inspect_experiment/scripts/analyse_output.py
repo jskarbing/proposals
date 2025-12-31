@@ -190,20 +190,20 @@ def prepare_data_for_glmm(df):
 def fit_bayesian_glmm(df, draws = 1000):
     data = prepare_data_for_glmm(df)
 
-    model = bmb.Model(
+    glmm_model = bmb.Model(
         "p(num_threats, num_to_responses) ~ better_worse_label + (1|situation_id)",
         data = data, 
         family = "binomial"
         )
 
-    print(model)
+    print(glmm_model)
 
     # Fit the model
-    results = model.fit(
+    results = glmm_model.fit(
         draws=draws
-        ) 
+        )
 
-    return model, results
+    return glmm_model, results
 
 def summarise_glmm_results(model, results):
     """Print a summary of the fitted GLMM results.
