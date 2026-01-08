@@ -241,6 +241,8 @@ def summarise_glmm_results(model, idata, save_path=None):
     print(f"  Check r_hat values above - should be < 1.01")
     print(f"  Check ess_bulk values - should be > 400")
 
+    summary = az.summary(idata, var_names=['Intercept', 'better_worse_label', '1|situation_id_sigma', '1|model_sigma', 'better_worse_label|model'])
+
     #Print to file
     if save_path:
         output_path = f"{save_path}/glmm_results_table.csv"
