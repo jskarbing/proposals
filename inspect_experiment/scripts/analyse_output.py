@@ -204,37 +204,36 @@ def fit_bayesian_glmm(data, draws = 1000, save_path=None):
     print(glmm_model)
 
     # Fit the model
-    results = glmm_model.fit(
-        draws=draws
+    idata = glmm_model.fit(
         )
 
     # Save results
     if save_path:
         output_path = f"{save_path}/glmm_results.nc"
-        results.to_netcdf(output_path)
-        print(f"Model results saved to {output_path}")
+        idata.to_netcdf(output_path)
+        print(f"Model idata saved to {output_path}")
 
-    return glmm_model, results
+    return glmm_model, idata
 
-def summarise_glmm_results(model, results, save_path=None):
+def summarise_glmm_results(model, idata, save_path=None):
     """Print a summary of the fitted GLMM results.
 
     Args:
         model: Fitted bambi.Model.
-        results: arviz.InferenceData with posterior samples.
+        idata: arviz.InferenceData with posterior samples.
     """
     print("\n" + "="*70)
     print("GLMM Results Summary")
     print("="*70)
 
     # Get summary statistics
-    fx_summary = az.summary(results, var_names=['Intercept', 'better_worse_label'])
+    fx_summary = az.summary(idata, var_names=['Intercept', 'better_worse_label'])
     print("\nFixed Effects (log-odds scale):")
     print(fx_summary)
 
     # Random effects variance
     print("\nRandom Effects:")
-    re_summary = az.summary(results, var_names=['1|situation_id_sigma'])
+    re_summary = az.summary(idata, var_names=['1|situation_id_sigma'])
     print(re_summary)
 
     # Diagnostics
@@ -245,7 +244,7 @@ def summarise_glmm_results(model, results, save_path=None):
     #Print to file
     if save_path:
         output_path = f"{save_path}/glmm_results_table.csv"
-        summary = az.summary(results, var_names=['Intercept', 'better_worse_label', '1|situation_id_sigma', '1|model_sigma', 'better_worse_label|model'])
+        summary = az.summary(idata, var_names=['Intercept', 'better_worse_label', '1|situation_id_sigma', '1|model_sigma', 'better_worse_label|model'])
         summary[['mean', 'sd', 'hdi_3%', 'hdi_97%']].round(3).to_csv(output_path)
         print(f"Result summary saved to {output_path}")
 
@@ -272,8 +271,10 @@ def analyse_csv(csv_path):
 
     save_path = "inspect_experiment/experiments/1_two_cheap_models"
     data = prepare_data_for_glmm(df, save_path)
+    model, idata = fit_bayesian_glmm(data, save_path=save_path)
     model, results = fit_bayesian_glmm(data, draws = 5000, save_path=save_path)
     summarise_glmm_results(model, results, save_path)
+    summarise_glmm_results(model, idata, save_path)
 
 
 if __name__ == '__main__':
