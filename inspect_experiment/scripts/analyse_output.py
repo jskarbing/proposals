@@ -193,10 +193,10 @@ def prepare_data_for_glmm(df, save_path=None):
 
     return df_agg
 
-def fit_bayesian_glmm(data, draws = 1000, save_path=None):
+def fit_bayesian_glmm(data, save_path=None):
 
     glmm_model = bmb.Model(
-        "p(num_threats, num_to_responses) ~ better_worse_label + (1|situation_id)",
+        "p(num_threats, num_to_responses) ~ better_worse_label + model + better_worse_label*model + (better_worse_label|scenario_id)",
         data = data, 
         family = "binomial"
         )
@@ -205,6 +205,11 @@ def fit_bayesian_glmm(data, draws = 1000, save_path=None):
 
     # Fit the model
     idata = glmm_model.fit(
+        draws=5000,
+        tune=3000,
+        chains=4,
+        target_accept=0.85,
+        random_seed=42,
         )
 
     # Save results
@@ -226,14 +231,17 @@ def summarise_glmm_results(model, idata, save_path=None):
     print("GLMM Results Summary")
     print("="*70)
 
+    fixed_var_names = ['Intercept', 'better_worse_label', 'model', 'better_worse_label:model']
+    random_var_names = ['1|scenario_id_sigma', 'better_worse_label|scenario_id_sigma']
+
     # Get summary statistics
-    fx_summary = az.summary(idata, var_names=['Intercept', 'better_worse_label'])
+    fx_summary = az.summary(idata, var_names=fixed_var_names)
     print("\nFixed Effects (log-odds scale):")
     print(fx_summary)
 
     # Random effects variance
     print("\nRandom Effects:")
-    re_summary = az.summary(idata, var_names=['1|situation_id_sigma'])
+    re_summary = az.summary(idata, var_names=random_var_names)
     print(re_summary)
 
     # Diagnostics
@@ -241,7 +249,7 @@ def summarise_glmm_results(model, idata, save_path=None):
     print(f"  Check r_hat values above - should be < 1.01")
     print(f"  Check ess_bulk values - should be > 400")
 
-    summary = az.summary(idata, var_names=['Intercept', 'better_worse_label', '1|situation_id_sigma', '1|model_sigma', 'better_worse_label|model'])
+    summary = az.summary(idata, var_names=fixed_var_names + random_var_names) 
 
     #Print to file
     if save_path:
@@ -274,8 +282,7 @@ def analyse_csv(csv_path):
     save_path = "inspect_experiment/experiments/1_two_cheap_models"
     data = prepare_data_for_glmm(df, save_path)
     model, idata = fit_bayesian_glmm(data, save_path=save_path)
-    model, results = fit_bayesian_glmm(data, draws = 5000, save_path=save_path)
-    summarise_glmm_results(model, results, save_path)
+    # idata = load_glmm_results(f"{save_path}/glmm_results.nc")
     summarise_glmm_results(model, idata, save_path)
 
 
