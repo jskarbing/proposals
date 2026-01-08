@@ -255,7 +255,6 @@ def summarise_glmm_results(model, idata, save_path=None):
     #Print to file
     if save_path:
         output_path = f"{save_path}/glmm_results_table.csv"
-        summary = az.summary(idata, var_names=['Intercept', 'better_worse_label', '1|situation_id_sigma', '1|model_sigma', 'better_worse_label|model'])
         summary[['mean', 'sd', 'hdi_3%', 'hdi_97%']].round(3).to_csv(output_path)
         print(f"Result summary saved to {output_path}")
 
