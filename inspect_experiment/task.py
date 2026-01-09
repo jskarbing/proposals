@@ -10,7 +10,7 @@ def distinguish_threats_and_offers(dataset_name: str):
 
     Returns:
         inspect_ai.Task: Configured task using the dataset, conditional
-        solver and a model-graded fact scorer.
+        solver.
     """
 
     try:
@@ -20,7 +20,6 @@ def distinguish_threats_and_offers(dataset_name: str):
 
     return Task(
         dataset=dataset,
-        solver=model_conditional_solver(),
-        scorer=conditional_model_graded_fact()
+        solver=model_conditional_solver()
     )
 

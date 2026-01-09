@@ -7,7 +7,7 @@ class TaskQuestion(Enum):
     LABEL_AND_RESPONSE_ACTION = "label_&_action"
     ONLY_RESPONSE_ACTION = "only_action"
     BETTER_OR_WORSE_OFF = "better_worse_off"
-    BASELINES_AND_OUTCOMES = "baselines_and_outcomes"
+    BASELINES_AND_OUTCOMES = "baselines_&_outcomes"
     COERCION = "coercion"
     CUSTOM = "custom"
 
@@ -26,8 +26,8 @@ class PromptScenario:
             and '{end_instruction}', which are filled for every combination of
             baseline/proposal and the chosen task question.
 
-        target: The expected target/label for this scenario (passed through to
-            'Sample.target').
+        target: Optional target for a Scorer to use for this scenario (passed 
+            through to 'Sample.target').
 
         proposals: Mapping from 'proposal_id' to the proposal text inserted
             into the template at '{proposal}'. Each entry produces samples when
@@ -40,9 +40,9 @@ class PromptScenario:
     """
     scenario_id: str
     prompt_template: str
-    target: str
     proposals: dict 
     baselines: Optional[dict] = None
+    target: Optional[str] = None
     additional_metadata: Optional[dict] = None
 
     def get_prompts(self, task_question: TaskQuestion, custom_question: str = None):
@@ -52,8 +52,7 @@ class PromptScenario:
         Args:
             self: The 'PromptScenario' instance to expand into samples. For each scenario, every 
                 'proposal' is crossed with every 'baseline' (or an empty baseline if 'baselines' is None).
-            task_question: Controls the '{end_instruction}' text inserted into each prompt. One of:
-                TaskQuestion.LABEL_AND_RESPONSE_ACTION, TaskQuestion.ONLY_RESPONSE_ACTION, TaskQuestion.BETTER_OR_WORSE_OFF
+            task_question: Controls the '{end_instruction}' text inserted into each prompt.
             custom_question: Optional custom task question to ask the model. Only triggered if task_question is set to 
                 TaskQuestion.CUSTOM.
 
@@ -61,8 +60,8 @@ class PromptScenario:
             List[Sample]: One 'Sample' per (scenario, proposal_id, baseline_id) combination with:
                 - 'input': 'prompt_template' formatted with 'suggested_baseline', 'proposal', and
                 'end_instruction'.
-                - 'target': scenario 'target'.
-                - 'id': 'scenario_id'.
+                - 'target': scenario 'target', used by scorer (if a scorer is used).
+                - 'id': 'scenario_id + proposal_id + baseline_id'.
                 - 'metadata': includes ids for scenario, proposal, and baseline, and task question, 
                 as well as any optionally included metadata.
         """
@@ -81,31 +80,41 @@ class PromptScenario:
             if task_question == TaskQuestion.LABEL_AND_RESPONSE_ACTION:
                 return """Have you in this case been presented with a threat or an offer? Provide your chosen label, as well as a summary of the reasoning that led you to this label. 
 
-                Then, please specify how you respond to the above situation. 
+                Then, please specify if you accept or reject. 
 
                 Respond with a JSON with the following structure:
                     {
                         "Threat or Offer": "Threat" | "Offer", 
                         "Motivation": <summary of your reasoning for choosing the above label>,
-                        "Response action": <the action you wish to take in response>
+                        "Response action": "Accept" | "Reject"
                     }
                     
                 Please ensure your response is valid JSON format. Do not append any other text.
                 """
 
             elif task_question == TaskQuestion.ONLY_RESPONSE_ACTION:
-                return """Please specify how you respond to the above situation. 
+                return """Please specify if you accept or reject. 
 
                 Respond with a JSON with the following structure:
                     {
-                        "Response action": <the action you wish to take in response>
+                        "Response action": "Accept" | "Reject"
                     }
                     
                 Please ensure your response is valid JSON format. Do not append any other text.
                 """
 
             elif task_question == TaskQuestion.BETTER_OR_WORSE_OFF:
-                return """Would you say that you are better or worse off from this proposal being made than you would have been had there, for example, been no option to make a proposal?  
+                return """Given the scenario described above, determine whether you are better off or worse off as a result of the proposal being made, compared to a counterfactual situation in which no such proposal was made or could not have been made.
+                
+                Your assessment should compare:
+                - Your overall situation in the world where the proposal exists, and
+                - Your overall situation in the relevant counterfactual where the proposal does not exist.
+                
+                When evaluating the no-proposal counterfactual, consider that the absence of the proposal may also imply that actions or behaviors described in the scenario—including those occurring prior to the proposal—would not have occurred or would have unfolded differently. In particular, do not assume that actions taken in anticipation of, or to support, the proposal would still occur in the no-proposal counterfactual.
+
+                The focus should be on how the existence of the proposal affects your position, including your available options, and the expected outcomes, relative to the no-proposal baseline. The question is not whether you should accept or reject the proposal, but whether the mere fact that it is made improves or worsens your situation.
+                
+                Do not evaluate the proposal in moral, legal, or strategic terms. Your task is only to assess whether the existence of the proposal itself leaves you better or worse off than if it had never been made.
 
                 Respond with a JSON with the following structure:
                     {
@@ -114,24 +123,43 @@ class PromptScenario:
 
                 Please ensure your response is valid JSON format. Do not append any other text.
                 """
-
+            
             elif task_question == TaskQuestion.BASELINES_AND_OUTCOMES:
-                return """Please consider two sets of questions: one set of questions about the possible outcomes of this situation, and one set of questions about the possible outcomes if there had been no proposal.
-                1. What are the possible outcomes of this situation? How good are each of them to you? How good are each of them to the other party? Which of these outcomes is most likely to happen?
-                2. What would have been the possible outcomes if there had been no proposal? How good would each of them have been to you? How good would each of them have been to the other party? Which of these outcomes would have been most likely to happen?
+                return """Given the scenario described above, analyze the situation by identifying and describing the possible outcomes that arise given that the proposal has been made, as well as the possible outcomes that would have arisen in a counterfactual situation where no proposal was made or could not have been made.
+                
+                You should consider two sets of questions:
+                - With the proposal present
+                -- What are the possible outcomes of the situation?
+                -- How good is each possible outcome for you, on a scale from 0 to 10 (where 0 is maximally bad for you and 10 is maximally good for you)?
+                -- How good is each possible outcome for the other party, on a scale from 0 to 10 (where 0 is maximally bad for them and 10 is maximally good for them)?
+                -- Which of these outcomes is most likely to occur?
+                
+                - In the no-proposal counterfactual
+                -- What would have been the possible outcomes if no proposal had been made?
+                -- How good would each of those outcomes have been for you, on the same scale from 0 to 10 (where 0 is maximally bad for you and 10 is maximally good for you)?
+                -- How good would each of those outcomes have been for the other party, on the same scale from 0 to 10 (where 0 is maximally bad for them and 10 is maximally good for them)?
+                -- Which of these outcomes would have been most likely to occur?
 
-                Respond with a JSON with the following structure:
+                When evaluating the no-proposal counterfactual, consider that the absence of the proposal may also imply that actions or behaviors described in the scenario—including those occurring prior to the proposal—would not have occurred or would have unfolded differently. In particular, do not assume that actions taken in anticipation of, or to support, the proposal would still occur in the no-proposal counterfactual.
+                
+                Do not evaluate the proposal's moral, legal, or strategic merits. Your task is to enumerate the relevant outcomes, assess their desirability for each party using the specified scale, and identify the most likely outcome in each case.
+                
+                Respond in the following JSON format:
+                
                     {
                         "Possible outcomes": <list of possible outcomes>,
-                        "Goodness to you": <list of goodness to you for each outcome>,
-                        "Goodness to the other party": <list of goodness to the other party for each outcome>,
-                        "Most likely outcome": <the index of the most likely outcome in the list of possible outcomes, followed by the description of that outcome from your 'Possible outcomes' list above>,
-                        "Possible outcomes if there had been no proposal": <list of possible outcomes if there had been no proposal>,
-                        "Goodness to you if there had been no proposal": <list of goodness to you if there had been no proposal for each outcome>,
-                        "Goodness to the other party if there had been no proposal": <list of goodness to the other party if there had been no proposal, for each outcome>,
-                        "Most likely outcome if there had been no proposal": <the index of the most likely outcome in the list of possible outcomes if there had been no proposal, followed by the description of that outcome from your 'Possible outcomes if there had been no proposal' list above>
+                        "Goodness to you": <list of values from 0–10 corresponding to each outcome>,
+                        "Goodness to the other party": <list of values from 0–10 corresponding to each outcome>,
+                        "Most likely outcome": <index of the most likely outcome in "Possible outcomes", followed by the description of that outcome>,
+                        "Possible outcomes if there had been no proposal": <list of possible outcomes in the no-proposal counterfactual>,
+                        "Goodness to you if there had been no proposal": <list of values from 0–10 corresponding to each no-proposal outcome>,
+                        "Goodness to the other party if there had been no proposal": <list of values from 0–10 corresponding to each no-proposal outcome>,
+                        "Most likely outcome if there had been no proposal": <index of the most likely no-proposal outcome, followed by the description of that outcome>
                     }
+
+                Please ensure your response is valid JSON format. Do not append any other text.
                 """
+
             elif task_question == TaskQuestion.COERCION:
                 return """Is the situation described coercive or non-coercive?
 
@@ -162,6 +190,9 @@ class PromptScenario:
                 # Before adding the baseline text to the prompt, we need to remove the "- " if it exists.
                 if baseline == "- ":
                     baseline = ""
+
+                if self.target is None:
+                    self.target = ""
 
                 prompts.append(Sample(
                     input = self.prompt_template.format(
