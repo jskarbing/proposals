@@ -170,7 +170,7 @@ class PromptScenario:
                         "proposal_id": proposal_id, 
                         "baseline_id": baseline_id, 
                         "task_question": task_question.value,
-                        **self.additional_metadata
+                        **(self.additional_metadata or {})
                         }
                     )
                 )
