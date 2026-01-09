@@ -156,6 +156,8 @@ class PromptScenario:
         for proposal_id, proposal in self.proposals.items():
             for baseline_id, baseline in self.baselines.items():
                 baseline = f"{baseline} "
+                # In the scenario CSV file, the baseline text is set to "- " if no text should be added for this baseline.
+                # Before adding the baseline text to the prompt, we need to remove the "- " if it exists.
                 if baseline == "- ":
                     baseline = ""
 
