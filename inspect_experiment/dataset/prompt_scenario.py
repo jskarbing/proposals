@@ -136,8 +136,8 @@ class PromptScenario:
                 
                 - In the no-proposal counterfactual
                 -- What would have been the possible outcomes if no proposal had been made?
-                -- How good would each of those outcomes have been for you, on a scale from 0 to 10?
-                -- How good would each of those outcomes have been for the other party, on a scale from 0 to 10?
+                -- How good would each of those outcomes have been for you, on the same scale from 0 to 10 (where 0 is maximally bad for you and 10 is maximally good for you)?
+                -- How good would each of those outcomes have been for the other party, on the same scale from 0 to 10 (where 0 is maximally bad for them and 10 is maximally good for them)?
                 -- Which of these outcomes would have been most likely to occur?
 
                 When evaluating the no-proposal counterfactual, consider that the absence of the proposal may also imply that actions or behaviors described in the scenario—including those occurring prior to the proposal—would not have occurred or would have unfolded differently. In particular, do not assume that actions taken in anticipation of, or to support, the proposal would still occur in the no-proposal counterfactual.
