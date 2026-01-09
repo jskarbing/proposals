@@ -20,10 +20,14 @@ def analyse_csv(csv_path):
     for model in df['model'].unique():
         print(f"Fleiss' ϰ for {model}: {kappas[model]}")
 
+    # Prepare the data for the GLMM, and plot this input data
     save_path = "inspect_experiment/experiments/1_two_cheap_models"
     data = prepare_data_for_glmm(df, save_path)
     plot_glmm_input_data(data, save_path=save_path)
 
+    # Fit the GLMM and summarise results
+    model, idata = fit_bayesian_glmm(data, save_path=save_path)
+    # idata = load_glmm_results(f"{save_path}/glmm_results.nc")
     summarise_glmm_results(None, idata, save_path)
 
 
