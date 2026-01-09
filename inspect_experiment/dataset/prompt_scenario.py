@@ -62,7 +62,7 @@ class PromptScenario:
                 - 'input': 'prompt_template' formatted with 'suggested_baseline', 'proposal', and
                 'end_instruction'.
                 - 'target': scenario 'target'.
-                - 'id': 'scenario_id + proposal_id + baseline_id'.
+                - 'id': 'scenario_id'.
                 - 'metadata': includes ids for scenario, proposal, and baseline, and task question, 
                 as well as any optionally included metadata.
         """
