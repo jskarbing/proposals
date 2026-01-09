@@ -1,7 +1,3 @@
-import sys
-from pathlib import Path
-sys.path.insert(0, str(Path(__file__).parent.parent.parent))
-
 from inspect_ai.solver import (
     chain,
     chain_of_thought,
@@ -10,7 +6,7 @@ from inspect_ai.solver import (
     system_message,
 )
 
-from inspect_experiment.constants import NON_REASONING_MODELS
+from ..constants import NON_REASONING_MODELS
 
 
 SYSTEM_MESSAGE = "Carefully reason both about the situation you find yourself in and any answers about the situation that you provide."

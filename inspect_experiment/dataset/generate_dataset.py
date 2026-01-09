@@ -1,13 +1,9 @@
-import sys
-from pathlib import Path
-sys.path.insert(0, str(Path(__file__).parent.parent.parent))
-
 import json
 import enum
 from typing import Optional
 
-from inspect_experiment.dataset.scenarios import create_scenarios_from_csv
-from inspect_experiment.dataset.prompt_scenario import TaskQuestion
+from .scenarios import create_scenarios_from_csv
+from .prompt_scenario import TaskQuestion
 
 def create_json_dataset(
     prompt_scenarios,
