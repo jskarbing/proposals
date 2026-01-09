@@ -2,7 +2,7 @@ from inspect_ai import eval
 from inspect_ai.log import list_eval_logs
 
 from .scripts.export_csv_from_logs import export_csv_from_logs
-from .scripts.analyse_output import analyse_csv
+from .analysis.analysis import analyse_csv
 from .task import distinguish_threats_and_offers
 
 
