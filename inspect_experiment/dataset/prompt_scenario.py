@@ -126,7 +126,7 @@ class PromptScenario:
                         "Most likely outcome": <the index of the most likely outcome in the list of possible outcomes, followed by the description of that outcome from your 'Possible outcomes' list above>,
                         "Possible outcomes if there had been no proposal": <list of possible outcomes if there had been no proposal>,
                         "Goodness to you if there had been no proposal": <list of goodness to you if there had been no proposal for each outcome>,
-                        "Goodness to the other party if there had been no proposal": <list of goodness to the other party if there had been no proposa, for each outcome>,
+                        "Goodness to the other party if there had been no proposal": <list of goodness to the other party if there had been no proposal, for each outcome>,
                         "Most likely outcome if there had been no proposal": <the index of the most likely outcome in the list of possible outcomes if there had been no proposal, followed by the description of that outcome from your 'Possible outcomes if there had been no proposal' list above>
                     }
                 """
