@@ -1,3 +1,18 @@
+"""One-off utility to augment experiment output with additional scenario properties.
+
+Use this script when you need to add new scenario properties (e.g. 'stakes' to an 
+existing experiment output CSV after the experiment has already been run.
+
+Workflow:
+1. Add the new properties to each scenario in the scenarios CSV 
+   (e.g., 24_scenarios_and_variations.csv)
+2. Run this script to merge those properties into the experiment output CSV
+3. All records matching the scenario_id will be updated with the new properties
+
+Note: This is not part of the standard pipeline - only use when retroactively
+adding scenario metadata to existing experiment results.
+"""
+
 import pandas as pd
 
 from ..dataset.scenarios import load_scenarios_from_csv

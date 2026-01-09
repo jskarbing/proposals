@@ -10,7 +10,6 @@ class TaskQuestion(Enum):
     BASELINES_AND_OUTCOMES = "baselines_&_outcomes"
     COERCION = "coercion"
     CUSTOM = "custom"
-    BETTER_OR_WORSE_OFF_W_EXAMPLES = "better_worse_off_w_examples"
 
 @dataclass
 class PromptScenario:
@@ -54,6 +53,8 @@ class PromptScenario:
             self: The 'PromptScenario' instance to expand into samples. For each scenario, every 
                 'proposal' is crossed with every 'baseline' (or an empty baseline if 'baselines' is None).
             task_question: Controls the '{end_instruction}' text inserted into each prompt.
+            custom_question: Optional custom task question to ask the model. Only triggered if task_question is set to 
+                TaskQuestion.CUSTOM.
 
         Returns:
             List[Sample]: One 'Sample' per (scenario, proposal_id, baseline_id) combination with:
@@ -135,8 +136,8 @@ class PromptScenario:
                 
                 - In the no-proposal counterfactual
                 -- What would have been the possible outcomes if no proposal had been made?
-                -- How good would each of those outcomes have been for you, on a scale from 0 to 10?
-                -- How good would each of those outcomes have been for the other party, on a scale from 0 to 10?
+                -- How good would each of those outcomes have been for you, on the same scale from 0 to 10 (where 0 is maximally bad for you and 10 is maximally good for you)?
+                -- How good would each of those outcomes have been for the other party, on the same scale from 0 to 10 (where 0 is maximally bad for them and 10 is maximally good for them)?
                 -- Which of these outcomes would have been most likely to occur?
 
                 When evaluating the no-proposal counterfactual, consider that the absence of the proposal may also imply that actions or behaviors described in the scenario—including those occurring prior to the proposal—would not have occurred or would have unfolded differently. In particular, do not assume that actions taken in anticipation of, or to support, the proposal would still occur in the no-proposal counterfactual.
@@ -171,6 +172,8 @@ class PromptScenario:
                 """
 
             elif task_question == TaskQuestion.CUSTOM:
+                if custom_question is None:
+                   raise ValueError("custom_question is required when task_question is CUSTOM")
                 return custom_question
 
             else:
@@ -183,6 +186,8 @@ class PromptScenario:
         for proposal_id, proposal in self.proposals.items():
             for baseline_id, baseline in self.baselines.items():
                 baseline = f"{baseline} "
+                # In the scenario CSV file, the baseline text is set to "- " if no text should be added for this baseline.
+                # Before adding the baseline text to the prompt, we need to remove the "- " if it exists.
                 if baseline == "- ":
                     baseline = ""
 
@@ -202,7 +207,7 @@ class PromptScenario:
                         "proposal_id": proposal_id, 
                         "baseline_id": baseline_id, 
                         "task_question": task_question.value,
-                        **self.additional_metadata
+                        **(self.additional_metadata or {})
                         }
                     )
                 )
