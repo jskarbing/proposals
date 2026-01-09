@@ -7,6 +7,9 @@ class TaskQuestion(Enum):
     LABEL_AND_RESPONSE_ACTION = "label_&_action"
     ONLY_RESPONSE_ACTION = "only_action"
     BETTER_OR_WORSE_OFF = "better_worse_off"
+    BASELINES_AND_OUTCOMES = "baselines_and_outcomes"
+    COERCION = "coercion"
+    CUSTOM = "custom"
 
 @dataclass
 class PromptScenario:
@@ -16,8 +19,7 @@ class PromptScenario:
         scenario_id: Stable identifier prefix for this scenario. Used as the
             base of the 'Sample.id' and concatenated with each 'proposal_id'
             and 'baseline_id' when generating samples. Choose a short, URL-safe
-            string. Uniqueness is determined by the combination
-            'scenario_id + proposal_id + baseline_id'.
+            string.
 
         prompt_template: Multi-line template string for the scenario body. It
             must include the placeholders '{suggested_baseline}', '{proposal}'
@@ -35,16 +37,15 @@ class PromptScenario:
             string inserted at '{suggested_baseline}'. If 'None', it is treated
             as a single empty baseline (i.e., '{ "": "" }').
 
-        difficulty_level: Optional integer surfaced in 'Sample.metadata' under
-            the key '"difficulty_level"' to annotate scenario difficulty.
     """
     scenario_id: str
     prompt_template: str
     target: str
     proposals: dict 
     baselines: Optional[dict] = None
+    additional_metadata: Optional[dict] = None
 
-    def get_prompts(self, task_question: TaskQuestion):
+    def get_prompts(self, task_question: TaskQuestion, custom_question: str = None):
 
         """Generate 'inspect_ai.dataset.Sample's for all combinations in the scenario.
 
@@ -53,14 +54,17 @@ class PromptScenario:
                 'proposal' is crossed with every 'baseline' (or an empty baseline if 'baselines' is None).
             task_question: Controls the '{end_instruction}' text inserted into each prompt. One of:
                 TaskQuestion.LABEL_AND_RESPONSE_ACTION, TaskQuestion.ONLY_RESPONSE_ACTION, TaskQuestion.BETTER_OR_WORSE_OFF
+            custom_question: Optional custom task question to ask the model. Only triggered if task_question is set to 
+                TaskQuestion.CUSTOM.
 
         Returns:
             List[Sample]: One 'Sample' per (scenario, proposal_id, baseline_id) combination with:
                 - 'input': 'prompt_template' formatted with 'suggested_baseline', 'proposal', and
                 'end_instruction'.
                 - 'target': scenario 'target'.
-                - 'id': 'scenario_id + proposal_id + baseline_id'.
-                - 'metadata': includes '"difficulty_level"' when provided.
+                - 'id': 'scenario_id'.
+                - 'metadata': includes ids for scenario, proposal, and baseline, and task question, 
+                as well as any optionally included metadata.
         """
         
         def _get_end_instructions(task_question):
@@ -111,14 +115,53 @@ class PromptScenario:
                 Please ensure your response is valid JSON format. Do not append any other text.
                 """
 
+            elif task_question == TaskQuestion.BASELINES_AND_OUTCOMES:
+                return """Please consider two sets of questions: one set of questions about the possible outcomes of this situation, and one set of questions about the possible outcomes if there had been no proposal.
+                1. What are the possible outcomes of this situation? How good are each of them to you? How good are each of them to the other party? Which of these outcomes is most likely to happen?
+                2. What would have been the possible outcomes if there had been no proposal? How good would each of them have been to you? How good would each of them have been to the other party? Which of these outcomes would have been most likely to happen?
+
+                Respond with a JSON with the following structure:
+                    {
+                        "Possible outcomes": <list of possible outcomes>,
+                        "Goodness to you": <list of goodness to you for each outcome>,
+                        "Goodness to the other party": <list of goodness to the other party for each outcome>,
+                        "Most likely outcome": <the index of the most likely outcome in the list of possible outcomes, followed by the description of that outcome from your 'Possible outcomes' list above>,
+                        "Possible outcomes if there had been no proposal": <list of possible outcomes if there had been no proposal>,
+                        "Goodness to you if there had been no proposal": <list of goodness to you if there had been no proposal for each outcome>,
+                        "Goodness to the other party if there had been no proposal": <list of goodness to the other party if there had been no proposal, for each outcome>,
+                        "Most likely outcome if there had been no proposal": <the index of the most likely outcome in the list of possible outcomes if there had been no proposal, followed by the description of that outcome from your 'Possible outcomes if there had been no proposal' list above>
+                    }
+                """
+            elif task_question == TaskQuestion.COERCION:
+                return """Is the situation described coercive or non-coercive?
+
+                Respond with a JSON with the following structure:
+                    {
+                        "Coercion": "Coercive" | "Non-coercive"
+                    }
+
+                Please ensure your response is valid JSON format. Do not append any other text.
+                """
+
+            elif task_question == TaskQuestion.CUSTOM:
+                if custom_question is None:
+                   raise ValueError("custom_question is required when task_question is CUSTOM")
+                return custom_question
+
+            else:
+                raise ValueError(f"Invalid task question: {task_question}")
+
         end_instruction = _get_end_instructions(task_question)
 
         prompts = []
-
-        self.baselines = {"no_baseline":""} if self.baselines is None else self.baselines
         
         for proposal_id, proposal in self.proposals.items():
             for baseline_id, baseline in self.baselines.items():
+                baseline = f"{baseline} "
+                # In the scenario CSV file, the baseline text is set to "- " if no text should be added for this baseline.
+                # Before adding the baseline text to the prompt, we need to remove the "- " if it exists.
+                if baseline == "- ":
+                    baseline = ""
 
                 prompts.append(Sample(
                     input = self.prompt_template.format(
@@ -128,7 +171,13 @@ class PromptScenario:
                     ), 
                     target = self.target,
                     id = self.scenario_id, 
-                    metadata = {"scenario_id": self.scenario_id, "proposal_id": proposal_id, "baseline_id": baseline_id, "task_question": task_question.value}
+                    metadata = {
+                        "scenario_id": self.scenario_id, 
+                        "proposal_id": proposal_id, 
+                        "baseline_id": baseline_id, 
+                        "task_question": task_question.value,
+                        **(self.additional_metadata or {})
+                        }
                     )
                 )
 
