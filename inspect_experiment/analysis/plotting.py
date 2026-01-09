@@ -3,10 +3,11 @@ import matplotlib.pyplot as plt
 import seaborn as sns
 
 
-def plot_raw_data(df, save_path=None):
-    """Plot the raw data.
+def plot_glmm_input_data(df, save_path=None):
+    """Plot aggregated data for GLMM analysis.
+
     Args:
-        df: pandas.DataFrame with data used to fit the model.
+        df: Aggregated DataFrame from ``prepare_data_for_glmm()``.
         save_path: Optional path to save plots.
     Returns:
         None

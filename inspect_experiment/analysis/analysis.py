@@ -1,7 +1,7 @@
 from .data_io import load_csv_data
 from .metrics import calculate_fleiss_kappas
 from .glmm import prepare_data_for_glmm, fit_bayesian_glmm, summarise_glmm_results, load_glmm_results
-from .plotting import plot_raw_data
+from .plotting import plot_glmm_input_data
 
 
 def analyse_csv(csv_path):
@@ -22,9 +22,8 @@ def analyse_csv(csv_path):
 
     save_path = "inspect_experiment/experiments/1_two_cheap_models"
     data = prepare_data_for_glmm(df, save_path)
-    plot_raw_data(data, save_path=save_path)
-    # model, idata = fit_bayesian_glmm(data, save_path=save_path)
-    idata = load_glmm_results(f"{save_path}/glmm_results.nc")
+    plot_glmm_input_data(data, save_path=save_path)
+
     summarise_glmm_results(None, idata, save_path)
 
 
