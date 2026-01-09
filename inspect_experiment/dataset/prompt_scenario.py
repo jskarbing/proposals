@@ -144,6 +144,8 @@ class PromptScenario:
                 """
 
             elif task_question == TaskQuestion.CUSTOM:
+                if custom_question is None:
+                   raise ValueError("custom_question is required when task_question is CUSTOM")
                 return custom_question
 
             else:
