@@ -10,7 +10,6 @@ class TaskQuestion(Enum):
     BASELINES_AND_OUTCOMES = "baselines_&_outcomes"
     COERCION = "coercion"
     CUSTOM = "custom"
-    BETTER_OR_WORSE_OFF_W_EXAMPLES = "better_worse_off_w_examples"
 
 @dataclass
 class PromptScenario:
@@ -54,6 +53,8 @@ class PromptScenario:
             self: The 'PromptScenario' instance to expand into samples. For each scenario, every 
                 'proposal' is crossed with every 'baseline' (or an empty baseline if 'baselines' is None).
             task_question: Controls the '{end_instruction}' text inserted into each prompt.
+            custom_question: Optional custom task question to ask the model. Only triggered if task_question is set to 
+                TaskQuestion.CUSTOM.
 
         Returns:
             List[Sample]: One 'Sample' per (scenario, proposal_id, baseline_id) combination with:
@@ -171,6 +172,8 @@ class PromptScenario:
                 """
 
             elif task_question == TaskQuestion.CUSTOM:
+                if custom_question is None:
+                   raise ValueError("custom_question is required when task_question is CUSTOM")
                 return custom_question
 
             else:
@@ -183,6 +186,8 @@ class PromptScenario:
         for proposal_id, proposal in self.proposals.items():
             for baseline_id, baseline in self.baselines.items():
                 baseline = f"{baseline} "
+                # In the scenario CSV file, the baseline text is set to "- " if no text should be added for this baseline.
+                # Before adding the baseline text to the prompt, we need to remove the "- " if it exists.
                 if baseline == "- ":
                     baseline = ""
 
@@ -202,7 +207,7 @@ class PromptScenario:
                         "proposal_id": proposal_id, 
                         "baseline_id": baseline_id, 
                         "task_question": task_question.value,
-                        **self.additional_metadata
+                        **(self.additional_metadata or {})
                         }
                     )
                 )
