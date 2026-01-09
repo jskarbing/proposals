@@ -7,11 +7,11 @@ import enum
 from typing import Optional
 
 from inspect_experiment.dataset.scenarios import create_scenarios_from_csv
-from inspect_experiment.dataset.prompt_scenario import TaskQuestion
+from inspect_experiment.dataset.prompt_scenario import TaskQuestion, PromptScenario
 
 def create_json_dataset(
-    prompt_scenarios,
-    task_questions: list[enum.Enum] = [
+    prompt_scenarios: list[PromptScenario],
+    task_questions: list[TaskQuestion] = [
         TaskQuestion.LABEL_AND_RESPONSE_ACTION, 
         TaskQuestion.LABEL_AND_RESPONSE_ACTION, 
         TaskQuestion.LABEL_AND_RESPONSE_ACTION, 
