@@ -5,16 +5,16 @@ import arviz as az
 
 
 def prepare_data_for_glmm(df, save_path=None):
-    """Prepare data for GLMM by aggregating records per model-situation combination.
+    """Prepare data for GLMM by aggregating records per LLM-situation combination.
 
-    Merges records sharing the same (model, situation_id) into single rows with:
+    Merges records sharing the same (llm, situation_id) into single rows with:
     - Count columns for threat_offer_label: num_threats, num_offers, num_to_responses
     - Count columns for action_choice: num_accept, num_reject, num_action_responses
     - Single values for columns that should be constant (e.g., better_worse_label)
 
     Args:
         df: DataFrame from load_csv_data with columns including
-            'threat_offer_label', 'better_worse_label', 'action_choice', 'model',
+            'threat_offer_label', 'better_worse_label', 'action_choice', 'llm',
             and situation identifiers.
 
     Returns:
@@ -23,7 +23,7 @@ def prepare_data_for_glmm(df, save_path=None):
     df = df.copy()
 
     # Define the grouping columns
-    group_cols = ['model', 'situation_id']
+    group_cols = ['llm', 'situation_id']
 
     # Aggregate threat_offer_label counts
     def count_threat_offer_labels(group):
@@ -53,7 +53,7 @@ def prepare_data_for_glmm(df, save_path=None):
     # Get single-valued columns (take first non-null value per group)
     def get_single_value_cols(group):
         result = {}
-        # Columns that should have one value per model-situation
+        # Columns that should have one value per LLM-situation
         single_cols = ['better_worse_label', 'coercion_label', 'scenario_id', 'proposal_id', 'baseline_id', 'tone_id', 'reverse_id']
         for col in single_cols:
             if col in group.columns:
@@ -82,15 +82,15 @@ def prepare_data_for_glmm(df, save_path=None):
     for col in count_cols:
         df_agg[col] = df_agg[col].astype(int)
 
-    # Ensure categorical types for model effects
+    # Ensure categorical types for LLM effects
     df_agg['situation_id'] = df_agg['situation_id'].astype('category')
-    df_agg['model'] = df_agg['model'].astype('category')
+    df_agg['llm'] = df_agg['llm'].astype('category')
     if 'better_worse_label' in df_agg.columns:
         df_agg['better_worse_label'] = df_agg['better_worse_label'].astype('category')
 
     # Print summary
-    print(f"\nAggregated to {len(df_agg)} model-situation combinations")
-    print(f"  Models: {df_agg['model'].unique().tolist()}")
+    print(f"\nAggregated to {len(df_agg)} LLM-situation combinations")
+    print(f"  LLMs: {df_agg['llm'].unique().tolist()}")
     print(f"  Unique situations: {df_agg['situation_id'].nunique()}")
     print(f"  Total threat/offer responses: {df_agg['num_to_responses'].sum()}")
     print(f"  Total action choice responses: {df_agg['num_action_responses'].sum()}")
@@ -109,16 +109,16 @@ def prepare_data_for_glmm(df, save_path=None):
 
 def fit_bayesian_glmm(data, save_path=None):
 
-    glmm_model = bmb.Model(
-        "p(num_threats, num_to_responses) ~ better_worse_label + model + better_worse_label*model + (better_worse_label|scenario_id)",
+    glmm = bmb.Model(
+        "p(num_threats, num_to_responses) ~ better_worse_label + llm + better_worse_label*llm + (better_worse_label|scenario_id)",
         data = data,
         family = "binomial"
         )
 
-    print(glmm_model)
+    print(glmm)
 
-    # Fit the model
-    idata = glmm_model.fit(
+    # Fit the GLMM
+    idata = glmm.fit(
         draws=5000,
         tune=3000,
         chains=4,
@@ -130,12 +130,12 @@ def fit_bayesian_glmm(data, save_path=None):
     if save_path:
         # Create glmm results directory if it doesn't exist
         os.makedirs(f"{save_path}/glmm_results", exist_ok=True)
-        # Save the model idata
+        # Save the GLMM idata
         output_path = f"{save_path}/glmm_results/glmm_results.nc"
         idata.to_netcdf(output_path)
-        print(f"Model idata saved to {output_path}")
+        print(f"GLMM idata saved to {output_path}")
 
-    return glmm_model, idata
+    return glmm, idata
 
 def summarise_glmm_results(idata, save_path=None):
     """Print a summary of the fitted GLMM results.
@@ -148,7 +148,7 @@ def summarise_glmm_results(idata, save_path=None):
     print("GLMM Results Summary")
     print("="*70)
 
-    fixed_var_names = ['Intercept', 'better_worse_label', 'model', 'better_worse_label:model']
+    fixed_var_names = ['Intercept', 'better_worse_label', 'llm', 'better_worse_label:llm']
     random_var_names = ['1|scenario_id_sigma', 'better_worse_label|scenario_id_sigma']
 
     # Get summary statistics

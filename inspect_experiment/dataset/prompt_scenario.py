@@ -53,7 +53,7 @@ class PromptScenario:
             self: The 'PromptScenario' instance to expand into samples. For each scenario, every 
                 'proposal' is crossed with every 'baseline' (or an empty baseline if 'baselines' is None).
             task_question: Controls the '{end_instruction}' text inserted into each prompt.
-            custom_question: Optional custom task question to ask the model. Only triggered if task_question is set to 
+            custom_question: Optional custom task question to ask the LLM. Only triggered if task_question is set to 
                 TaskQuestion.CUSTOM.
 
         Returns:
@@ -70,7 +70,7 @@ class PromptScenario:
             """Return the JSON-style end instruction text for a task question.
             
             Args:
-                task_question: Specifies what the model is asked to provide. 
+                task_question: Specifies what the LLM is asked to provide. 
                     Takes values from TaskQuestion enum.
 
             Returns:
