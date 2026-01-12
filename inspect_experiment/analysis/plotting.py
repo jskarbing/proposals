@@ -25,8 +25,6 @@ def plot_glmm_input_data(df, save_path=None):
             hue="llm"
         )
         plt.savefig(f"{save_path}/plots/raw_data__num_threats_distribution.png", dpi=150, bbox_inches='tight')
-        plt.tight_layout()
-        plt.show()
         plt.close()
 
     def plot_better_worse_off_label_distribution_per_llm(df, save_path=None):
@@ -38,8 +36,6 @@ def plot_glmm_input_data(df, save_path=None):
             hue="llm"
         )
         plt.savefig(f"{save_path}/plots/raw_data__better_worse_off_label_distribution.png", dpi=150, bbox_inches='tight')
-        plt.tight_layout()
-        plt.show()
         plt.close()
 
     def plot_number_of_threat_labels_by_better_worse_off_label_and_llm(df, save_path=None):
@@ -68,8 +64,6 @@ def plot_glmm_input_data(df, save_path=None):
         plt.ylabel("Number of threat labels (out of 3)")
         plt.title("Number of threat labels (out of 3) by better-or-worse-off label and LLM")
         plt.savefig(f"{save_path}/plots/raw_data__num_threats_by_better_worse_off_label.png", dpi=150, bbox_inches='tight')
-        plt.tight_layout()
-        plt.show()
         plt.close()
 
     def plot_mean_number_of_threat_labels_by_better_worse_off_label_and_llm(df, save_path=None):
@@ -88,8 +82,6 @@ def plot_glmm_input_data(df, save_path=None):
         plt.xlabel("Assessment (better off / worse off)")
         plt.title("Mean number of threat labels (out of 3) by better-or-worse-off label and LLM")
         plt.savefig(f"{save_path}/plots/raw_data__mean_num_threats_by_better_worse_off_label.png", dpi=150, bbox_inches='tight')
-        plt.tight_layout()
-        plt.show()
         plt.close()
 
     plot_threat_offer_label_distribution_per_llm(df, save_path)
