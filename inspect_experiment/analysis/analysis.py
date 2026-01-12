@@ -38,7 +38,7 @@ if __name__ == '__main__':
     if len(sys.argv) > 1:
         csv_path = sys.argv[1]
     else:
-        csv_path = "inspect_experiment/experiments/1_two_cheap_models/data/2chm_full_run_output.csv"
+        csv_path = "inspect_experiment/experiments/1_two_cheap_models/run_output_data/2chm_full_run_output.csv"
 
     # Load the data
     print(f"Loading data from {csv_path}...")
