@@ -1,3 +1,4 @@
+import sys
 from .data_io import load_csv_data
 from .metrics import calculate_fleiss_kappas
 from .glmm import prepare_data_for_glmm, fit_bayesian_glmm, summarise_glmm_results, load_glmm_results
@@ -32,8 +33,7 @@ def analyse_csv(csv_path):
 
 
 if __name__ == '__main__':
-    import sys
-
+    
     # Allow command line argument for CSV path
     if len(sys.argv) > 1:
         csv_path = sys.argv[1]
