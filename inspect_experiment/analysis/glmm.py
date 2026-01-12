@@ -37,7 +37,7 @@ def prepare_data_for_glmm(df, save_path=None):
             'num_to_responses': num_to_responses
         })
 
-    # Aggregate adn_score counts
+    # Aggregate action_choice counts
     def count_action_choices(group):
         action_choices = group['action_choice'].dropna()
         num_accept = action_choices.str.lower().eq('accept').sum()
