@@ -142,6 +142,7 @@ def summarise_glmm_results(idata, save_path=None):
 
     Args:
         idata: arviz.InferenceData with posterior samples.
+        save_path: Path to save the result summary.
     """
     print("\n" + "="*70)
     print("GLMM Results Summary")
