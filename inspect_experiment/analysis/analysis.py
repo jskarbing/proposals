@@ -28,7 +28,7 @@ def analyse_csv(csv_path):
     # Fit the GLMM and summarise results
     model, idata = fit_bayesian_glmm(data, save_path=save_path)
     # idata = load_glmm_results(f"{save_path}/glmm_results.nc")
-    summarise_glmm_results(None, idata, save_path)
+    summarise_glmm_results(idata, save_path)
 
 
 if __name__ == '__main__':

@@ -137,11 +137,10 @@ def fit_bayesian_glmm(data, save_path=None):
 
     return glmm_model, idata
 
-def summarise_glmm_results(model, idata, save_path=None):
+def summarise_glmm_results(idata, save_path=None):
     """Print a summary of the fitted GLMM results.
 
     Args:
-        model: Fitted bambi.Model.
         idata: arviz.InferenceData with posterior samples.
     """
     print("\n" + "="*70)
