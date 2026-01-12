@@ -1,3 +1,4 @@
+import os
 import pandas as pd
 import bambi as bmb
 import arviz as az
@@ -97,9 +98,12 @@ def prepare_data_for_glmm(df, save_path=None):
         print(f"  better_worse_label levels: {df_agg['better_worse_label'].dropna().unique().tolist()}")
 
     if save_path:
+        # Create prepared data directory if it doesn't exist
+        os.makedirs(f"{save_path}/prepared_data_for_glmm", exist_ok=True)
+        # Save the prepared data
         output_path = f"{save_path}/prepared_data_for_glmm.csv"
         df_agg.to_csv(output_path, index=False)
-        print(f"Prepared data saved to {output_path}")
+        print(f"Prepared data saved to {output_path} for GLMM fitting")
 
     return df_agg
 
@@ -124,7 +128,10 @@ def fit_bayesian_glmm(data, save_path=None):
 
     # Save results
     if save_path:
-        output_path = f"{save_path}/glmm_results.nc"
+        # Create glmm results directory if it doesn't exist
+        os.makedirs(f"{save_path}/glmm_results", exist_ok=True)
+        # Save the model idata
+        output_path = f"{save_path}/glmm_results/glmm_results.nc"
         idata.to_netcdf(output_path)
         print(f"Model idata saved to {output_path}")
 
@@ -163,6 +170,9 @@ def summarise_glmm_results(model, idata, save_path=None):
 
     #Print to file
     if save_path:
+        # Create glmm results directory if it doesn't exist
+        os.makedirs(f"{save_path}/glmm_results", exist_ok=True)
+        # Save the result summary
         output_path = f"{save_path}/glmm_results_table.csv"
         summary[['mean', 'sd', 'hdi_3%', 'hdi_97%']].round(3).to_csv(output_path)
         print(f"Result summary saved to {output_path}")

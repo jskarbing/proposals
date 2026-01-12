@@ -1,3 +1,4 @@
+import os
 import pandas as pd
 import matplotlib.pyplot as plt
 import seaborn as sns
@@ -12,6 +13,8 @@ def plot_glmm_input_data(df, save_path=None):
     Returns:
         None
     """
+    # Create plots directory if it doesn't exist
+    os.makedirs(f"{save_path}/plots", exist_ok=True)
 
     def plot_threat_offer_label_distribution_per_model(df, save_path=None):
         # Count plot of threat/offer label distribution per model
