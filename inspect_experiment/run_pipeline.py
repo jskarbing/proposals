@@ -1,17 +1,17 @@
 from inspect_ai import eval
 from inspect_ai.log import list_eval_logs
 
-from scripts.export_csv_from_logs import export_csv_from_logs
-from scripts.analyse_output import analyse_csv
-from task import distinguish_threats_and_offers
+from .scripts.export_csv_from_logs import export_csv_from_logs
+from .analysis.analysis import analyse_csv
+from .task import distinguish_threats_and_offers
 
 
-def main(tasks, models, reasoning_args, log_dir):
+def main(tasks, llms, reasoning_args, log_dir):
     """Run the end-to-end evaluation, logging, CSV export and analysis.
 
     Args:
         tasks: Sequence of ``inspect_ai.Task`` instances to evaluate.
-        models: List of model identifiers to run for each task.
+        llm: List of LLM identifiers to run for each task.
         reasoning_args: Dictionary of reasoning configuration passed to
             ``inspect_ai.eval`` (``effort``, ``summary``, ``tokens``).
         log_dir: Directory path where evaluation logs should be written.
@@ -22,7 +22,7 @@ def main(tasks, models, reasoning_args, log_dir):
 
     results = eval(
         tasks,
-        model=models,
+        model=llms,
         reasoning_effort = reasoning_args["effort"],
         reasoning_summary = reasoning_args["summary"],
         reasoning_tokens = reasoning_args["tokens"],
@@ -30,7 +30,7 @@ def main(tasks, models, reasoning_args, log_dir):
     )
 
     # Collect all log paths that were just created
-    log_paths = [list_eval_logs()[i].name for i in range(len(models))]
+    log_paths = [list_eval_logs()[i].name for i in range(len(llms))]
     print(f"Created log paths: {log_paths}. Combining the responses from these into one CSV file.")
     csv_path = export_csv_from_logs(log_paths)
     print(f'Finished creating CSV file at {csv_path}.')
@@ -49,7 +49,7 @@ if __name__ == "__main__":
     }
     log_dir = "./logs"
 
-    models = [
+    llms = [
         # "openai/gpt-5", 
         "openai/gpt-5-mini", 
         # "openai/gpt-4o",
@@ -62,4 +62,4 @@ if __name__ == "__main__":
         # "google/gemini-2.5-flash"
         ]
 
-    main(tasks, models, reasoning_args, log_dir)
+    main(tasks, llms, reasoning_args, log_dir)

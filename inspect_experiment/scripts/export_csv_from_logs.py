@@ -1,7 +1,3 @@
-import sys
-from pathlib import Path
-sys.path.insert(0, str(Path(__file__).parent.parent.parent))
-
 import json
 import pandas as pd
 from inspect_ai.log import list_eval_logs, EvalSample
@@ -11,7 +7,7 @@ from datetime import datetime
 from inspect_ai.analysis._dataframe.samples.extract import sample_input_as_str
 from inspect_ai.analysis._dataframe.extract import list_as_str, score_values
 
-from inspect_experiment.constants import NON_REASONING_MODELS
+from ..constants import NON_REASONING_LLMS
 
 ''' Customise columns to include in dataframe '''
 
@@ -23,7 +19,7 @@ def get_reasoning_str(sample: EvalSample) -> str:
     `summary` field. If neither is available, returns an empty string.
 
     Args:
-        sample: The `EvalSample` containing the model output to inspect.
+        sample: The `EvalSample` containing the LLM output for an Inspect AI run.
 
     Returns:
         The reasoning text, a summary fallback, or an empty string if none.
@@ -48,18 +44,18 @@ def get_response_str(sample: EvalSample) -> str:
     returns an empty string.
 
     Args:
-        sample: The `EvalSample` containing the model output to inspect.
+        sample: The `EvalSample` containing the LLM output for an Inspect AI run.
 
     Returns:
         The assistant's text response, or an empty string if not present.
     """
     message_content = sample.output.choices[0].message.content
 
-    # For some non-reasoning models, the message content is a string
+    # For some non-reasoning LLMs, the message content is a string
     if isinstance(message_content, str):
         return message_content
 
-    # For reasoning models, message content is a list containing both reasoning and model responses
+    # For reasoning LLMs, message content is a list containing both LLM reasoning and LLM responses
     elif isinstance(message_content, list):
         for content in message_content:
             if content.type == "text":
@@ -67,7 +63,7 @@ def get_response_str(sample: EvalSample) -> str:
     return ""
 
 def expand_non_reasoning_cot(df, col='response'):
-    """Expands the COT from the JSON string in the response column for non-reasoning models.
+    """Expands the COT from the JSON string in the response column for non-reasoning LLMs.
 
     Args:
         df: DataFrame containing the column to expand.
@@ -80,7 +76,7 @@ def expand_non_reasoning_cot(df, col='response'):
     # Clean potential fences and inline backticks from response column, to avoid these ending up in the COT string.
     df[col] = df[col].str.strip("```json").str.strip("```").str.strip("\n")
     
-    non_reasoning_mask = df['model'].isin(NON_REASONING_MODELS)
+    non_reasoning_mask = df['llm'].isin(NON_REASONING_LLMS)
 
     def separate_cot_from_json(x):
         start = x.find("{")
@@ -151,7 +147,7 @@ SampleAssistantMessage: list[Column] = [
 CustomColumns: list[Column] = [
     SampleColumn("metadata_*", path="metadata"),
     SampleColumn("id", path="id", required=True, type=str),
-    EvalColumn("model", path="eval.model"),
+    EvalColumn("llm", path="eval.model"),
     EvalColumn("metadata", path="eval.metadata"),
     SampleColumn("input", path=sample_input_as_str, required=True),
     SampleColumn("target", path="target", required=True, value=list_as_str),
@@ -174,8 +170,8 @@ def export_csv_from_logs(log_paths = [list_eval_logs()[0].name]):
     # Create dataframe from logs.
     df = samples_df(logs=log_paths, columns= CustomColumns + SampleAssistantMessage + SampleReasoning)
 
-    # If df contains responses from non-reasoning models, separate out the COT for these records. 
-    if any(df['model'].isin(NON_REASONING_MODELS)):
+    # If df contains responses from non-reasoning LLMs, separate out the COT for these records. 
+    if any(df['llm'].isin(NON_REASONING_LLMS)):
         df = expand_non_reasoning_cot(df, 'response')
     
     # Then expand the JSON for all records, and clear the response column for records where JSON parsing succeeded.

@@ -13,12 +13,9 @@ Note: This is not part of the standard pipeline - only use when retroactively
 adding scenario metadata to existing experiment results.
 """
 
-import sys
-from pathlib import Path
-sys.path.insert(0, str(Path(__file__).parent.parent.parent))
-
 import pandas as pd
-from inspect_experiment.dataset.scenarios import load_scenarios_from_csv
+
+from ..dataset.scenarios import load_scenarios_from_csv
 
 def add_scenario_properties_to_output_file(
     scenario_csv_path: str, 

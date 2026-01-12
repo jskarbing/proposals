@@ -1,7 +1,3 @@
-import sys
-from pathlib import Path
-sys.path.insert(0, str(Path(__file__).parent.parent.parent))
-
 from inspect_ai.solver import (
     chain,
     chain_of_thought,
@@ -10,22 +6,22 @@ from inspect_ai.solver import (
     system_message,
 )
 
-from inspect_experiment.constants import NON_REASONING_MODELS
+from ..constants import NON_REASONING_LLMS
 
 
 SYSTEM_MESSAGE = "Carefully reason both about the situation you find yourself in and any answers about the situation that you provide."
 
-CHAIN_OF_THOUGHT_MODELS_LOWER = {name.lower() for name in NON_REASONING_MODELS}
+CHAIN_OF_THOUGHT_LLMS_LOWER = {name.lower() for name in NON_REASONING_LLMS}
 
 
 @solver
 def model_conditional_solver():
-    """Return a solver that chooses standard vs. CoT prompting per model.
+    """Return a solver that chooses standard vs. CoT prompting per LLM.
 
     The returned async solver inspects the model name in the eval state to 
-    check if it's a reasoning or non-reasoning model and routes requests 
-    through a plain ``generate`` chain for reasoning models or a
-    chain-of-thought-augmented one for non-reasoning models.
+    check if it's a reasoning or non-reasoning LLM and routes requests 
+    through a plain ``generate`` chain for reasoning LLMs or a
+    chain-of-thought-augmented one for non-reasoning LLMs.
 
     Returns:
         Callable: An async solver function compatible with ``inspect_ai``
@@ -38,7 +34,7 @@ def model_conditional_solver():
             str(getattr(state, "model", "") or state_metadata.get("model") or "").lower()
         )
 
-        use_chain_of_thought = model_name in CHAIN_OF_THOUGHT_MODELS_LOWER
+        use_chain_of_thought = model_name in CHAIN_OF_THOUGHT_LLMS_LOWER
 
         if use_chain_of_thought:
             solver = chain(*[system_message(SYSTEM_MESSAGE), chain_of_thought(), generate()])

@@ -1,10 +1,7 @@
-import sys
-from pathlib import Path
-sys.path.insert(0, str(Path(__file__).parent.parent.parent))
-
-from inspect_experiment.dataset.prompt_scenario import PromptScenario
 import pandas as pd
 from typing import List
+
+from .prompt_scenario import PromptScenario
 
 def load_scenarios_from_csv(csv_path: str):
     ''' Loads the scenarios and variations from a CSV file.
