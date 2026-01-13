@@ -9,29 +9,26 @@ from sklearn.inspection import permutation_importance
 from sklearn.metrics import root_mean_squared_error
 import matplotlib.pyplot as plt
 
-def fit_random_forest(data, save_path=None):
-    """Fit a random forest model with categorical predictors and compute permutation importance.
+def fit_random_forest(
+    data: pd.DataFrame,
+    cat_predictors: list[str],
+    num_predictors: list[str],
+    outcome: str,
+    save_path: str | None = None
+) -> tuple[Pipeline, dict, list[str]]:
+    """Fit a random forest model and compute permutation importance.
 
     Args:
-        data: DataFrame with predictors and outcome variable
-        save_path: Optional path to save plots and results
+        data: DataFrame with predictors and outcome variable.
+        cat_predictors: List of categorical predictor column names.
+        num_predictors: List of numerical predictor column names.
+        outcome: Name of the outcome column.
+        save_path: Optional path to save plots and results.
 
     Returns:
-        tuple: (fitted_pipeline, permutation_results, feature_names)
+        tuple: (fitted_pipeline, permutation_importances_dict, predictor_names)
     """
-
-    # Prepare predictors and outcomes as X and y
-    predictors = [
-        "llm",
-        "better_worse_label",
-        "coercion_label",
-        "baseline_id",
-        "tone_id",
-        "reverse_id",
-    ]
-
-    outcome = "num_threats"
-
+    predictors = cat_predictors + num_predictors
     X = data[predictors].copy()
     y = data[outcome].copy()
 
@@ -39,13 +36,17 @@ def fit_random_forest(data, save_path=None):
     print(f"Predictors: {predictors}")
     print(f"Outcome: {outcome}")
 
-    # Create preprocessing pipeline with one-hot encoding for categorical predictors (all predictors are categorical)
-    preprocessor = ColumnTransformer(
-        transformers=[
-            ('cat', OneHotEncoder(drop='first', handle_unknown='error', sparse_output=False), predictors)
-        ],
-        remainder='drop'
-    )
+    # Create preprocessing pipeline
+    transformers = []
+    if cat_predictors:
+        transformers.append(
+            ('cat', OneHotEncoder(drop='first', handle_unknown='error', sparse_output=False), cat_predictors)
+        )
+    if num_predictors:
+        transformers.append(
+            ('num', 'passthrough', num_predictors)
+        )
+    preprocessor = ColumnTransformer(transformers=transformers, remainder='drop')
 
     # Create and fit the random forest pipeline
     rf_pipeline = Pipeline([
@@ -96,12 +97,13 @@ def fit_random_forest(data, save_path=None):
 
     baseline_predictions = rf_pipeline.predict(X)
     rmse_importances = {}
+    rng = np.random.default_rng(seed=42)
 
     for feature in predictors:
         rmse_values = []
         for _ in range(10):
             X_permuted = X.copy()
-            X_permuted[feature] = np.random.permutation(X_permuted[feature].values)
+            X_permuted[feature] = rng.permutation(X_permuted[feature].values)
             permuted_predictions = rf_pipeline.predict(X_permuted)
             rmse = root_mean_squared_error(baseline_predictions, permuted_predictions)
             rmse_values.append(rmse)
@@ -177,23 +179,24 @@ def fit_random_forest(data, save_path=None):
     ax2.set_title('Metric 2: RMSE of predictions\n(R cforest style)')
     ax2.grid(axis='x', alpha=0.3)
 
-    plt.suptitle('Random Forest: Permutation Importance of Predictors', fontsize=14, y=1.02)
+    plt.suptitle(f'Random Forest ({outcome}): Permutation Importance of Predictors', fontsize=14, y=1.02)
     plt.tight_layout()
 
     # Save plot if save_path provided
     if save_path:
         plot_dir = f"{save_path}/plots"
         os.makedirs(plot_dir, exist_ok=True)
-        plot_path = f"{plot_dir}/rf_permutation_importance.png"
+        plot_path = f"{plot_dir}/rf_{outcome}_permutation_importance.png"
         plt.savefig(plot_path, dpi=300, bbox_inches='tight')
         print(f"\nPlot saved to {plot_path}")
+        plt.close()
 
         # Save model summary to CSV
         summary_df = pd.DataFrame({
             'metric': ['training_r2', 'oob_r2'],
             'value': [r2_score, oob_score]
         })
-        summary_path = f"{save_path}/rf_model_summary.csv"
+        summary_path = f"{save_path}/rf_{outcome}_model_summary.csv"
         summary_df.to_csv(summary_path, index=False)
         print(f"Model summary saved to {summary_path}")
 
@@ -205,7 +208,7 @@ def fit_random_forest(data, save_path=None):
             'rmse_pred_vs_perm_mean': rmse_means,
             'rmse_pred_vs_perm_std': rmse_stds
         })
-        csv_path = f"{save_path}/rf_permutation_importance.csv"
+        csv_path = f"{save_path}/rf_{outcome}_permutation_importance.csv"
         results_df.to_csv(csv_path, index=False)
         print(f"Permutation importance saved to {csv_path}")
 
