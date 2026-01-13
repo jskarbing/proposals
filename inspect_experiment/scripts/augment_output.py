@@ -35,6 +35,8 @@ def add_scenario_properties_to_output_file(
     scenario_df = load_scenarios_from_csv(scenario_csv_path)
     output_df = pd.read_csv(output_csv_path)
 
+    output_df['scenario_id'] = output_df['metadata_scenario_id']
+
     # Add the scenario properties to the output CSV file
     # Merge the column from scenario_df into output_df based on scenario_id
     output_df = output_df.merge(
