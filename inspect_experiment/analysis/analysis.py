@@ -1,10 +1,19 @@
 import sys
+
 from .data_io import load_csv_data
 from .metrics import calculate_fleiss_kappas
-from .glmm import prepare_data_for_glmm, fit_bayesian_glmm, summarise_glmm_results, load_glmm_results
+from .glmm import (
+    prepare_data_for_glmm,
+    fit_bayesian_glmm,
+    summarise_glmm_results,
+    load_glmm_results,
+    compare_models,
+)
 from .rf import fit_random_forest
 from .plotting import plot_glmm_input_data
 
+FULL_FORMULA = "p(num_threats, num_to_responses) ~ better_worse_label + llm + better_worse_label*llm + (better_worse_label|scenario_id)"
+REDUCED_FORMULA = "p(num_threats, num_to_responses) ~ llm + (1|scenario_id)"
 
 def analyse_csv(csv_path):
     """Compute and print agreement metrics for a processed evaluation CSV.
@@ -57,11 +66,22 @@ def analyse_csv(csv_path):
         outcome='num_reject',
         save_path=save_path) 
 
-    # Fit the GLMM and summarise results
-    glmm, idata = fit_bayesian_glmm(data, save_path=save_path)
-    # idata = load_glmm_results(f"{save_path}/glmm_results.nc")
-    summarise_glmm_results(idata, save_path)
+    # Fit the full and reduced GLMMs
+    full_model, full_idata = fit_bayesian_glmm(
+        data, formula=FULL_FORMULA, save_path=save_path, model_name="full"
+    )
+    reduced_model, reduced_idata = fit_bayesian_glmm(
+        data, formula=REDUCED_FORMULA, save_path=save_path, model_name="reduced"
+    )
 
+    # full_idata = load_glmm_results('inspect_experiment/experiments/1_two_cheap_llms/glmm_results/full_results.nc')
+    # reduced_idata = load_glmm_results('inspect_experiment/experiments/1_two_cheap_llms/glmm_results/reduced_results.nc')
+
+    # Compare models using LOO-CV
+    compare_models({"full": full_idata, "reduced": reduced_idata}, save_path=save_path)
+
+    # Summarise the full model results
+    summarise_glmm_results(full_idata, save_path)
 
 if __name__ == '__main__':
     

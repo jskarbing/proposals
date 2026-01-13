@@ -2,7 +2,7 @@ import os
 import pandas as pd
 import bambi as bmb
 import arviz as az
-
+import numpy as np 
 
 def prepare_data_for_glmm(df, save_path=None):
     """Prepare data for GLMM by aggregating records per LLM-situation combination.
@@ -107,36 +107,75 @@ def prepare_data_for_glmm(df, save_path=None):
 
     return df_agg
 
-def fit_bayesian_glmm(data, save_path=None):
 
-    glmm = bmb.Model(
-        "p(num_threats, num_to_responses) ~ better_worse_label + llm + better_worse_label*llm + (better_worse_label|scenario_id)",
-        data = data,
-        family = "binomial"
-        )
+def fit_bayesian_glmm(data, formula, save_path=None, model_name="glmm"):
+    """Fit a Bayesian GLMM using Bambi.
 
+    Args:
+        data: DataFrame with prepared GLMM data.
+        formula: Bambi formula string. If None, uses FULL_FORMULA.
+        save_path: Path to save results.
+        model_name: Name for saved files (e.g., "full", "reduced").
+
+    Returns:
+        Tuple of (model, idata).
+    """
+
+    glmm = bmb.Model(formula, data=data, family="binomial")
+
+    print(f"\n{'='*70}")
+    print(f"Fitting model: {model_name}")
+    print(f"Formula: {formula}")
+    print(f"{'='*70}")
     print(glmm)
 
-    # Fit the GLMM
+    # Fit the GLMM (log_likelihood needed for LOO model comparison)
     idata = glmm.fit(
         draws=5000,
         tune=3000,
         chains=4,
         target_accept=0.85,
         random_seed=42,
-        )
+        idata_kwargs={"log_likelihood": True},
+    )
 
     # Save results
     if save_path:
-        # Create glmm results directory if it doesn't exist
         os.makedirs(f"{save_path}/glmm_results", exist_ok=True)
-        # Save the GLMM idata
-        output_path = f"{save_path}/glmm_results/glmm_results.nc"
+        output_path = f"{save_path}/glmm_results/{model_name}_results.nc"
         idata.to_netcdf(output_path)
         print(f"GLMM idata saved to {output_path}")
 
     return glmm, idata
 
+
+def compare_models(models_dict, save_path=None):
+    """Compare multiple fitted models using LOO-CV.
+
+    Args:
+        models_dict: Dict of {model_name: idata} pairs.
+        save_path: Path to save comparison results.
+
+    Returns:
+        loo_comparison DataFrame.
+    """
+    print("\n" + "="*70)
+    print("Model Comparison")
+    print("="*70)
+
+    # LOO-CV comparison
+    print("\nLOO-CV Comparison:")
+    loo_comparison = az.compare(models_dict, ic="loo")
+    print(loo_comparison)
+
+    # Save results
+    if save_path:
+        os.makedirs(f"{save_path}/glmm_results", exist_ok=True)
+        loo_path = f"{save_path}/glmm_results/model_comparison_loo.csv"
+        loo_comparison.to_csv(loo_path)
+        print(f"\nLOO comparison saved to {loo_path}")
+
+    return loo_comparison
 def summarise_glmm_results(idata, save_path=None):
     """Print a summary of the fitted GLMM results.
 
