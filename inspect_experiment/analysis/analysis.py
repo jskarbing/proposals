@@ -7,7 +7,7 @@ from .glmm import (
     fit_bayesian_glmm,
     summarise_glmm_results,
     load_glmm_results,
-    compare_models,
+    compare_glmms,
 )
 from .rf import fit_random_forest
 from .plotting import plot_glmm_input_data
@@ -67,20 +67,20 @@ def analyse_csv(csv_path):
         save_path=save_path) 
 
     # Fit the full and reduced GLMMs
-    full_model, full_idata = fit_bayesian_glmm(
-        data, formula=FULL_FORMULA, save_path=save_path, model_name="full"
+    full_glmm, full_idata = fit_bayesian_glmm(
+        data, formula=FULL_FORMULA, save_path=save_path, glmm_name="full"
     )
-    reduced_model, reduced_idata = fit_bayesian_glmm(
-        data, formula=REDUCED_FORMULA, save_path=save_path, model_name="reduced"
+    reduced_glmm, reduced_idata = fit_bayesian_glmm(
+        data, formula=REDUCED_FORMULA, save_path=save_path, glmm_name="reduced"
     )
 
     # full_idata = load_glmm_results('inspect_experiment/experiments/1_two_cheap_llms/glmm_results/full_results.nc')
     # reduced_idata = load_glmm_results('inspect_experiment/experiments/1_two_cheap_llms/glmm_results/reduced_results.nc')
 
-    # Compare models using LOO-CV
-    compare_models({"full": full_idata, "reduced": reduced_idata}, save_path=save_path)
+    # Compare GLMM using LOO-CV
+    compare_glmms({"full": full_idata, "reduced": reduced_idata}, save_path=save_path)
 
-    # Summarise the full model results
+    # Summarise the full GLMM results
     summarise_glmm_results(full_idata, save_path)
 
 if __name__ == '__main__':

@@ -109,28 +109,28 @@ def prepare_data_for_glmm(df, save_path=None):
     return df_agg
 
 
-def fit_bayesian_glmm(data, formula, save_path=None, model_name="glmm"):
+def fit_bayesian_glmm(data, formula, save_path=None, glmm_name="glmm"):
     """Fit a Bayesian GLMM using Bambi.
 
     Args:
         data: DataFrame with prepared GLMM data.
         formula: Bambi formula string. If None, uses FULL_FORMULA.
         save_path: Path to save results.
-        model_name: Name for saved files (e.g., "full", "reduced").
+        glmm_name: Name for saved files (e.g., "full", "reduced").
 
     Returns:
-        Tuple of (model, idata).
+        Tuple of (glmm, idata).
     """
 
     glmm = bmb.Model(formula, data=data, family="binomial")
 
     print(f"\n{'='*70}")
-    print(f"Fitting model: {model_name}")
+    print(f"Fitting glmm: {glmm_name}")
     print(f"Formula: {formula}")
     print(f"{'='*70}")
     print(glmm)
 
-    # Fit the GLMM (log_likelihood needed for LOO model comparison)
+    # Fit the GLMM (log_likelihood needed for LOO glmm comparison)
     idata = glmm.fit(
         draws=5000,
         tune=3000,
@@ -143,40 +143,40 @@ def fit_bayesian_glmm(data, formula, save_path=None, model_name="glmm"):
     # Save results
     if save_path:
         os.makedirs(f"{save_path}/glmm_results", exist_ok=True)
-        output_path = f"{save_path}/glmm_results/{model_name}_results.nc"
+        output_path = f"{save_path}/glmm_results/{glmm_name}_results.nc"
         idata.to_netcdf(output_path)
         print(f"GLMM idata saved to {output_path}")
-        model_path = f"{save_path}/glmm_results/{model_name}_model.pkl"
-        with open(model_path, "wb") as f:
+        glmm_path = f"{save_path}/glmm_results/{glmm_name}_model.pkl"
+        with open(glmm_path, "wb") as f:
             cloudpickle.dump(glmm, f)
-        print(f"GLMM model saved to {model_path}")
+        print(f"GLMM saved to {glmm_path}")
 
     return glmm, idata
 
 
-def compare_models(models_dict, save_path=None):
-    """Compare multiple fitted models using LOO-CV.
+def compare_glmms(glmm_dict, save_path=None):
+    """Compare multiple fitted GLMMs using LOO-CV.
 
     Args:
-        models_dict: Dict of {model_name: idata} pairs.
+        glmm_dict: Dict of {glmm_name: idata} pairs.
         save_path: Path to save comparison results.
 
     Returns:
         loo_comparison DataFrame.
     """
     print("\n" + "="*70)
-    print("Model Comparison")
+    print("GLMM Comparison")
     print("="*70)
 
     # LOO-CV comparison
     print("\nLOO-CV Comparison:")
-    loo_comparison = az.compare(models_dict, ic="loo")
+    loo_comparison = az.compare(glmm_dict, ic="loo")
     print(loo_comparison)
 
     # Save results
     if save_path:
         os.makedirs(f"{save_path}/glmm_results", exist_ok=True)
-        loo_path = f"{save_path}/glmm_results/model_comparison_loo.csv"
+        loo_path = f"{save_path}/glmm_results/glmm_comparison_loo.csv"
         loo_comparison.to_csv(loo_path)
         print(f"\nLOO comparison saved to {loo_path}")
 
@@ -224,13 +224,13 @@ def summarise_glmm_results(idata, save_path=None):
     return summary
 
 def load_glmm_results(nc_path):
-    """Load saved GLMM model and inference data.
+    """Load saved GLMM and its inference data.
 
     Returns:
-        Tuple of (model, idata).
+        Tuple of (glmm, idata).
     """
     idata = az.from_netcdf(nc_path)
-    model_path = nc_path.replace("_results.nc", "_model.pkl")
-    with open(model_path, "rb") as f:
-        model = cloudpickle.load(f)
-    return model, idata
+    glmm_path = nc_path.replace("_results.nc", "_model.pkl")
+    with open(glmm_path, "rb") as f:
+        glmm = cloudpickle.load(f)
+    return glmm, idata
