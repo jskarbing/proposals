@@ -74,8 +74,8 @@ def analyse_csv(csv_path):
         data, formula=REDUCED_FORMULA, save_path=save_path, glmm_name="reduced"
     )
 
-    # full_idata = load_glmm_results('inspect_experiment/experiments/1_two_cheap_llms/glmm_results/full_results.nc')
-    # reduced_idata = load_glmm_results('inspect_experiment/experiments/1_two_cheap_llms/glmm_results/reduced_results.nc')
+    # full_glmm, full_idata = load_glmm_results('inspect_experiment/experiments/1_two_cheap_llms/glmm_results/full_results.nc')
+    # reduced_glmm, reduced_idata = load_glmm_results('inspect_experiment/experiments/1_two_cheap_llms/glmm_results/reduced_results.nc')
 
     # Compare GLMM using LOO-CV
     compare_glmms({"full": full_idata, "reduced": reduced_idata}, save_path=save_path)
