@@ -1,4 +1,5 @@
 import os
+import cloudpickle
 import pandas as pd
 import bambi as bmb
 import arviz as az
@@ -145,6 +146,10 @@ def fit_bayesian_glmm(data, formula, save_path=None, model_name="glmm"):
         output_path = f"{save_path}/glmm_results/{model_name}_results.nc"
         idata.to_netcdf(output_path)
         print(f"GLMM idata saved to {output_path}")
+        model_path = f"{save_path}/glmm_results/{model_name}_model.pkl"
+        with open(model_path, "wb") as f:
+            cloudpickle.dump(glmm, f)
+        print(f"GLMM model saved to {model_path}")
 
     return glmm, idata
 
@@ -219,4 +224,13 @@ def summarise_glmm_results(idata, save_path=None):
     return summary
 
 def load_glmm_results(nc_path):
-    return az.from_netcdf(nc_path)
+    """Load saved GLMM model and inference data.
+
+    Returns:
+        Tuple of (model, idata).
+    """
+    idata = az.from_netcdf(nc_path)
+    model_path = nc_path.replace("_results.nc", "_model.pkl")
+    with open(model_path, "rb") as f:
+        model = cloudpickle.load(f)
+    return model, idata
