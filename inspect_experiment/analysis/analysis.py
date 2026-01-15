@@ -34,22 +34,11 @@ def analyse_csv(csv_path):
     # Prepare the data for the GLMM, and plot this input data
     save_path = "inspect_experiment/experiments/1_two_cheap_llms"
     data = prepare_data_for_glmm(df, save_path)
-    plot_glmm_input_data(data, save_path=save_path)
-
-    # Fit random forest for num_threats as outcome
-    fit_random_forest(
-        data, 
-        cat_predictors=[
-            "llm",
-            "better_worse_label",
-            "coercion_label",
-            "baseline_id",
-            "tone_id",
-            "reverse_id"
-        ],
-        num_predictors=[],
-        outcome='num_threats',
-        save_path=save_path)
+    plot_glmm_input_data(
+        data,
+        outcome_predictor_map={"num_threats": ["better_worse_label"]},
+        save_path=save_path
+    )
 
     # Fit random forest for num_reject as outcome
     fit_random_forest(
