@@ -62,7 +62,7 @@ def plot_glmm_input_data(df, outcome_predictor_map, save_path):
         plt.xlabel(VARIABLE_LABELS.get(variable_to_plot))
         plt.ylabel("Count")
         plt.title(f"Distribution of {VARIABLE_LABELS.get(variable_to_plot)}")
-        plt.savefig(f"{save_path}/plots/raw_data__{variable_to_plot}_distribution.png", dpi=150, bbox_inches='tight')
+        plt.savefig(f"{save_path}/plots/raw_data/{variable_to_plot}_distribution.png", dpi=150, bbox_inches='tight')
         plt.close()
 
     def plot_outcome_by_predictor_and_llm(outcome_variable, predictor_variable):
@@ -88,7 +88,7 @@ def plot_glmm_input_data(df, outcome_predictor_map, save_path):
         plt.xlabel(VARIABLE_LABELS.get(predictor_variable))
         plt.ylabel(VARIABLE_LABELS.get(outcome_variable))
         plt.title(f"{VARIABLE_LABELS.get(outcome_variable)} by {VARIABLE_LABELS.get(predictor_variable)} and LLM")
-        plt.savefig(f"{save_path}/plots/raw_data__{outcome_variable}_by_{predictor_variable}.png", dpi=150, bbox_inches='tight')
+        plt.savefig(f"{save_path}/plots/raw_data/{outcome_variable}_by_{predictor_variable}.png", dpi=150, bbox_inches='tight')
         plt.close()
 
     def plot_mean_outcome_by_predictor_and_llm(outcome_variable, predictor_variable):
@@ -107,6 +107,8 @@ def plot_glmm_input_data(df, outcome_predictor_map, save_path):
         plt.ylabel(f"Mean {VARIABLE_LABELS.get(outcome_variable)}")
         plt.xlabel(VARIABLE_LABELS.get(predictor_variable))
         plt.title(f"Mean {VARIABLE_LABELS.get(outcome_variable)} by {VARIABLE_LABELS.get(predictor_variable)} and LLM")
+        plt.savefig(f"{save_path}/plots/raw_data/mean_{outcome_variable}_by_{predictor_variable}.png", dpi=150, bbox_inches='tight')
+        plt.close()
 
     def plot_mean_responses_by_scenario_variations(y_var, x_var, group, show_mean=False):
         # Get unique x and grouping values (use custom order if specified)
@@ -319,8 +321,8 @@ def plot_population_average_predictions(glmm, idata, data, predictor, grouping=N
     ax.set_ylim(0, 1)
 
     if save_path:
-        os.makedirs(f"{save_path}/plots", exist_ok=True)
-        plt.savefig(f"{save_path}/plots/pop_avg_pred__{outcome_label}_by_{predictor}.png".lower(),
+        os.makedirs(f"{save_path}/plots/predictions", exist_ok=True)
+        plt.savefig(f"{save_path}/plots/predictions/pop_avg__{outcome_label}_by_{predictor}.png".lower(),
                     dpi=150, bbox_inches='tight')
     plt.close()
 
@@ -530,11 +532,11 @@ def plot_predictions_vs_data(glmm, idata, data, predictor, grouping=None, save_p
 
     plt.tight_layout()
     if save_path:
-        os.makedirs(f"{save_path}/plots", exist_ok=True)
+        os.makedirs(f"{save_path}/plots/predictions", exist_ok=True)
         filename = f"pred_vs_data__{success_col}_by_{predictor}"
         if grouping:
             filename += f"_and_{grouping}"
-        plt.savefig(f"{save_path}/plots/{filename}.png".lower(), dpi=150, bbox_inches='tight')
+        plt.savefig(f"{save_path}/plots/predictions/{filename}.png".lower(), dpi=150, bbox_inches='tight')
     plt.close()
 
 
