@@ -148,8 +148,8 @@ def summarise_glmm_results(idata, save_path=None):
     print("GLMM Results Summary")
     print("="*70)
 
-    fixed_var_names = ['Intercept', 'better_worse_label', 'llm', 'better_worse_label:llm']
-    random_var_names = ['1|scenario_id_sigma', 'better_worse_label|scenario_id_sigma']
+    fixed_var_names = [v for v in idata.posterior.data_vars if '_sigma' not in v and '|' not in v]
+    random_var_names = [v for v in idata.posterior.data_vars if '_sigma' in v]
 
     # Get summary statistics
     fx_summary = az.summary(idata, var_names=fixed_var_names)
