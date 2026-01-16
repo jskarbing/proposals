@@ -10,7 +10,7 @@ from .glmm import (
     compare_glmms,
 )
 from .rf import fit_random_forest
-from .plotting import plot_glmm_input_data, plot_population_average_predictions, plot_predictions_vs_data
+from .plotting import plot_glmm_input_data, plot_population_average_predictions, plot_predictions_vs_data, plot_fleiss_kappa
 
 FULL_FORMULA = "p(num_threats, num_to_responses) ~ better_worse_label + llm + better_worse_label*llm + (better_worse_label|scenario_id)"
 REDUCED_FORMULA = "p(num_threats, num_to_responses) ~ llm + (1|scenario_id)"
@@ -30,6 +30,7 @@ def analyse_csv(csv_path):
     kappas = calculate_fleiss_kappas(df)
     for llm in df['llm'].unique():
         print(f"Fleiss' ϰ for {llm}: {kappas[llm]}")
+    plot_fleiss_kappa(kappas, save_path="inspect_experiment/experiments/1_two_cheap_llms")
 
     # Prepare the data for the GLMM, and plot this input data
     save_path = "inspect_experiment/experiments/1_two_cheap_llms"

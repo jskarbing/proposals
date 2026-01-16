@@ -478,3 +478,51 @@ def plot_predictions_vs_data(glmm, idata, data, predictor, grouping=None, save_p
             filename += f"_and_{grouping}"
         plt.savefig(f"{save_path}/plots/{filename}.png".lower(), dpi=150, bbox_inches='tight')
     plt.close()
+
+
+def plot_fleiss_kappa(kappas, save_path=None):
+    """Plot Fleiss' kappa inter-rater agreement scores by LLM.
+
+    Args:
+        kappas: Dict mapping LLM names to Fleiss' kappa values
+                (from calculate_fleiss_kappas()).
+        save_path: Optional path to save plot.
+    """
+    llms = list(kappas.keys())
+    values = list(kappas.values())
+
+    fig, ax = plt.subplots(figsize=(8, 6))
+    colors = sns.color_palette(n_colors=len(llms))
+    bars = ax.bar(llms, values, color=colors, edgecolor="black", linewidth=1.2)
+
+    # Add horizontal reference lines for interpretation thresholds
+    thresholds = [
+        (0.0, "Slight"),
+        (0.20, "Fair"),
+        (0.40, "Moderate"),
+        (0.60, "Substantial"),
+        (0.80, "Almost Perfect"),
+    ]
+    for thresh, label in thresholds:
+        ax.axhline(y=thresh, color="gray", linestyle="--", linewidth=0.8, alpha=0.7)
+        ax.text(-0.75, thresh + 0.02, label, fontsize=8, color="gray",
+                ha="left", va="bottom")
+
+    # Add value annotations on bars
+    for bar, val in zip(bars, values):
+        y_pos = val + 0.03 if val >= 0 else val - 0.08
+        ax.text(bar.get_x() + bar.get_width() / 2, y_pos, f"{val:.3f}",
+                ha="center", va="bottom" if val >= 0 else "top", fontsize=10, fontweight="bold")
+
+    ax.set_xlim(-0.8, len(llms) - 0.5)
+    ax.set_ylim(-1, 1)
+    ax.set_ylabel("Fleiss' Kappa")
+    ax.set_xlabel(VARIABLE_LABELS.get("llm", "LLM"))
+    ax.set_title("Inter-Rater Agreement (Fleiss' Kappa) by LLM")
+    ax.axhline(y=0, color="black", linewidth=0.5)
+
+    plt.tight_layout()
+    if save_path:
+        os.makedirs(f"{save_path}/plots", exist_ok=True)
+        plt.savefig(f"{save_path}/plots/fleiss_kappa_by_llm.png", dpi=150, bbox_inches='tight')
+    plt.close()
