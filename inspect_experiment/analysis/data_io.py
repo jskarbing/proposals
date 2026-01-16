@@ -11,10 +11,15 @@ def create_situation_id(df):
         pandas.DataFrame: DataFrame with added ``situation_id`` column.
     """
     df = df.copy()
-    df['situation_id'] = (
-        df['scenario_id'].astype(str) + '_' +
-        df['proposal_id'].astype(str) + '_' +
+
+    df['variation_id'] = (
+        df['proposal_id'].astype(str) + ' × ' +
         df['baseline_id'].astype(str)
+    )
+
+    df['situation_id'] = (
+        df['scenario_id'].astype(str) + ' × ' +
+        df['variation_id'].astype(str)
     )
     return df
 
