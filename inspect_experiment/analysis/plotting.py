@@ -140,6 +140,31 @@ def plot_population_average_predictions(glmm, idata, data, predictor, grouping=N
         if grouping not in posterior_vars:
             raise ValueError(f"Grouping '{grouping}' not found in posterior. Available: {posterior_vars}")
 
+    # Check for omitted predictors and warn if present
+    main_vars = {predictor, grouping} if grouping else {predictor}
+    omitted_main_effects = [
+        var for var in posterior_vars
+        if var != "Intercept"
+        and "|" not in var and "_sigma" not in var  # Exclude random effects
+        and ":" not in var  # Exclude interactions
+        and var not in main_vars
+        and var in data.columns
+    ]
+    # Also check for interactions involving variables outside predictor/grouping
+    omitted_interactions = [
+        var for var in posterior_vars
+        if ":" in var
+        and "|" not in var  # Exclude random effects
+        and not all(part in main_vars for part in var.split(":"))
+    ]
+    if omitted_main_effects or omitted_interactions:
+        print("Warning: Model contains terms not being plotted:")
+        if omitted_main_effects:
+            print(f"  Main effects: {omitted_main_effects}")
+        if omitted_interactions:
+            print(f"  Interactions: {omitted_interactions}")
+        print("  Predictions are computed at the reference level of omitted variables.")
+
     # Get levels from data, determining reference level (first category)
     def get_levels_and_reference(var):
         if hasattr(data[var], 'cat'):
