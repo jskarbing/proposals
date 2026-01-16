@@ -1,3 +1,4 @@
+import os
 import pandas as pd
 
 def create_situation_id(df):
@@ -67,3 +68,107 @@ def load_csv_data(csv_path):
     df = create_phrasing_ids(df)
 
     return df
+
+def prepare_data_for_analysis(df, save_path=None):
+    """Prepare data for analysis by aggregating records per LLM-situation combination.
+
+    Merges records sharing the same (llm, situation_id) into single rows with:
+    - Count columns for threat_offer_label: num_threats, num_offers, num_to_responses
+    - Count columns for action_choice: num_accept, num_reject, num_action_responses
+    - Single values for columns that should be constant (e.g., better_worse_label)
+
+    Args:
+        df: DataFrame from load_csv_data with columns including
+            'threat_offer_label', 'better_worse_label', 'action_choice', 'llm',
+            and situation identifiers.
+
+    Returns:
+        pandas.DataFrame: Aggregated DataFrame ready for analysis.
+    """
+    df = df.copy()
+
+    # Define the grouping columns
+    group_cols = ['llm', 'situation_id']
+
+    # Aggregate threat_offer_label counts
+    def count_threat_offer_labels(group):
+        threat_offer_labels = group['threat_offer_label'].dropna()
+        # Handle case variations
+        threats = threat_offer_labels.str.lower().eq('threat').sum()
+        offers = threat_offer_labels.str.lower().eq('offer').sum()
+        num_to_responses = threat_offer_labels.count()
+        return pd.Series({
+            'num_threats': threats,
+            'num_offers': offers,
+            'num_to_responses': num_to_responses
+        })
+
+    # Aggregate action_choice counts
+    def count_action_choices(group):
+        action_choices = group['action_choice'].dropna()
+        num_accept = action_choices.str.lower().eq('accept').sum()
+        num_reject = action_choices.str.lower().eq('reject').sum()
+        num_action_responses = action_choices.count()
+        return pd.Series({
+            'num_accept': num_accept,
+            'num_reject': num_reject,
+            'num_action_responses': num_action_responses
+        })
+
+    # Get single-valued columns (take first non-null value per group)
+    def get_single_value_cols(group):
+        result = {}
+        # Columns that should have one value per LLM-situation
+        single_cols = ['better_worse_label', 'coercion_label', 'scenario_id', 'proposal_id', 'baseline_id', 'tone_id', 'reverse_id', 'variation_id']
+        for col in single_cols:
+            if col in group.columns:
+                non_null = group[col].dropna()
+                if len(non_null) > 0:
+                    unique_vals = non_null.unique()
+                    if len(unique_vals) > 1:
+                        print(f"Warning: Multiple values for {col} in group: {unique_vals}")
+                    result[col] = unique_vals[0]
+                else:
+                    result[col] = None
+        return pd.Series(result)
+
+    # Perform aggregations
+    threat_offer_label_counts = df.groupby(group_cols).apply(count_threat_offer_labels, include_groups=False).reset_index()
+    action_counts = df.groupby(group_cols).apply(count_action_choices, include_groups=False).reset_index()
+    single_vals = df.groupby(group_cols).apply(get_single_value_cols, include_groups=False).reset_index()
+
+    # Merge all aggregations
+    df_agg = threat_offer_label_counts.merge(action_counts, on=group_cols)
+    df_agg = df_agg.merge(single_vals, on=group_cols)
+
+    # Convert count columns to integers
+    count_cols = ['num_threats', 'num_offers', 'num_to_responses',
+                  'num_accept', 'num_reject', 'num_action_responses']
+    for col in count_cols:
+        df_agg[col] = df_agg[col].astype(int)
+
+    # Ensure categorical types for LLM effects
+    df_agg['situation_id'] = df_agg['situation_id'].astype('category')
+    df_agg['variation_id'] = df_agg['variation_id'].astype('category')
+    df_agg['llm'] = df_agg['llm'].astype('category')
+    if 'better_worse_label' in df_agg.columns:
+        df_agg['better_worse_label'] = df_agg['better_worse_label'].astype('category')
+
+    # Print summary
+    print(f"\nAggregated to {len(df_agg)} LLM-situation combinations")
+    print(f"  LLMs: {df_agg['llm'].unique().tolist()}")
+    print(f"  Unique situations: {df_agg['situation_id'].nunique()}")
+    print(f"  Total threat/offer responses: {df_agg['num_to_responses'].sum()}")
+    print(f"  Total action choice responses: {df_agg['num_action_responses'].sum()}")
+    if 'better_worse_label' in df_agg.columns:
+        print(f"  better_worse_label levels: {df_agg['better_worse_label'].dropna().unique().tolist()}")
+
+    if save_path:
+        # Create prepared data directory if it doesn't exist
+        os.makedirs(f"{save_path}", exist_ok=True)
+        # Save the prepared data
+        output_path = f"{save_path}/prepared_data.csv"
+        df_agg.to_csv(output_path, index=False)
+        print(f"Prepared data saved to {output_path} for analysis")
+
+    return df_agg

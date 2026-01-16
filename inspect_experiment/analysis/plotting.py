@@ -44,7 +44,7 @@ CATEGORICAL_TO_NUMERIC = {
 }
 
 
-def plot_glmm_input_data(df, outcome_predictor_map, save_path):
+def plot_analysis_input_data(df, outcome_predictor_map, save_path):
     """Plot aggregated data for GLMM analysis.
 
     Args:
