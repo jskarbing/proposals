@@ -10,7 +10,7 @@ from .glmm import (
     compare_glmms,
 )
 from .rf import fit_random_forest
-from .plotting import plot_glmm_input_data, plot_population_average_predictions, plot_model_vs_data
+from .plotting import plot_glmm_input_data, plot_population_average_predictions, plot_predictions_vs_data
 
 FULL_FORMULA = "p(num_threats, num_to_responses) ~ better_worse_label + llm + better_worse_label*llm + (better_worse_label|scenario_id)"
 REDUCED_FORMULA = "p(num_threats, num_to_responses) ~ llm + (1|scenario_id)"
@@ -77,7 +77,12 @@ def analyse_csv(csv_path):
     )
 
     # Plot GLMM cluster-specific predictions vs observed data
-    plot_model_vs_data(glmm, idata, data, save_path=save_path)
+    plot_predictions_vs_data(
+        glmm, idata, data,
+        predictor="better_worse_label",
+        grouping="llm",
+        save_path=save_path
+    )
 
     # Compare GLMM using LOO-CV
     compare_glmms({"full": full_idata, "reduced": reduced_idata}, save_path=save_path)

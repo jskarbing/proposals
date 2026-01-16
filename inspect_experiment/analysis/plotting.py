@@ -126,8 +126,8 @@ def plot_population_average_predictions(glmm, idata, data, predictor, grouping=N
     Returns:
         Dict of results with (predictor_level, grouping_level) keys.
     """
-    outcome_variable = glmm.response_component.response.name
-    outcome = VARIABLE_LABELS.get(outcome_variable)
+    outcome_name = glmm.response_component.response.name
+    outcome_label = VARIABLE_LABELS.get(outcome_name)
 
     posterior_vars = list(idata.posterior.data_vars)
 
@@ -250,7 +250,7 @@ def plot_population_average_predictions(glmm, idata, data, predictor, grouping=N
 
     ax.set_xticks(range(len(predictor_levels)))
     ax.set_xticklabels(predictor_levels)
-    ax.set_ylabel(f"{outcome} - Population Average")
+    ax.set_ylabel(f"{outcome_label} - Population Average")
     ax.set_xlabel(VARIABLE_LABELS.get(predictor, predictor))
     title = f"Population-Average Predictions by {VARIABLE_LABELS.get(predictor, predictor)}"
     if grouping:
@@ -262,38 +262,93 @@ def plot_population_average_predictions(glmm, idata, data, predictor, grouping=N
 
     if save_path:
         os.makedirs(f"{save_path}/plots", exist_ok=True)
-        plt.savefig(f"{save_path}/plots/pop_avg_pred__{outcome}_by_{predictor}.png".lower(),
+        plt.savefig(f"{save_path}/plots/pop_avg_pred__{outcome_label}_by_{predictor}.png".lower(),
                     dpi=150, bbox_inches='tight')
     plt.close()
 
     return results
 
 
-def plot_model_vs_data(model, idata, data, save_path=None):
-    """ Diagnostic plot overlaying cluster-specific GLMM predictions on raw data means, 
-    for assessing model fit.
+def plot_predictions_vs_data(glmm, idata, data, predictor, grouping=None, save_path=None):
+    """Diagnostic plot overlaying cluster-specific GLMM predictions on raw data means.
 
-    Note: This shows cluster-specific predictions (including random effects), not
-    population-average effects. Use plot_population_average_predictions for inference
+    Shows cluster-specific predictions (including random effects) compared to observed
+    data, for assessing glmm fit. Use plot_population_average_predictions for inference
     on fixed effects.
 
     Args:
-        model: Fitted Bambi model.
-        idata: ArviZ InferenceData from model fitting.
+        glmm: Fitted Bambi model object.
+        idata: ArviZ InferenceData from GLMM fitting.
         data: DataFrame used for fitting (from prepare_data_for_glmm).
+        predictor: Variable for x-axis (e.g., "better_worse_label").
+        grouping: Optional variable for color/hue (e.g., "llm").
         save_path: Optional path to save plot.
     """
+    # Extract outcome info from glmm
+    outcome_name = glmm.response_component.response.name  # e.g., "p(num_threats, num_to_responses)"
+    outcome_label = VARIABLE_LABELS.get(outcome_name)
+    posterior_vars = list(idata.posterior.data_vars)
+
+    # Extract success and trial column names from binomial response
+    # Response name format: "p(successes, trials)"
+    if outcome_name.startswith("p(") and "," in outcome_name:
+        inner = outcome_name[2:-1]  # Strip "p(" and ")"
+        success_col, trial_col = [s.strip() for s in inner.split(",")]
+    else:
+        raise ValueError(f"Cannot parse outcome columns from response: {outcome_name}")
+
+    # Extract cluster variable from random effects structure
+    cluster_var = None
+    for var in posterior_vars:
+        if "|" in var and "_sigma" not in var:
+            cluster_var = var.split("|")[1]
+            break
+    if cluster_var is None:
+        cluster_var = "scenario_id"  # Fallback
+
+    # Validation
+    if predictor not in data.columns:
+        raise ValueError(f"Predictor '{predictor}' not found in data.")
+    if grouping:
+        if grouping == predictor:
+            raise ValueError("predictor and grouping must be different variables")
+        if grouping not in data.columns:
+            raise ValueError(f"Grouping '{grouping}' not found in data.")
+
+    # Check for omitted predictors and warn
+    main_vars = {predictor, grouping} if grouping else {predictor}
+    omitted_main_effects = [
+        var for var in posterior_vars
+        if var != "Intercept"
+        and "|" not in var and "_sigma" not in var
+        and ":" not in var
+        and var not in main_vars
+        and var in data.columns
+    ]
+    omitted_interactions = [
+        var for var in posterior_vars
+        if ":" in var
+        and "|" not in var
+        and not all(part in main_vars for part in var.split(":"))
+    ]
+    if omitted_main_effects or omitted_interactions:
+        print("Note: Model contains terms not shown in plot axes:")
+        if omitted_main_effects:
+            print(f"  Main effects: {omitted_main_effects}")
+        if omitted_interactions:
+            print(f"  Interactions: {omitted_interactions}")
+        print("  Aggregated predictions and data are averaged over levels of these variables.")
+
     # Get posterior predictions for each observation (on probability scale)
-    model.predict(idata, kind="response_params", inplace=True)
+    glmm.predict(idata, kind="response_params", inplace=True)
 
     # Extract predicted probabilities
-    # The variable name depends on Bambi version; try common patterns
-    posterior_vars = list(idata.posterior.data_vars)
-    pred_var = [v for v in posterior_vars if "mean" in v.lower() or "p(" in v.lower() or v in ("p", "mu")]
+    pred_var = [v for v in idata.posterior.data_vars if "mean" in v.lower() or "p(" in v.lower() or v in ("p", "mu")]
     pred_probs = idata.posterior[pred_var[0]]
 
-    # Convert probability to expected count (out of 3 trials)
-    pred_counts = pred_probs * 3
+    # Get number of trials per observation and convert probability to expected count
+    n_trials = data[trial_col].values
+    pred_counts = pred_probs * n_trials
 
     # Compute mean and HDI for each observation
     pred_mean = pred_counts.mean(dim=["chain", "draw"]).values
@@ -306,83 +361,120 @@ def plot_model_vs_data(model, idata, data, save_path=None):
     data["pred_hdi_low"] = pred_hdi[:, 0]
     data["pred_hdi_high"] = pred_hdi[:, 1]
 
-    # Aggregate by better_worse_label × llm
-    summary = data.groupby(["better_worse_label", "llm"], observed=True).agg(
-        obs_mean=("num_threats", "mean"),
-        obs_se=("num_threats", "sem"),
+    # Determine groupby columns
+    groupby_cols = [predictor, grouping] if grouping else [predictor]
+
+    # Aggregate by predictor × grouping
+    summary = data.groupby(groupby_cols, observed=True).agg(
+        obs_mean=(success_col, "mean"),
+        obs_se=(success_col, "sem"),
         pred_mean=("pred_mean", "mean"),
         pred_low=("pred_hdi_low", "mean"),
         pred_high=("pred_hdi_high", "mean"),
-        n=("num_threats", "count")
+        n=(success_col, "count")
     ).reset_index()
+
+    # Get levels for x-axis
+    def get_levels(var):
+        if hasattr(data[var], 'cat'):
+            return list(data[var].cat.categories)
+        return list(data[var].unique())
+
+    predictor_levels = get_levels(predictor)
+    if grouping:
+        grouping_levels = get_levels(grouping)
+    else:
+        grouping_levels = [None]
+
+    # Auto-detect y-axis range from data
+    y_min = 0
+    y_max = int(np.ceil(max(data[success_col].max(), data["pred_mean"].max())))
 
     # Plot
     fig, ax = plt.subplots(figsize=(9, 6))
-
-    llms = summary["llm"].unique()
-    colors = sns.color_palette(n_colors=len(llms))
-    x_labels = summary["better_worse_label"].unique()
-
-    # Create x_map so it's available for cluster plotting
-    x_map = {label: idx for idx, label in enumerate(x_labels)}
+    colors = sns.color_palette(n_colors=max(len(grouping_levels), 2))
+    x_map = {label: idx for idx, label in enumerate(predictor_levels)}
 
     # Cluster-level summary for background dots
-    cluster_summary = data.groupby(["better_worse_label", "llm", "scenario_id"], observed=True).agg(
-        obs_mean=("num_threats", "mean"),
+    cluster_groupby = groupby_cols + [cluster_var]
+    cluster_summary = data.groupby(cluster_groupby, observed=True).agg(
+        obs_mean=(success_col, "mean"),
         pred_mean=("pred_mean", "mean")
     ).reset_index()
 
     # Plot cluster-level means as faded background dots
-    for i, llm in enumerate(llms):
-        sub_cluster = cluster_summary[cluster_summary["llm"] == llm]
-        x_base_cluster = sub_cluster["better_worse_label"].map(x_map).astype(float).values
+    np.random.seed(42)  # For reproducible jitter
+    for i, g_level in enumerate(grouping_levels):
+        if grouping:
+            sub_cluster = cluster_summary[cluster_summary[grouping] == g_level]
+        else:
+            sub_cluster = cluster_summary
+
+        x_base_cluster = sub_cluster[predictor].map(x_map).astype(float).values
         jitter = np.random.uniform(-0.08, 0.08, size=len(x_base_cluster))
-        x_pos_cluster = x_base_cluster + (i - (len(llms) - 1) / 2) * 0.15 + jitter
+
+        if grouping:
+            offset = (i - (len(grouping_levels) - 1) / 2) * 0.15
+        else:
+            offset = 0
+        x_pos_cluster = x_base_cluster + offset + jitter
 
         ax.scatter(x_pos_cluster, sub_cluster["obs_mean"], color=colors[i], alpha=0.15, s=40, zorder=1)
         ax.scatter(x_pos_cluster + 0.03, sub_cluster["pred_mean"], color=colors[i], alpha=0.15, s=30, marker="s", zorder=1)
         ax.plot([x_pos_cluster, x_pos_cluster + 0.03],
-          [sub_cluster["obs_mean"].values, sub_cluster["pred_mean"].values],
-          color=colors[i], alpha=0.1, linewidth=0.8, zorder=0)
+                [sub_cluster["obs_mean"].values, sub_cluster["pred_mean"].values],
+                color=colors[i], alpha=0.1, linewidth=0.8, zorder=0)
 
-    for i, llm in enumerate(llms):
-        sub = summary[summary["llm"] == llm]
+    # Plot aggregated means with error bars
+    for i, g_level in enumerate(grouping_levels):
+        if grouping:
+            sub = summary[summary[grouping] == g_level]
+        else:
+            sub = summary
 
-        # Map better_worse_label to x positions
-        x_map = {label: idx for idx, label in enumerate(x_labels)}
-        x_base = sub["better_worse_label"].map(x_map).astype(float).values
+        x_base = sub[predictor].map(x_map).astype(float).values
 
-        # Offset for each LLM to avoid overlap
-        offset = (i - (len(llms) - 1) / 2) * 0.15
+        if grouping:
+            offset = (i - (len(grouping_levels) - 1) / 2) * 0.15
+        else:
+            offset = 0
         x_pos = x_base + offset
 
         # Raw data means (circles)
         obs_ci = 1.96 * sub["obs_se"]
+        label_obs = f"{g_level} (observed)" if grouping else "Observed"
         ax.errorbar(
             x_pos, sub["obs_mean"],
             yerr=obs_ci,
             fmt="o", markersize=10, capsize=4, color=colors[i],
-            label=f"{llm} (observed)", alpha=0.8, zorder=2
+            label=label_obs, alpha=0.8, zorder=2
         )
 
-        # Model predictions (squares)
+        # GLMM predictions (squares)
+        label_pred = f"{g_level} (model)" if grouping else "Model"
         ax.errorbar(
             x_pos + 0.03, sub["pred_mean"],
             yerr=[sub["pred_mean"] - sub["pred_low"], sub["pred_high"] - sub["pred_mean"]],
             fmt="s", markersize=8, capsize=4, color=colors[i],
-            label=f"{llm} (model)", alpha=1., markerfacecolor="white", markeredgewidth=2, zorder=2
+            label=label_pred, alpha=1., markerfacecolor="white", markeredgewidth=2, zorder=2
         )
 
-    ax.set_xticks(range(len(x_labels)))
-    ax.set_xticklabels(x_labels)
-    ax.set_yticks([0, 1, 2, 3])
-    ax.set_ylabel("Number of threats (out of 3)")
-    ax.set_xlabel("Assessment (better off / worse off)")
-    ax.set_title("Observed vs Model Predictions")
+    ax.set_xticks(range(len(predictor_levels)))
+    ax.set_xticklabels(predictor_levels)
+    ax.set_yticks(range(y_min, y_max + 1))
+    ax.set_ylabel(VARIABLE_LABELS.get(success_col, success_col))
+    ax.set_xlabel(VARIABLE_LABELS.get(predictor, predictor))
+    title = f"Observed vs GLMM Predictions by {VARIABLE_LABELS.get(predictor, predictor)}"
+    if grouping:
+        title += f" and {VARIABLE_LABELS.get(grouping, grouping)}"
+    ax.set_title(title)
     ax.legend(bbox_to_anchor=(1.02, 1), loc="upper left")
 
     plt.tight_layout()
     if save_path:
         os.makedirs(f"{save_path}/plots", exist_ok=True)
-        plt.savefig(f"{save_path}/plots/model_vs_data.png", dpi=150, bbox_inches='tight')
+        filename = f"pred_vs_data__{success_col}_by_{predictor}"
+        if grouping:
+            filename += f"_and_{grouping}"
+        plt.savefig(f"{save_path}/plots/{filename}.png".lower(), dpi=150, bbox_inches='tight')
     plt.close()
