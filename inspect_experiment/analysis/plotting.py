@@ -117,7 +117,7 @@ def plot_population_average_predictions(glmm, idata, data, predictor, grouping=N
 
     Args:
         glmm: Fitted Bambi model object.
-        idata: ArviZ InferenceData from model fitting.
+        idata: ArviZ InferenceData from GLMM fitting.
         data: DataFrame used for fitting.
         predictor: Variable for x-axis (e.g., "better_worse_label").
         grouping: Optional variable for color/hue (e.g., "llm").
