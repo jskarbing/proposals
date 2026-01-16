@@ -15,6 +15,8 @@ VARIABLE_LABELS = {
     "num_accept": "Number of Accept Choices per Scenario Variation",
     "num_reject": "Number of Reject Choices per Scenario Variation",
     "num_action_responses": "Number of Total Action Responses per Scenario Variation",
+    "p(num_threats, num_to_responses)": "P(threat)",
+    "p(num_reject, num_action_responses)": "P(reject)",
     # Predictors
     "better_worse_label": "Better/Worse Off Assessment",
     "coercion_label": "Coercion Label",
@@ -110,73 +112,136 @@ def plot_glmm_input_data(df, outcome_predictor_map, save_path):
             plot_mean_outcome_by_predictor_and_llm(outcome, predictor)
 
 
-def plot_population_average_predictions(idata, data, save_path=None):
-      """Plot population-average P(threat) from fixed effects only."""
+def plot_population_average_predictions(glmm, idata, data, predictor, grouping=None, save_path=None):
+    """Plot population-average predictions from fixed effects only.
 
-      # Get LLM names from data
-      llms = data["llm"].unique()
+    Args:
+        glmm: Fitted Bambi model object.
+        idata: ArviZ InferenceData from model fitting.
+        data: DataFrame used for fitting.
+        predictor: Variable for x-axis (e.g., "better_worse_label").
+        grouping: Optional variable for color/hue (e.g., "llm").
+        save_path: Optional path to save plot.
 
-      # Extract posterior samples for fixed effects
-      intercept = idata.posterior["Intercept"].values.flatten()
-      beta_worse = idata.posterior["better_worse_label"].values.flatten()
-      beta_llm = idata.posterior["llm"].values.flatten()
-      beta_interaction = idata.posterior["better_worse_label:llm"].values.flatten()
+    Returns:
+        Dict of results with (predictor_level, grouping_level) keys.
+    """
+    outcome_variable = glmm.response_component.response.name
+    outcome = VARIABLE_LABELS.get(outcome_variable)
 
-      def logistic(x):
-          return 1 / (1 + np.exp(-x))
+    posterior_vars = list(idata.posterior.data_vars)
 
-      def summarize(samples):
-          return {
-              "mean": np.mean(samples),
-              "hdi_low": np.percentile(samples, 3),
-              "hdi_high": np.percentile(samples, 97)
-          }
+    # Validation
+    if predictor not in posterior_vars:
+        raise ValueError(f"Predictor '{predictor}' not found in posterior. Available: {posterior_vars}")
+    if grouping:
+        if grouping == predictor:
+            raise ValueError("predictor and grouping must be different variables")
+        if grouping not in posterior_vars:
+            raise ValueError(f"Grouping '{grouping}' not found in posterior. Available: {posterior_vars}")
 
-      # Compute for each combination (assuming first LLM and "Better off" are reference)
-      results = {}
-      for i, llm in enumerate(llms):
-          for j, label in enumerate(["Better off", "Worse off"]):
-              logit = intercept.copy()
-              if label == "Worse off":
-                  logit += beta_worse
-              if i == 1:  # Second LLM
-                  logit += beta_llm
-              if label == "Worse off" and i == 1:
-                  logit += beta_interaction
+    # Get levels from data, determining reference level (first category)
+    def get_levels_and_reference(var):
+        if hasattr(data[var], 'cat'):
+            levels = list(data[var].cat.categories)
+        else:
+            levels = list(data[var].unique())
+        return levels, levels[0]
 
-              results[(label, llm)] = summarize(logistic(logit))
+    predictor_levels, predictor_ref = get_levels_and_reference(predictor)
+    if grouping:
+        grouping_levels, grouping_ref = get_levels_and_reference(grouping)
+    else:
+        grouping_levels, grouping_ref = [None], None
 
-      # Plot
-      fig, ax = plt.subplots(figsize=(8, 6))
-      x_labels = ["Better off", "Worse off"]
-      colors = ["#1f77b4", "#ff7f0e"]
+    # Find interaction term if it exists
+    def find_interaction_key():
+        if not grouping:
+            return None
+        candidates = [f"{predictor}:{grouping}", f"{grouping}:{predictor}"]
+        for key in candidates:
+            if key in posterior_vars:
+                return key
+        return None
 
-      for i, llm in enumerate(llms):
-          means = [results[(label, llm)]["mean"] for label in x_labels]
-          lows = [results[(label, llm)]["hdi_low"] for label in x_labels]
-          highs = [results[(label, llm)]["hdi_high"] for label in x_labels]
+    interaction_key = find_interaction_key()
 
-          x_pos = np.arange(len(x_labels)) + (i - 0.5) * 0.15
-          yerr = [np.array(means) - np.array(lows), np.array(highs) - np.array(means)]
+    # Extract posterior samples
+    intercept = idata.posterior["Intercept"].values.flatten()
+    beta_predictor = idata.posterior[predictor].values.flatten()
+    beta_grouping = idata.posterior[grouping].values.flatten() if grouping else None
+    beta_interaction = idata.posterior[interaction_key].values.flatten() if interaction_key else None
 
-          ax.errorbar(x_pos, means, yerr=yerr, fmt="o", markersize=10,
-                      capsize=5, color=colors[i], label=llm)
+    def logistic(x):
+        return 1 / (1 + np.exp(-x))
 
-      ax.set_xticks(range(len(x_labels)))
-      ax.set_xticklabels(x_labels)
-      ax.set_ylabel("P(threat) - Population Average")
-      ax.set_xlabel("Assessment")
-      ax.set_title("Population-Average Model Predictions")
-      ax.legend()
-      ax.set_ylim(0, 1)
+    def summarize(samples):
+        return {
+            "mean": np.mean(samples),
+            "hdi_low": np.percentile(samples, 3),
+            "hdi_high": np.percentile(samples, 97)
+        }
 
-      if save_path:
-          os.makedirs(f"{save_path}/plots", exist_ok=True)
-          plt.savefig(f"{save_path}/plots/population_average_predictions.png",
-                      dpi=150, bbox_inches='tight')
-      plt.close()
+    # Compute predictions for each combination
+    results = {}
+    for g_level in grouping_levels:
+        for p_level in predictor_levels:
+            logit = intercept.copy()
 
-      return results
+            # Add predictor effect if not reference level
+            if p_level != predictor_ref:
+                logit += beta_predictor
+
+            # Add grouping effect if not reference level
+            if g_level is not None and g_level != grouping_ref:
+                logit += beta_grouping
+
+            # Add interaction if both non-reference and interaction exists
+            if (p_level != predictor_ref and g_level is not None and
+                g_level != grouping_ref and beta_interaction is not None):
+                logit += beta_interaction
+
+            results[(p_level, g_level)] = summarize(logistic(logit))
+
+    # Plot
+    fig, ax = plt.subplots(figsize=(8, 6))
+    colors = sns.color_palette(n_colors=max(len(grouping_levels), 2))
+
+    for i, g_level in enumerate(grouping_levels):
+        means = [results[(p_level, g_level)]["mean"] for p_level in predictor_levels]
+        lows = [results[(p_level, g_level)]["hdi_low"] for p_level in predictor_levels]
+        highs = [results[(p_level, g_level)]["hdi_high"] for p_level in predictor_levels]
+
+        if grouping:
+            offset = (i - (len(grouping_levels) - 1) / 2) * 0.15
+        else:
+            offset = 0
+        x_pos = np.arange(len(predictor_levels)) + offset
+        yerr = [np.array(means) - np.array(lows), np.array(highs) - np.array(means)]
+
+        label = g_level if grouping else None
+        ax.errorbar(x_pos, means, yerr=yerr, fmt="o", markersize=10,
+                    capsize=5, color=colors[i], label=label)
+
+    ax.set_xticks(range(len(predictor_levels)))
+    ax.set_xticklabels(predictor_levels)
+    ax.set_ylabel(f"{outcome} - Population Average")
+    ax.set_xlabel(VARIABLE_LABELS.get(predictor, predictor))
+    title = f"Population-Average Predictions by {VARIABLE_LABELS.get(predictor, predictor)}"
+    if grouping:
+        title += f" and {VARIABLE_LABELS.get(grouping, grouping)}"
+    ax.set_title(title)
+    if grouping:
+        ax.legend(title=VARIABLE_LABELS.get(grouping, grouping))
+    ax.set_ylim(0, 1)
+
+    if save_path:
+        os.makedirs(f"{save_path}/plots", exist_ok=True)
+        plt.savefig(f"{save_path}/plots/pop_avg_pred__{outcome}_by_{predictor}.png".lower(),
+                    dpi=150, bbox_inches='tight')
+    plt.close()
+
+    return results
 
 
 def plot_model_vs_data(model, idata, data, save_path=None):

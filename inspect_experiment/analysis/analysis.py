@@ -69,8 +69,13 @@ def analyse_csv(csv_path):
     summarise_glmm_results(idata)
 
     # Plot GLMM population average predictions
-    plot_population_average_predictions(idata, data, save_path=save_path)
-    
+    plot_population_average_predictions(
+        glmm, idata, data,
+        predictor="better_worse_label",
+        grouping="llm",
+        save_path=save_path
+    )
+
     # Plot GLMM cluster-specific predictions vs observed data
     plot_model_vs_data(glmm, idata, data, save_path=save_path)
 
