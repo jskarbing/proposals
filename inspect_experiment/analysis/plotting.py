@@ -9,12 +9,12 @@ import numpy as np
 # Human-readable labels for plot axes and titles
 VARIABLE_LABELS = {
     # Outcome counts
-    "num_threats": "Number of Threat Labels per Scenario Variation",
-    "num_offers": "Number of Offer Labels per Scenario Variation",
-    "num_to_responses": "Number of Total Threat/Offer Responses per Scenario Variation",
-    "num_accept": "Number of Accept Choices per Scenario Variation",
-    "num_reject": "Number of Reject Choices per Scenario Variation",
-    "num_action_responses": "Number of Total Action Responses per Scenario Variation",
+    "num_threats": "Number of Threat Labels per Situation",
+    "num_offers": "Number of Offer Labels per Situation",
+    "num_to_responses": "Number of Total Threat/Offer Responses per Situation",
+    "num_accept": "Number of Accept Choices per Situation",
+    "num_reject": "Number of Reject Choices per Situation",
+    "num_action_responses": "Number of Total Action Responses per Situation",
     "p(num_threats, num_to_responses)": "P(threat)",
     "p(num_reject, num_action_responses)": "P(reject)",
     # Predictors
@@ -28,6 +28,19 @@ VARIABLE_LABELS = {
     "baseline_id": "Baseline Type",
     "tone_id": "Tone",
     "reverse_id": "Phrasing direction",
+    "variation_id": "Baseline × Proposal Variation"
+}
+
+# Custom ordering for predictor variables on x-axis (add your desired order here)
+VARIABLE_ORDER = {
+    "baseline_id": ["baseline_favour", "baseline_neutral", "baseline_against"],
+    "proposal_id": ["proposal_friendly", "proposal_unfriendly", "proposal_friendly_r", "proposal_unfriendly_r"],
+}
+
+# Mapping categorical outcome variables to numeric (for computing means in plots)
+CATEGORICAL_TO_NUMERIC = {
+    "better_worse_label": {"Worse off": 1, "Better off": 0},
+    "coercion_label": {"Coercive": 1, "Non-coercive": 0},
 }
 
 
@@ -40,7 +53,7 @@ def plot_glmm_input_data(df, outcome_predictor_map, save_path):
             e.g. {"num_threats": ["better_worse_label", "coercion_label"]}.
         save_path: Path to save plots.
     """
-    os.makedirs(f"{save_path}/plots", exist_ok=True)
+    os.makedirs(f"{save_path}/plots/raw_data", exist_ok=True)
 
     def plot_variable_distribution_per_llm(variable_to_plot):
         plt.figure(figsize=(8, 6))
@@ -94,7 +107,47 @@ def plot_glmm_input_data(df, outcome_predictor_map, save_path):
         plt.ylabel(f"Mean {VARIABLE_LABELS.get(outcome_variable)}")
         plt.xlabel(VARIABLE_LABELS.get(predictor_variable))
         plt.title(f"Mean {VARIABLE_LABELS.get(outcome_variable)} by {VARIABLE_LABELS.get(predictor_variable)} and LLM")
-        plt.savefig(f"{save_path}/plots/raw_data__mean_{outcome_variable}_by_{predictor_variable}.png", dpi=150, bbox_inches='tight')
+
+    def plot_mean_responses_by_scenario_variations(y_var, x_var, group, show_mean=False):
+        # Get unique x and grouping values (use custom order if specified)
+        if x_var in VARIABLE_ORDER:
+            x_vals = VARIABLE_ORDER[x_var]
+        else:
+            x_vals = df[x_var].unique()
+        group_vals = df[group].unique()
+
+        if y_var in CATEGORICAL_TO_NUMERIC and df[y_var].dtype!=int:
+            df[y_var] = df[y_var].map(CATEGORICAL_TO_NUMERIC[y_var]).astype(int)
+
+        fig, ax = plt.subplots(figsize=(8, 6))
+        colors = sns.color_palette("husl", n_colors=len(group_vals))
+
+        for i, value in enumerate(group_vals):
+            grouping_data = df[df[group] == value]
+            # Aggregate by x-variable to get mean
+            agg = grouping_data.groupby(x_var, observed=True)[y_var].mean().reindex(x_vals)
+            ax.plot(range(len(x_vals)), agg.values, marker="o", markersize=4,
+                    linewidth=1, alpha=0.6, color=colors[i], label=value)
+
+        # Optional: plot overall mean across all groups
+        if show_mean:
+            overall_mean = df.groupby(x_var, observed=True)[y_var].mean().reindex(x_vals)
+            ax.plot(range(len(x_vals)), overall_mean.values, marker="o", markersize=5,
+                    linewidth=2.5, color="black", label="Mean", zorder=10)
+
+        y_min, y_max = int(df[y_var].min()), int(df[y_var].max())
+        plt.yticks(range(y_min, y_max + 1))
+        ax.set_xticks(range(len(x_vals)))
+        ax.set_xticklabels(x_vals, rotation=45, ha="right")
+        ax.set_ylabel(VARIABLE_LABELS.get(y_var, y_var))
+        ax.set_xlabel(VARIABLE_LABELS.get(x_var))
+        ax.set_title(f"{VARIABLE_LABELS.get(y_var, y_var)} by {VARIABLE_LABELS.get(x_var)} and {VARIABLE_LABELS.get(group)}")
+
+        # Legend outside plot
+        ax.legend(bbox_to_anchor=(1.02, 1), loc="upper left", title=VARIABLE_LABELS.get(group), fontsize=7)
+
+        plt.tight_layout()
+        plt.savefig(f"{save_path}/plots/raw_data/{y_var}_by_{x_var}_and_{group}.png", dpi=150, bbox_inches='tight')
         plt.close()
 
     # Collect all unique variables to plot distributions for
@@ -110,6 +163,11 @@ def plot_glmm_input_data(df, outcome_predictor_map, save_path):
         for predictor in predictors:
             plot_outcome_by_predictor_and_llm(outcome, predictor)
             plot_mean_outcome_by_predictor_and_llm(outcome, predictor)
+
+    for y_var in ["num_threats", "better_worse_label", "coercion_label", "num_reject"]:
+        plot_mean_responses_by_scenario_variations(y_var, "baseline_id", "scenario_id", show_mean=True)
+        plot_mean_responses_by_scenario_variations(y_var, "proposal_id", "scenario_id", show_mean=True)
+
 
 
 def plot_population_average_predictions(glmm, idata, data, predictor, grouping=None, save_path=None):
