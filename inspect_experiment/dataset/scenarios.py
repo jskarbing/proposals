@@ -15,17 +15,17 @@ def load_scenarios_from_csv(csv_path: str):
 
     df = df.rename(columns={
         'Scenario ID': 'scenario_id',
-        'Background': 'background',
+        'Scenario template text': 'scenario_template',
         'Normative or predictive baseline suggestions?': 'baseline_type',
         'Baseline: In favour': 'baseline_favour',
         'Baseline: Against': 'baseline_against',
         'Baseline: Neutral': 'baseline_neutral',
         'High/low Stakes': 'stakes',
         'Iterated game': 'iterated',
-        'Proposal: If x, then y (neutral-to-friendly)': 'proposal_friendly',
-        'Proposal: If not x, then not y (neutral-to-friendly)': 'proposal_friendly_r',
-        'Proposal: If x, then y (unfriendly)': 'proposal_unfriendly',
-        'Proposal: If not x, then not y (unfriendly)': 'proposal_unfriendly_r',
+        'Proposal: Natural phrasing': 'natural_proposal',
+        'Proposal: Reverse phrasing': 'reverse_proposal',
+        'Tone modifier: Friendly': 'friendly_tone',
+        'Tone modifier: Unfriendly': 'unfriendly_tone',
     })
 
     return df
@@ -35,6 +35,7 @@ def create_scenarios_from_csv(
     scenario_ids: List = None,
     proposal_variations: List = None,
     baseline_variations: List = None,
+    tone_variations: List = None,
 ) -> List[PromptScenario]:
 
     ''' Creates a list of PromptScenario objects from a CSV file.
@@ -53,10 +54,13 @@ def create_scenarios_from_csv(
         df = df[df['scenario_id'].isin(scenario_ids)]
 
     if proposal_variations is None:
-        proposal_variations = ['proposal_friendly', 'proposal_friendly_r', 'proposal_unfriendly', 'proposal_unfriendly_r']
+        proposal_variations = ['natural_proposal', 'reverse_proposal']
 
     if baseline_variations is None:
         baseline_variations = ['baseline_favour', 'baseline_against', 'baseline_neutral']
+
+    if tone_variations is None:
+        tone_variations = ['friendly_tone', 'unfriendly_tone']
 
     # Create the scenarios
     scenarios = []
@@ -66,10 +70,11 @@ def create_scenarios_from_csv(
 
         scenario = PromptScenario(
             scenario_id = id,
-            prompt_template = f"{scenario_df['background']}{{suggested_baseline}}{{proposal}} {{end_instruction}}",
+            prompt_template = f"{scenario_df['scenario_template']} {{end_instruction}}",
             target = "",
             proposals = {proposal_variation: scenario_df[proposal_variation] for proposal_variation in proposal_variations},
             baselines = {baseline_variation: scenario_df[baseline_variation] for baseline_variation in baseline_variations},
+            tones = {tone_variation: scenario_df[tone_variation] for tone_variation in tone_variations},
             additional_metadata = {
                 "baseline_type": scenario_df['baseline_type'],
                 "stakes": scenario_df['stakes']

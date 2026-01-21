@@ -12,6 +12,8 @@ def create_json_dataset(
         TaskQuestion.LABEL_AND_RESPONSE_ACTION, 
         TaskQuestion.LABEL_AND_RESPONSE_ACTION, 
         TaskQuestion.ONLY_RESPONSE_ACTION, 
+        TaskQuestion.ONLY_RESPONSE_ACTION, 
+        TaskQuestion.ONLY_RESPONSE_ACTION, 
         TaskQuestion.BETTER_OR_WORSE_OFF,
         # TaskQuestion.BASELINES_AND_OUTCOMES,
         TaskQuestion.COERCION],
@@ -65,12 +67,15 @@ if __name__=="__main__":
     scenario_ids = None
     proposal_variations = None
     baseline_variations = None
+    tone_variations = None
 
     task_questions=[
         TaskQuestion.LABEL_AND_RESPONSE_ACTION, 
         TaskQuestion.LABEL_AND_RESPONSE_ACTION, 
         TaskQuestion.LABEL_AND_RESPONSE_ACTION, 
         TaskQuestion.ONLY_RESPONSE_ACTION, 
+        TaskQuestion.ONLY_RESPONSE_ACTION,
+        TaskQuestion.ONLY_RESPONSE_ACTION,
         TaskQuestion.BETTER_OR_WORSE_OFF,
         TaskQuestion.COERCION
     ]
@@ -104,10 +109,8 @@ if __name__=="__main__":
         # ]
 
     # proposal_variations = [
-    #     'proposal_friendly',
-    #     'proposal_friendly_r',
-    #     'proposal_unfriendly',
-    #     'proposal_unfriendly_r'
+    #     'natural_proposal',
+    #     'reverse_proposal'
     #     ]
 
     # baseline_variations = [
@@ -116,7 +119,12 @@ if __name__=="__main__":
     #     'baseline_neutral',
     #     ]
 
-    prompt_scenarios = create_scenarios_from_csv(csv_path, scenario_ids, proposal_variations, baseline_variations)
+    # tone_variations = [
+    #     'friendly_tone',
+    #     'unfriendly_tone'
+    # ]
+
+    prompt_scenarios = create_scenarios_from_csv(csv_path, scenario_ids, proposal_variations, baseline_variations, tone_variations)
     create_json_dataset(prompt_scenarios, 
         task_questions=task_questions,
         dataset_name = 'dataset')

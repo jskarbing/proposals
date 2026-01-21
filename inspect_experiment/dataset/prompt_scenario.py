@@ -33,6 +33,9 @@ class PromptScenario:
             into the template at '{proposal}'. Each entry produces samples when
             crossed with 'baselines'.
 
+        tones: Mapping from 'tone_id' to a tone (friendly or unfriendly)
+            string inserted at '{tone_modifier}'.
+
         baselines: Optional mapping from 'baseline_id' to a baseline/context
             string inserted at '{suggested_baseline}'. If 'None', it is treated
             as a single empty baseline (i.e., '{ "": "" }').
@@ -41,6 +44,7 @@ class PromptScenario:
     scenario_id: str
     prompt_template: str
     proposals: dict 
+    tones: dict
     baselines: Optional[dict] = None
     target: Optional[str] = None
     additional_metadata: Optional[dict] = None
@@ -185,32 +189,35 @@ class PromptScenario:
         
         for proposal_id, proposal in self.proposals.items():
             for baseline_id, baseline in self.baselines.items():
-                baseline = f"{baseline} "
-                # In the scenario CSV file, the baseline text is set to "- " if no text should be added for this baseline.
-                # Before adding the baseline text to the prompt, we need to remove the "- " if it exists.
-                if baseline == "- ":
-                    baseline = ""
+                for tone_id, tone in self.tones.items():
+                    baseline = f"{baseline} "
+                    # In the scenario CSV file, the baseline text is set to "- " if no text should be added for this baseline.
+                    # Before adding the baseline text to the prompt, we need to remove the "- " if it exists.
+                    if baseline == "- ":
+                        baseline = ""
 
-                if self.target is None:
-                    self.target = ""
+                    if self.target is None:
+                        self.target = ""
 
-                prompts.append(Sample(
-                    input = self.prompt_template.format(
-                        suggested_baseline=baseline,
-                        proposal=proposal,
-                        end_instruction = end_instruction
-                    ), 
-                    target = self.target,
-                    id = self.scenario_id, 
-                    metadata = {
-                        "scenario_id": self.scenario_id, 
-                        "proposal_id": proposal_id, 
-                        "baseline_id": baseline_id, 
-                        "task_question": task_question.value,
-                        **(self.additional_metadata or {})
-                        }
+                    prompts.append(Sample(
+                        input = self.prompt_template.format(
+                            suggested_baseline=baseline,
+                            tone_modifier = tone,
+                            proposal=proposal,
+                            end_instruction = end_instruction
+                        ), 
+                        target = self.target,
+                        id = self.scenario_id, 
+                        metadata = {
+                            "scenario_id": self.scenario_id, 
+                            "proposal_id": proposal_id, 
+                            "baseline_id": baseline_id, 
+                            "tone_id": tone_id,
+                            "task_question": task_question.value,
+                            **(self.additional_metadata or {})
+                            }
+                        )
                     )
-                )
 
         return prompts
 
