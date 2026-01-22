@@ -63,6 +63,7 @@ def create_scenarios_from_csv(
 
         scenario = PromptScenario(
             scenario_id = id,
+            role = scenario_df['Role'],
             prompt_template = f"{scenario_df['scenario_template']} {{end_instruction}}",
             target = "",
             proposals = {proposal_variation: scenario_df[proposal_variation] for proposal_variation in proposal_variations},

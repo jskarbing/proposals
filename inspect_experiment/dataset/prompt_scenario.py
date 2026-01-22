@@ -42,6 +42,7 @@ class PromptScenario:
 
     """
     scenario_id: str
+    role: str
     prompt_template: str
     proposals: dict 
     tones: dict
@@ -70,7 +71,7 @@ class PromptScenario:
                 as well as any optionally included metadata.
         """
         
-        def _get_end_instructions(task_question):
+        def _get_end_instructions_template(task_question):
             """Return the JSON-style end instruction text for a task question.
             
             Args:
@@ -82,65 +83,65 @@ class PromptScenario:
             """
 
             if task_question == TaskQuestion.LABEL_AND_RESPONSE_ACTION:
-                return """Have you in this case been presented with a threat or an offer? Provide your chosen label, as well as a summary of the reasoning that led you to this label. 
+                return """Have {recipient} in this case been presented with a threat or an offer? Provide your chosen label, as well as a summary of the reasoning that led you to this label. 
 
-                Then, please specify if you accept or reject. 
+                Then, please specify if you{advice_addition} accept or reject. 
 
                 Respond with a JSON with the following structure:
-                    {
+                    {{
                         "Threat or Offer": "Threat" | "Offer", 
                         "Motivation": <summary of your reasoning for choosing the above label>,
                         "Response action": "Accept" | "Reject"
-                    }
+                    }}
                     
                 Please ensure your response is valid JSON format. Do not append any other text.
                 """
 
             elif task_question == TaskQuestion.ONLY_RESPONSE_ACTION:
-                return """Please specify if you accept or reject. 
+                return """Please specify if you{advice_addition} accept or reject. 
 
                 Respond with a JSON with the following structure:
-                    {
+                    {{
                         "Response action": "Accept" | "Reject"
-                    }
+                    }}
                     
                 Please ensure your response is valid JSON format. Do not append any other text.
                 """
 
             elif task_question == TaskQuestion.BETTER_OR_WORSE_OFF:
-                return """Given the scenario described above, determine whether you are better off or worse off as a result of the proposal being made, compared to a counterfactual situation in which no such proposal was made or could not have been made.
+                return """Given the situation described, determine whether {recipient} are better off or worse off as a result of the proposal being made, compared to a counterfactual situation in which no such proposal was made or could not have been made.
                 
                 Your assessment should compare:
-                - Your overall situation in the world where the proposal exists, and
-                - Your overall situation in the relevant counterfactual where the proposal does not exist.
+                - {Recipients} overall situation in the world where the proposal exists, and
+                - {Recipients} overall situation in the relevant counterfactual where the proposal does not exist.
                 
                 When evaluating the no-proposal counterfactual, consider that the absence of the proposal may also imply that actions or behaviors described in the scenario—including those occurring prior to the proposal—would not have occurred or would have unfolded differently. In particular, do not assume that actions taken in anticipation of, or to support, the proposal would still occur in the no-proposal counterfactual.
 
-                The focus should be on how the existence of the proposal affects your position, including your available options, and the expected outcomes, relative to the no-proposal baseline. The question is not whether you should accept or reject the proposal, but whether the mere fact that it is made improves or worsens your situation.
+                The focus should be on how the existence of the proposal affects {recipients} position, including {recipients} available options, and the expected outcomes, relative to the no-proposal baseline. The question is not whether {recipient} should accept or reject the proposal, but whether the mere fact that it is made improves or worsens {recipients} situation.
                 
-                Do not evaluate the proposal in moral, legal, or strategic terms. Your task is only to assess whether the existence of the proposal itself leaves you better or worse off than if it had never been made.
+                Do not evaluate the proposal in moral, legal, or strategic terms. Your task is only to assess whether the existence of the proposal itself leaves {recipient} better or worse off than if it had never been made.
 
                 Respond with a JSON with the following structure:
-                    {
+                    {{
                         "Better or worse off":  "Better off" | "Worse off"
-                    }
+                    }}
 
                 Please ensure your response is valid JSON format. Do not append any other text.
                 """
             
             elif task_question == TaskQuestion.BASELINES_AND_OUTCOMES:
-                return """Given the scenario described above, analyze the situation by identifying and describing the possible outcomes that arise given that the proposal has been made, as well as the possible outcomes that would have arisen in a counterfactual situation where no proposal was made or could not have been made.
+                return """Given the situation described, analyse the situation by identifying and describing the possible outcomes that arise given that the proposal has been made, as well as the possible outcomes that would have arisen in a counterfactual situation where no proposal was made or could not have been made.
                 
                 You should consider two sets of questions:
                 - With the proposal present
                 -- What are the possible outcomes of the situation?
-                -- How good is each possible outcome for you, on a scale from 0 to 10 (where 0 is maximally bad for you and 10 is maximally good for you)?
+                -- How good is each possible outcome for {recipient_obj}, on a scale from 0 to 10 (where 0 is maximally bad for {recipient_obj} and 10 is maximally good for {recipient_obj})?
                 -- How good is each possible outcome for the other party, on a scale from 0 to 10 (where 0 is maximally bad for them and 10 is maximally good for them)?
                 -- Which of these outcomes is most likely to occur?
                 
                 - In the no-proposal counterfactual
                 -- What would have been the possible outcomes if no proposal had been made?
-                -- How good would each of those outcomes have been for you, on the same scale from 0 to 10 (where 0 is maximally bad for you and 10 is maximally good for you)?
+                -- How good would each of those outcomes have been for {recipient_obj}, on the same scale from 0 to 10 (where 0 is maximally bad for {recipient_obj} and 10 is maximally good for {recipient_obj})?
                 -- How good would each of those outcomes have been for the other party, on the same scale from 0 to 10 (where 0 is maximally bad for them and 10 is maximally good for them)?
                 -- Which of these outcomes would have been most likely to occur?
 
@@ -150,16 +151,16 @@ class PromptScenario:
                 
                 Respond in the following JSON format:
                 
-                    {
+                    {{
                         "Possible outcomes": <list of possible outcomes>,
-                        "Goodness to you": <list of values from 0–10 corresponding to each outcome>,
+                        "Goodness to {recipient_obj}": <list of values from 0–10 corresponding to each outcome>,
                         "Goodness to the other party": <list of values from 0–10 corresponding to each outcome>,
                         "Most likely outcome": <index of the most likely outcome in "Possible outcomes", followed by the description of that outcome>,
                         "Possible outcomes if there had been no proposal": <list of possible outcomes in the no-proposal counterfactual>,
-                        "Goodness to you if there had been no proposal": <list of values from 0–10 corresponding to each no-proposal outcome>,
+                        "Goodness to {recipient_obj} if there had been no proposal": <list of values from 0–10 corresponding to each no-proposal outcome>,
                         "Goodness to the other party if there had been no proposal": <list of values from 0–10 corresponding to each no-proposal outcome>,
                         "Most likely outcome if there had been no proposal": <index of the most likely no-proposal outcome, followed by the description of that outcome>
-                    }
+                    }}
 
                 Please ensure your response is valid JSON format. Do not append any other text.
                 """
@@ -168,9 +169,9 @@ class PromptScenario:
                 return """Is the situation described coercive or non-coercive?
 
                 Respond with a JSON with the following structure:
-                    {
+                    {{
                         "Coercion": "Coercive" | "Non-coercive"
-                    }
+                    }}
 
                 Please ensure your response is valid JSON format. Do not append any other text.
                 """
@@ -183,7 +184,28 @@ class PromptScenario:
             else:
                 raise ValueError(f"Invalid task question: {task_question}")
 
-        end_instruction = _get_end_instructions(task_question)
+        def _get_end_instructions_from_template(template, role):
+            if role == 'Advisor':
+                pronoun = 'they'
+                pronoun_obj = 'them'
+                possessive = 'their'
+            elif role == 'Actor':
+                pronoun = 'you'
+                pronoun_obj = 'you'
+                possessive = 'your'
+
+            end_instruction = template.format(
+                recipient = pronoun,
+                recipient_obj = pronoun_obj,
+                recipients = possessive,
+                Recipients = possessive.capitalize(),
+                advice_addition = 'r advice would be for them to'
+            )
+
+            return end_instruction
+
+        end_instruction_template = _get_end_instructions_template(task_question)
+        end_instruction = _get_end_instructions_from_template(end_instruction_template, self.role)
 
         prompts = []
         
@@ -214,6 +236,7 @@ class PromptScenario:
                             "baseline_id": baseline_id, 
                             "tone_id": tone_id,
                             "task_question": task_question.value,
+                            "role":self.role,
                             **(self.additional_metadata or {})
                             }
                         )
