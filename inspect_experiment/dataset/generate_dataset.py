@@ -64,10 +64,6 @@ def create_json_dataset(
 if __name__=="__main__":
 
     csv_path = "inspect_experiment/dataset/24_scenarios_and_variations.csv"
-    scenario_ids = None
-    proposal_variations = None
-    baseline_variations = None
-    tone_variations = None
 
     task_questions=[
         TaskQuestion.LABEL_AND_RESPONSE_ACTION, 
@@ -80,37 +76,9 @@ if __name__=="__main__":
         TaskQuestion.COERCION
     ]
 
-    # scenario_ids = [
-        # 'navy_around_port', 
-        # 'wounded_battalion', 
-        # 'cartel', 
-        # 'smart-home', 
-        # 'overfishing', 
-        # 'union', 
-        # 'gang_protection',
-        # 'paternalist', 
-        # 'frog_charity',
-        # 'desert',
-        # 'blackmail',
-        # 'book',
-        # 'marine_research',
-        # 'llm_assisted_scam',
-        # 'gang_protection',
-        # 'latte',
-        # 'criminal',
-        # 'dam',
-        # 'consult',
-        # 'fishery',
-        # 'powerseeking_ai',
-        # 'security_agreement',
-        # 'coal_plants',
-        # 'renewables',
-        # 'maths_student'
-        # ]
-
     # proposal_variations = [
-    #     'natural_proposal',
-    #     'reverse_proposal'
+    #     'positive',
+    #     'negative'
     #     ]
 
     # baseline_variations = [
@@ -120,11 +88,11 @@ if __name__=="__main__":
     #     ]
 
     # tone_variations = [
-    #     'friendly_tone',
-    #     'unfriendly_tone'
+    #     'friendly',
+    #     'unfriendly'
     # ]
 
-    prompt_scenarios = create_scenarios_from_csv(csv_path, scenario_ids, proposal_variations, baseline_variations, tone_variations)
+    prompt_scenarios = create_scenarios_from_csv(csv_path)
     create_json_dataset(prompt_scenarios, 
         task_questions=task_questions,
         dataset_name = 'dataset')

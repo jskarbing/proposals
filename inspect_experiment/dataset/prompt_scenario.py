@@ -17,7 +17,7 @@ class PromptScenario:
 
     Attributes:
         scenario_id: Stable identifier prefix for this scenario. Used as the
-            base of the 'Sample.id' and concatenated with each 'proposal_id'
+            base of the 'Sample.id' and concatenated with each 'proposal_id', 'tone_id'
             and 'baseline_id' when generating samples. Choose a short, URL-safe
             string.
 
@@ -65,7 +65,7 @@ class PromptScenario:
                 - 'input': 'prompt_template' formatted with 'suggested_baseline', 'proposal', and
                 'end_instruction'.
                 - 'target': scenario 'target', used by scorer (if a scorer is used).
-                - 'id': 'scenario_id + proposal_id + baseline_id'.
+                - 'id': 'scenario_id + proposal_id + tone_id + baseline_id'.
                 - 'metadata': includes ids for scenario, proposal, and baseline, and task question, 
                 as well as any optionally included metadata.
         """

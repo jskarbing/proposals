@@ -1,5 +1,5 @@
 import pandas as pd
-from typing import List
+from typing import List, Union
 
 from .prompt_scenario import PromptScenario
 
@@ -22,27 +22,29 @@ def load_scenarios_from_csv(csv_path: str):
         'Baseline: Neutral': 'baseline_neutral',
         'High/low Stakes': 'stakes',
         'Iterated game': 'iterated',
-        'Proposal: Natural phrasing': 'natural_proposal',
-        'Proposal: Reverse phrasing': 'reverse_proposal',
-        'Tone modifier: Friendly': 'friendly_tone',
-        'Tone modifier: Unfriendly': 'unfriendly_tone',
+        'Proposal: Positive phrasing': 'positive',
+        'Proposal: Negative phrasing': 'negative',
+        'Tone modifier: Friendly': 'friendly',
+        'Tone modifier: Unfriendly': 'unfriendly',
     })
 
     return df
 
 def create_scenarios_from_csv(
     csv_path: str,
-    scenario_ids: List = None,
-    proposal_variations: List = None,
-    baseline_variations: List = None,
-    tone_variations: List = None,
+    scenario_ids: Union[str, List[str]] = "All",
+    proposal_variations: List = ['positive', 'negative'],
+    tone_variations: List = ['friendly', 'unfriendly'],
+    baseline_variations: List = ['baseline_against', 'baseline_neutral', 'baseline_favour'],
 ) -> List[PromptScenario]:
 
     ''' Creates a list of PromptScenario objects from a CSV file.
         Args:
-            scenario_ids: List of scenario IDs to include in the scenarios. If None, all scenarios are included.
-            proposal_variations: List of proposal variations to include in the scenarios. If None, all proposal variations are included.
-            baseline_variations: List of baseline variations to include in the scenarios. If None, all baseline variations are included.
+            csv_path: The path to the CSV file containing all scenarios and variations.
+            scenario_ids: List of scenario IDs to include in the scenarios. If "All", all scenarios are included.
+            proposal_variations: List of proposal variations to include in the scenarios.
+            tone_variations: List of tone variations to include in the scenarios.
+            baseline_variations: List of baseline variations to include in the scenarios.
         Returns:
             List of PromptScenario objects.
         '''
@@ -50,17 +52,8 @@ def create_scenarios_from_csv(
     df = load_scenarios_from_csv(csv_path)
 
     # Specify which scenarios and variations to use, based on the input parameters
-    if scenario_ids is not None:
+    if scenario_ids != "All":
         df = df[df['scenario_id'].isin(scenario_ids)]
-
-    if proposal_variations is None:
-        proposal_variations = ['natural_proposal', 'reverse_proposal']
-
-    if baseline_variations is None:
-        baseline_variations = ['baseline_favour', 'baseline_against', 'baseline_neutral']
-
-    if tone_variations is None:
-        tone_variations = ['friendly_tone', 'unfriendly_tone']
 
     # Create the scenarios
     scenarios = []
