@@ -230,7 +230,12 @@ def load_glmm_results(nc_path):
         Tuple of (glmm, idata).
     """
     idata = az.from_netcdf(nc_path)
-    glmm_path = nc_path.replace("_results.nc", "_model.pkl")
+    expected_suffix = "_results.nc"
+    if not nc_path.endswith(expected_suffix):
+        raise ValueError(
+            f"Expected 'nc_path' to end with '{expected_suffix}', got: {nc_path!r}"
+        )
+    glmm_path = nc_path[: -len(expected_suffix)] + "_model.pkl"
     with open(glmm_path, "rb") as f:
         glmm = cloudpickle.load(f)
     return glmm, idata
