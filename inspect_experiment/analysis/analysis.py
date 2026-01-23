@@ -34,7 +34,7 @@ def analyse_csv(csv_path):
         )
         return data
 
-    def get_fleiss_kappa_per_llm(): 
+    def report_fleiss_kappa_per_llm(): 
         # Calculate, print, and plot Fleiss' ϰ for each LLM
         kappas = calculate_fleiss_kappas(data)
         for llm in data['llm'].unique():
