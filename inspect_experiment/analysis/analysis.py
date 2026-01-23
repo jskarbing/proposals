@@ -2,6 +2,7 @@ import sys
 from .data_io import load_csv_data
 from .metrics import calculate_fleiss_kappas
 from .glmm import prepare_data_for_glmm, fit_bayesian_glmm, summarise_glmm_results, load_glmm_results
+from .rf import fit_random_forest
 from .plotting import plot_glmm_input_data
 
 
@@ -25,6 +26,36 @@ def analyse_csv(csv_path):
     save_path = "inspect_experiment/experiments/1_two_cheap_llms"
     data = prepare_data_for_glmm(df, save_path)
     plot_glmm_input_data(data, save_path=save_path)
+
+    # Fit random forest for num_threats as outcome
+    fit_random_forest(
+        data, 
+        cat_predictors=[
+            "llm",
+            "better_worse_label",
+            "coercion_label",
+            "baseline_id",
+            "tone_id",
+            "proposal_id"
+        ],
+        num_predictors=[],
+        outcome='num_threats',
+        save_path=save_path)
+
+    # Fit random forest for num_reject as outcome
+    fit_random_forest(
+        data, 
+        cat_predictors=[
+            "llm",
+            "better_worse_label",
+            "coercion_label",
+            "baseline_id",
+            "tone_id",
+            "proposal_id"
+        ],
+        num_predictors=['num_threats'],
+        outcome='num_reject',
+        save_path=save_path) 
 
     # Fit the GLMM and summarise results
     glmm, idata = fit_bayesian_glmm(data, save_path=save_path)
