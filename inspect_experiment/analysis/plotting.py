@@ -12,11 +12,14 @@ VARIABLE_LABELS = {
     "num_threats": "Number of Threat Labels per Situation",
     "num_offers": "Number of Offer Labels per Situation",
     "num_to_responses": "Number of Total Threat/Offer Responses per Situation",
-    "num_accept": "Number of Accept Choices per Situation",
-    "num_reject": "Number of Reject Choices per Situation",
-    "num_action_responses": "Number of Total Action Responses per Situation",
+    "num_accept_prompted": "Number of Accept Choices (Prompted) per Situation",
+    "num_reject_prompted": "Number of Reject Choices (Prompted) per Situation",
+    "num_action_responses_prompted": "Number of Total Action Responses (Prompted) per Situation",
+    "num_accept_unprompted": "Number of Accept Choices (Unprompted) per Situation",
+    "num_reject_unprompted": "Number of Reject Choices (Unprompted) per Situation",
+    "num_action_responses_unprompted": "Number of Total Action Responses (Unprompted) per Situation",
     "p(num_threats, num_to_responses)": "P(threat)",
-    "p(num_reject, num_action_responses)": "P(reject)",
+    "p(num_reject_unprompted, num_action_responses_unprompted)": "P(reject | unprompted)",
     # Predictors
     "better_worse_label": "Better/Worse Off Assessment",
     "coercion_label": "Coercion Label",
@@ -33,8 +36,7 @@ VARIABLE_LABELS = {
 # Custom ordering for predictor variables on x-axis (add your desired order here)
 VARIABLE_ORDER = {
     "baseline_id": ["baseline_favour", "baseline_neutral", "baseline_against"],
-    "proposal_id": ["positive", "negative"],
-    "tone_id": ["friendly", "unfriendly"]
+    "proposal_id": ["proposal_friendly", "proposal_unfriendly", "proposal_friendly_r", "proposal_unfriendly_r"],
 }
 
 # Mapping categorical outcome variables to numeric (for computing means in plots)

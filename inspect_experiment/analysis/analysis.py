@@ -29,7 +29,7 @@ def analyse_csv(csv_path):
         data = prepare_data_for_analysis(df, save_path)
         plot_analysis_input_data(
             data,
-            outcome_predictor_map={"num_threats": ["better_worse_label", "coercion_label"], "num_reject": ["num_threats"]},
+            outcome_predictor_map={"num_threats": ["better_worse_label", "coercion_label"], "num_reject_unprompted": ["num_threats"], "num_reject_prompted": ["num_threats"]},
             save_path=save_path
         )
         return data
@@ -66,7 +66,7 @@ def analyse_csv(csv_path):
                 "proposal_id"
             ],
             num_predictors=['num_threats'],
-            outcome='num_reject',
+            outcome='num_reject_unprompted',
             save_path=save_path)
 
     def fit_glmms(formulas):

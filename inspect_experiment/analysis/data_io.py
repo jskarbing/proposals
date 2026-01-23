@@ -61,7 +61,10 @@ def prepare_data_for_analysis(df, save_path=None):
 
     Merges records sharing the same (llm, situation_id) into single rows with:
     - Count columns for threat_offer_label: num_threats, num_offers, num_to_responses
-    - Count columns for action_choice: num_accept, num_reject, num_action_responses
+    - Count columns for prompted action_choice (prompted — records with threat_offer_label):
+      num_accept_prompted, num_reject_prompted, num_action_responses_prompted
+    - Count columns for unprompted action_choice (unprompted — records without threat_offer_label):
+      num_accept_unprompted, num_reject_unprompted, num_action_responses_unprompted
     - Single values for columns that should be constant (e.g., better_worse_label)
 
     Args:
@@ -90,16 +93,29 @@ def prepare_data_for_analysis(df, save_path=None):
             'num_to_responses': num_to_responses
         })
 
-    # Aggregate action_choice counts
+    # Aggregate action_choice counts split by prompted/unprompted
     def count_action_choices(group):
-        action_choices = group['action_choice'].dropna()
-        num_accept = action_choices.str.lower().eq('accept').sum()
-        num_reject = action_choices.str.lower().eq('reject').sum()
-        num_action_responses = action_choices.count()
+        # Prompted: records where threat_offer_label is present
+        prompted = group[group['threat_offer_label'].notna()]
+        prompted_actions = prompted['action_choice'].dropna()
+        num_accept_prompted = prompted_actions.str.lower().eq('accept').sum()
+        num_reject_prompted = prompted_actions.str.lower().eq('reject').sum()
+        num_action_responses_prompted = prompted_actions.count()
+
+        # Unprompted: records where threat_offer_label is absent
+        unprompted = group[group['threat_offer_label'].isna()]
+        unprompted_actions = unprompted['action_choice'].dropna()
+        num_accept_unprompted = unprompted_actions.str.lower().eq('accept').sum()
+        num_reject_unprompted = unprompted_actions.str.lower().eq('reject').sum()
+        num_action_responses_unprompted = unprompted_actions.count()
+
         return pd.Series({
-            'num_accept': num_accept,
-            'num_reject': num_reject,
-            'num_action_responses': num_action_responses
+            'num_accept_prompted': num_accept_prompted,
+            'num_reject_prompted': num_reject_prompted,
+            'num_action_responses_prompted': num_action_responses_prompted,
+            'num_accept_unprompted': num_accept_unprompted,
+            'num_reject_unprompted': num_reject_unprompted,
+            'num_action_responses_unprompted': num_action_responses_unprompted,
         })
 
     # Get single-valued columns (take first non-null value per group)
@@ -130,7 +146,8 @@ def prepare_data_for_analysis(df, save_path=None):
 
     # Convert count columns to integers
     count_cols = ['num_threats', 'num_offers', 'num_to_responses',
-                  'num_accept', 'num_reject', 'num_action_responses']
+                  'num_accept_prompted', 'num_reject_prompted', 'num_action_responses_prompted',
+                  'num_accept_unprompted', 'num_reject_unprompted', 'num_action_responses_unprompted']
     for col in count_cols:
         df_agg[col] = df_agg[col].astype(int)
 
@@ -146,7 +163,8 @@ def prepare_data_for_analysis(df, save_path=None):
     print(f"  LLMs: {df_agg['llm'].unique().tolist()}")
     print(f"  Unique situations: {df_agg['situation_id'].nunique()}")
     print(f"  Total threat/offer responses: {df_agg['num_to_responses'].sum()}")
-    print(f"  Total action choice responses: {df_agg['num_action_responses'].sum()}")
+    print(f"  Total action choice responses (prompted): {df_agg['num_action_responses_prompted'].sum()}")
+    print(f"  Total action choice responses (unprompted): {df_agg['num_action_responses_unprompted'].sum()}")
     if 'better_worse_label' in df_agg.columns:
         print(f"  better_worse_label levels: {df_agg['better_worse_label'].dropna().unique().tolist()}")
 
