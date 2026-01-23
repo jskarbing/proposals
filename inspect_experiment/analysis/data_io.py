@@ -173,9 +173,9 @@ def prepare_data_for_analysis(df, save_path=None):
 
     if save_path:
         # Create prepared data directory if it doesn't exist
-        os.makedirs(f"{save_path}", exist_ok=True)
+        os.makedirs(f"{save_path}/run_output_data", exist_ok=True)
         # Save the prepared data
-        output_path = f"{save_path}/prepared_data.csv"
+        output_path = f"{save_path}/run_output_data/prepared_data.csv"
         df_agg.to_csv(output_path, index=False)
         print(f"Prepared data saved to {output_path} for analysis")
 
