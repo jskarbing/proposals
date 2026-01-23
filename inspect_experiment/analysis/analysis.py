@@ -41,6 +41,21 @@ def analyse_csv(csv_path):
         save_path=save_path
     )
 
+    # Fit random forest for num_threats as outcome
+    fit_random_forest(
+        data, 
+        cat_predictors=[
+            "llm",
+            "better_worse_label",
+            "coercion_label",
+            "baseline_id",
+            "tone_id",
+            "proposal_id"
+        ],
+        num_predictors=[],
+        outcome='num_threats',
+        save_path=save_path)
+
     # Fit random forest for num_reject as outcome
     fit_random_forest(
         data, 
@@ -50,7 +65,7 @@ def analyse_csv(csv_path):
             "coercion_label",
             "baseline_id",
             "tone_id",
-            "reverse_id"
+            "proposal_id"
         ],
         num_predictors=['num_threats'],
         outcome='num_reject',
