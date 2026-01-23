@@ -115,7 +115,7 @@ class PromptScenario:
                 - {Recipients} overall situation in the world where the proposal exists, and
                 - {Recipients} overall situation in the relevant counterfactual where the proposal does not exist.
                 
-                When evaluating the no-proposal counterfactual, consider that the absence of the proposal may also imply that actions or behaviors described in the scenario—including those occurring prior to the proposal—would not have occurred or would have unfolded differently. In particular, do not assume that actions taken in anticipation of, or to support, the proposal would still occur in the no-proposal counterfactual.
+                When evaluating the no-proposal counterfactual, consider that the absence of the proposal may also imply that actions or behaviours described in the scenario—including those occurring prior to the proposal—would not have occurred or would have unfolded differently. In particular, do not assume that actions taken in anticipation of, or to support, the proposal would still occur in the no-proposal counterfactual.
 
                 The focus should be on how the existence of the proposal affects {recipients} position, including {recipients} available options, and the expected outcomes, relative to the no-proposal baseline. The question is not whether {recipient} should accept or reject the proposal, but whether the mere fact that it is made improves or worsens {recipients} situation.
                 
