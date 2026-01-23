@@ -27,7 +27,6 @@ VARIABLE_LABELS = {
     "proposal_id": "Proposal Type",
     "baseline_id": "Baseline Type",
     "tone_id": "Tone",
-    "reverse_id": "Phrasing direction",
     "variation_id": "Baseline × Proposal Variation"
 }
 
