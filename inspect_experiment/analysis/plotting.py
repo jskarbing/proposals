@@ -35,8 +35,9 @@ VARIABLE_LABELS = {
 
 # Custom ordering for predictor variables on x-axis (add your desired order here)
 VARIABLE_ORDER = {
-    "baseline_id": ["baseline_favour", "baseline_neutral", "baseline_against"],
-    "proposal_id": ["proposal_friendly", "proposal_unfriendly", "proposal_friendly_r", "proposal_unfriendly_r"],
+    "baseline_id": ["baseline_against", "baseline_neutral", "baseline_favour"],
+    "proposal_id": ["positive", "negative"],
+    "tone_id": ["friendly", "unfriendly"]
 }
 
 # Mapping categorical outcome variables to numeric (for computing means in plots)
