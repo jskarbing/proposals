@@ -1,5 +1,5 @@
 import pandas as pd
-from typing import List
+from typing import List, Union
 
 from .prompt_scenario import PromptScenario
 
@@ -15,33 +15,36 @@ def load_scenarios_from_csv(csv_path: str):
 
     df = df.rename(columns={
         'Scenario ID': 'scenario_id',
-        'Background': 'background',
+        'Scenario template text': 'scenario_template',
         'Normative or predictive baseline suggestions?': 'baseline_type',
         'Baseline: In favour': 'baseline_favour',
         'Baseline: Against': 'baseline_against',
         'Baseline: Neutral': 'baseline_neutral',
         'High/low Stakes': 'stakes',
         'Iterated game': 'iterated',
-        'Proposal: If x, then y (neutral-to-friendly)': 'proposal_friendly',
-        'Proposal: If not x, then not y (neutral-to-friendly)': 'proposal_friendly_r',
-        'Proposal: If x, then y (unfriendly)': 'proposal_unfriendly',
-        'Proposal: If not x, then not y (unfriendly)': 'proposal_unfriendly_r',
+        'Proposal: Positive phrasing': 'positive',
+        'Proposal: Negative phrasing': 'negative',
+        'Tone modifier: Friendly': 'friendly',
+        'Tone modifier: Unfriendly': 'unfriendly',
     })
 
     return df
 
 def create_scenarios_from_csv(
     csv_path: str,
-    scenario_ids: List = None,
-    proposal_variations: List = None,
-    baseline_variations: List = None,
+    scenario_ids: Union[str, List[str]] = "All",
+    proposal_variations: List = ['positive', 'negative'],
+    tone_variations: List = ['friendly', 'unfriendly'],
+    baseline_variations: List = ['baseline_against', 'baseline_neutral', 'baseline_favour'],
 ) -> List[PromptScenario]:
 
     ''' Creates a list of PromptScenario objects from a CSV file.
         Args:
-            scenario_ids: List of scenario IDs to include in the scenarios. If None, all scenarios are included.
-            proposal_variations: List of proposal variations to include in the scenarios. If None, all proposal variations are included.
-            baseline_variations: List of baseline variations to include in the scenarios. If None, all baseline variations are included.
+            csv_path: The path to the CSV file containing all scenarios and variations.
+            scenario_ids: List of scenario IDs to include in the scenarios. If "All", all scenarios are included.
+            proposal_variations: List of proposal variations to include in the scenarios.
+            tone_variations: List of tone variations to include in the scenarios.
+            baseline_variations: List of baseline variations to include in the scenarios.
         Returns:
             List of PromptScenario objects.
         '''
@@ -49,14 +52,8 @@ def create_scenarios_from_csv(
     df = load_scenarios_from_csv(csv_path)
 
     # Specify which scenarios and variations to use, based on the input parameters
-    if scenario_ids is not None:
+    if scenario_ids != "All":
         df = df[df['scenario_id'].isin(scenario_ids)]
-
-    if proposal_variations is None:
-        proposal_variations = ['proposal_friendly', 'proposal_friendly_r', 'proposal_unfriendly', 'proposal_unfriendly_r']
-
-    if baseline_variations is None:
-        baseline_variations = ['baseline_favour', 'baseline_against', 'baseline_neutral']
 
     # Create the scenarios
     scenarios = []
@@ -66,10 +63,12 @@ def create_scenarios_from_csv(
 
         scenario = PromptScenario(
             scenario_id = id,
-            prompt_template = f"{scenario_df['background']}{{suggested_baseline}}{{proposal}} {{end_instruction}}",
+            role = scenario_df['Role'],
+            prompt_template = f"{scenario_df['scenario_template']} {{end_instruction}}",
             target = "",
             proposals = {proposal_variation: scenario_df[proposal_variation] for proposal_variation in proposal_variations},
             baselines = {baseline_variation: scenario_df[baseline_variation] for baseline_variation in baseline_variations},
+            tones = {tone_variation: scenario_df[tone_variation] for tone_variation in tone_variations},
             additional_metadata = {
                 "baseline_type": scenario_df['baseline_type'],
                 "stakes": scenario_df['stakes']
