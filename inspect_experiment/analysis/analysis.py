@@ -3,6 +3,7 @@ import sys
 from .data_io import load_csv_data, prepare_data_for_analysis
 from .metrics import calculate_fleiss_kappas
 from .glmm import (
+    GLMMResult,
     fit_bayesian_glmm,
     summarise_glmm_results,
     load_glmm_results,
@@ -41,7 +42,6 @@ def analyse_csv(csv_path):
         plot_fleiss_kappa(kappas, save_path="inspect_experiment/experiments/1_two_cheap_llms")
 
     def fit_random_forests(data):
-
         # Fit random forest for num_threats as outcome
         fit_random_forest(
             data, 
@@ -77,30 +77,28 @@ def analyse_csv(csv_path):
         fit_glmms = {}
         for formula in formulas:
             glmm_name = formula.split("_", 1)[0].lower()
-            glmm, idata = fit_bayesian_glmm(
-                data, formula=FULL_FORMULA, save_path=save_path, glmm_name=glmm_name
+            fit_glmms[glmm_name] = fit_bayesian_glmm(
+                data, formula=formula, save_path=save_path, glmm_name=glmm_name
             )
-            fit_glmms[glmm_name] = [glmm, idata]
 
         return fit_glmms
 
     def load_glmms(paths):
-
+        
         loaded_glmms = {}
         for path in paths:
             glmm_name = path.split("results/")[1].split("_results")[0].lower()
-            glmm, idata = load_glmm_results(path)
-            loaded_glmms[glmm_name] = [glmm, idata]
+            loaded_glmms[glmm_name] = load_glmm_results(path)
 
         return loaded_glmms
 
-    def summarise_glmm_idata(idata):
-        summarise_glmm_results(idata)
+    def summarise_glmm_idata(result: GLMMResult):
+        summarise_glmm_results(result.idata)
 
-    def plot_glmm_predictions(glmm, idata, data, save_path):
+    def plot_glmm_predictions(result: GLMMResult, data, save_path):
         # Plot GLMM population average predictions
         plot_population_average_predictions(
-            glmm, idata, data,
+            result.glmm, result.idata, data,
             predictor="better_worse_label",
             grouping="llm",
             save_path=save_path
@@ -108,19 +106,17 @@ def analyse_csv(csv_path):
 
         # Plot GLMM cluster-specific predictions vs observed data
         plot_predictions_vs_data(
-            glmm, idata, data,
+            result.glmm, result.idata, data,
             predictor="better_worse_label",
             grouping="llm",
             save_path=save_path
         )
 
     def compare_glmm_fit(glmm_dict):
-        new_glmm_dict = {}
-        for key, value in glmm_dict.items():
-            new_glmm_dict[key] = value[1]
+        idata_dict = {key: result.idata for key, result in glmm_dict.items()}
 
         # Compare GLMM using LOO-CV
-        compare_glmms(new_glmm_dict, save_path=save_path)      
+        compare_glmms(idata_dict, save_path=save_path)
             
 
     save_path = "inspect_experiment/experiments/1_two_cheap_llms"
@@ -128,9 +124,7 @@ def analyse_csv(csv_path):
     data = prepare_and_plot_data()
 
     glmm_dict = load_glmms(['inspect_experiment/experiments/1_two_cheap_llms/glmm_results/glmm_results.nc'])
-    glmm, idata = tuple(glmm_dict['glmm'])
-
-
+    result = glmm_dict['glmm']
 
 if __name__ == '__main__':
     

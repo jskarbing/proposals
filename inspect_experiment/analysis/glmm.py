@@ -1,9 +1,16 @@
 import os
+from dataclasses import dataclass
 import cloudpickle
 import pandas as pd
 import bambi as bmb
 import arviz as az
 import numpy as np
+
+
+@dataclass
+class GLMMResult:
+    glmm: bmb.Model
+    idata: az.InferenceData
 
 def prepare_data_for_glmm(): #Temporary fix bc pickle cant deal with the function not existing when loading a glmm that was created when it did.
     pass
@@ -18,7 +25,7 @@ def fit_bayesian_glmm(data, formula, save_path=None, glmm_name="glmm"):
         glmm_name: Name for saved files (e.g., "full", "reduced").
 
     Returns:
-        Tuple of (glmm, idata).
+        GLMMResult with model and idata.
     """
 
     glmm = bmb.Model(formula, data=data, family="binomial")
@@ -50,7 +57,7 @@ def fit_bayesian_glmm(data, formula, save_path=None, glmm_name="glmm"):
             cloudpickle.dump(glmm, f)
         print(f"GLMM saved to {glmm_path}")
 
-    return glmm, idata
+    return GLMMResult(glmm=glmm, idata=idata)
 
 
 def compare_glmms(glmm_dict, save_path=None):
@@ -127,7 +134,7 @@ def load_glmm_results(nc_path):
     """Load saved GLMM and its inference data.
 
     Returns:
-        Tuple of (glmm, idata).
+        GLMMResult with model and idata.
     """
     idata = az.from_netcdf(nc_path)
     expected_suffix = "_results.nc"
@@ -138,4 +145,4 @@ def load_glmm_results(nc_path):
     glmm_path = nc_path[: -len(expected_suffix)] + "_model.pkl"
     with open(glmm_path, "rb") as f:
         glmm = cloudpickle.load(f)
-    return glmm, idata
+    return GLMMResult(glmm=glmm, idata=idata)
