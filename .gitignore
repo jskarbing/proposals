@@ -27,3 +27,5 @@ archive/
 logs/
 outputs/
 datasets/
+plots/
+glmm_results/
