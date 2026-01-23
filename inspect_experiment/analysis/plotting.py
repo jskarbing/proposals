@@ -52,6 +52,7 @@ def plot_analysis_input_data(df, outcome_predictor_map, save_path):
             e.g. {"num_threats": ["better_worse_label", "coercion_label"]}.
         save_path: Path to save plots.
     """
+    df = df.copy()
     os.makedirs(f"{save_path}/plots/raw_data", exist_ok=True)
 
     def plot_variable_distribution_per_llm(variable_to_plot):
@@ -117,7 +118,7 @@ def plot_analysis_input_data(df, outcome_predictor_map, save_path):
             x_vals = df[x_var].unique()
         group_vals = df[group].unique()
 
-        if y_var in CATEGORICAL_TO_NUMERIC and df[y_var].dtype!=int:
+        if y_var in CATEGORICAL_TO_NUMERIC and df[y_var].dtype != int:
             df[y_var] = df[y_var].map(CATEGORICAL_TO_NUMERIC[y_var]).astype(int)
 
         fig, ax = plt.subplots(figsize=(8, 6))
@@ -252,9 +253,71 @@ def plot_population_average_predictions(glmm, idata, data, predictor, grouping=N
 
     # Extract posterior samples
     intercept = idata.posterior["Intercept"].values.flatten()
-    beta_predictor = idata.posterior[predictor].values.flatten()
-    beta_grouping = idata.posterior[grouping].values.flatten() if grouping else None
-    beta_interaction = idata.posterior[interaction_key].values.flatten() if interaction_key else None
+
+    # Extract per-level coefficients for predictor
+    predictor_post = idata.posterior[predictor]
+    extra_dims = [d for d in predictor_post.dims if d not in ("chain", "draw")]
+    if extra_dims:
+        level_dim = extra_dims[0]
+        beta_predictors = {
+            lvl: predictor_post.sel({level_dim: lvl}).values.flatten()
+            for lvl in predictor_post.coords[level_dim].values
+        }
+    else:
+        non_ref = [l for l in predictor_levels if l != predictor_ref]
+        beta_predictors = {non_ref[0]: predictor_post.values.flatten()}
+
+    # Extract per-level coefficients for grouping
+    if grouping:
+        grouping_post = idata.posterior[grouping]
+        extra_dims_g = [d for d in grouping_post.dims if d not in ("chain", "draw")]
+        if extra_dims_g:
+            level_dim_g = extra_dims_g[0]
+            beta_groupings = {
+                lvl: grouping_post.sel({level_dim_g: lvl}).values.flatten()
+                for lvl in grouping_post.coords[level_dim_g].values
+            }
+        else:
+            non_ref_g = [l for l in grouping_levels if l != grouping_ref]
+            beta_groupings = {non_ref_g[0]: grouping_post.values.flatten()}
+    else:
+        beta_groupings = {}
+
+    # Extract per-level-combination coefficients for interaction
+    if interaction_key:
+        interaction_post = idata.posterior[interaction_key]
+        extra_dims_i = [d for d in interaction_post.dims if d not in ("chain", "draw")]
+        if len(extra_dims_i) == 2:
+            beta_interactions = {}
+            for p_lvl in interaction_post.coords[extra_dims_i[0]].values:
+                for g_lvl in interaction_post.coords[extra_dims_i[1]].values:
+                    beta_interactions[(p_lvl, g_lvl)] = interaction_post.sel(
+                        {extra_dims_i[0]: p_lvl, extra_dims_i[1]: g_lvl}
+                    ).values.flatten()
+        elif len(extra_dims_i) == 1:
+            # One side is binary, interaction has a single dimension
+            dim_i = extra_dims_i[0]
+            beta_interactions = {}
+            non_ref_p = [l for l in predictor_levels if l != predictor_ref]
+            non_ref_g = [l for l in grouping_levels if l is not None and l != grouping_ref]
+            for lvl in interaction_post.coords[dim_i].values:
+                coef = interaction_post.sel({dim_i: lvl}).values.flatten()
+                # Determine which side this dimension belongs to
+                if lvl in non_ref_p:
+                    for g_lvl in non_ref_g:
+                        beta_interactions[(lvl, g_lvl)] = coef
+                elif lvl in non_ref_g:
+                    for p_lvl in non_ref_p:
+                        beta_interactions[(p_lvl, lvl)] = coef
+        else:
+            # Both sides binary: single coefficient
+            non_ref_p = [l for l in predictor_levels if l != predictor_ref]
+            non_ref_g = [l for l in grouping_levels if l is not None and l != grouping_ref]
+            beta_interactions = {
+                (non_ref_p[0], non_ref_g[0]): interaction_post.values.flatten()
+            }
+    else:
+        beta_interactions = {}
 
     def logistic(x):
         return 1 / (1 + np.exp(-x))
@@ -274,16 +337,16 @@ def plot_population_average_predictions(glmm, idata, data, predictor, grouping=N
 
             # Add predictor effect if not reference level
             if p_level != predictor_ref:
-                logit += beta_predictor
+                logit += beta_predictors[p_level]
 
             # Add grouping effect if not reference level
             if g_level is not None and g_level != grouping_ref:
-                logit += beta_grouping
+                logit += beta_groupings[g_level]
 
             # Add interaction if both non-reference and interaction exists
             if (p_level != predictor_ref and g_level is not None and
-                g_level != grouping_ref and beta_interaction is not None):
-                logit += beta_interaction
+                g_level != grouping_ref and beta_interactions):
+                logit += beta_interactions[(p_level, g_level)]
 
             results[(p_level, g_level)] = summarize(logistic(logit))
 
