@@ -166,9 +166,10 @@ def plot_analysis_input_data(df, outcome_predictor_map, save_path):
             plot_outcome_by_predictor_and_llm(outcome, predictor)
             plot_mean_outcome_by_predictor_and_llm(outcome, predictor)
 
-    for y_var in ["num_threats", "better_worse_label", "coercion_label", "num_reject"]:
-        plot_mean_responses_by_scenario_variations(y_var, "baseline_id", "scenario_id", show_mean=True)
-        plot_mean_responses_by_scenario_variations(y_var, "proposal_id", "scenario_id", show_mean=True)
+    for var in all_outcomes | all_predictors:
+        if var["num_threats", "better_worse_label", "coercion_label", "num_reject"]:
+            plot_mean_responses_by_scenario_variations(var, "baseline_id", "scenario_id", show_mean=True)
+            plot_mean_responses_by_scenario_variations(var, "proposal_id", "scenario_id", show_mean=True)
 
 
 
