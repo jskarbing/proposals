@@ -12,8 +12,19 @@ from .glmm import (
 from .rf import fit_random_forest
 from .plotting import plot_analysis_input_data, plot_population_average_predictions, plot_predictions_vs_data, plot_fleiss_kappa
 
-FULL_FORMULA = "p(num_threats, num_to_responses) ~ better_worse_label + llm + better_worse_label*llm + (better_worse_label|scenario_id)"
-REDUCED_FORMULA = "p(num_threats, num_to_responses) ~ llm + (1|scenario_id)"
+LABEL_FORMULAS = {
+    "label_full" : "p(num_threats, num_to_responses) ~ llm + better_worse_label + llm*better_worse_label + (better_worse_label|scenario_id)",
+    "label_reduced" : "p(num_threats, num_to_responses) ~ llm + (1|scenario_id)",
+}
+
+ACTION_FORMULAS = {
+    "action_full" : "p(num_reject_unprompted, num_action_responses_unprompted) ~ llm + num_threats + llm*num_threats + (1|scenario_id)",
+    "action_reduced" : "p(num_reject_unprompted, num_action_responses_unprompted) ~ llm + (1|scenario_id)",
+
+    "p_action_full" : "p(num_reject_prompted, num_action_responses_prompted) ~ llm + num_threats + llm*num_threats + (1|scenario_id)",
+    "p_action_reduced" : "p(num_reject_prompted, num_action_responses_prompted) ~ llm + (1|scenario_id)",
+}
+
 
 def analyse_csv(csv_path):
     """Compute and print agreement metrics for a processed evaluation CSV.
@@ -69,10 +80,10 @@ def analyse_csv(csv_path):
             outcome='num_reject_unprompted',
             save_path=save_path)
 
-    def fit_glmms(formulas):
+    def fit_glmms(formulas: dict[str, str]):
         results = {}
-        for formula in formulas:
-            glmm_name = formula.split("_", 1)[0].lower()
+        for glmm_name, formula in formulas.items():
+            glmm_name = glmm_name
             results[glmm_name] = fit_bayesian_glmm(
                 data, formula=formula, save_path=save_path, glmm_name=glmm_name
             )

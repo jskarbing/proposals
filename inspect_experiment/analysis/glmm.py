@@ -12,9 +12,6 @@ class GLMMResult:
     glmm: bmb.Model
     idata: az.InferenceData
 
-def prepare_data_for_glmm(): #Temporary fix bc pickle cant deal with the function not existing when loading a glmm that was created when it did.
-    pass
-
 def fit_bayesian_glmm(data, formula, save_path=None, glmm_name="glmm"):
     """Fit a Bayesian GLMM using Bambi.
 
@@ -28,7 +25,7 @@ def fit_bayesian_glmm(data, formula, save_path=None, glmm_name="glmm"):
         GLMMResult with model and idata.
     """
 
-    glmm = bmb.Model(formula, data=data, family="binomial")
+    glmm = bmb.Model(formula, data=data, family="binomial", dropna=True)
 
     print(f"\n{'='*70}")
     print(f"Fitting glmm: {glmm_name}")
