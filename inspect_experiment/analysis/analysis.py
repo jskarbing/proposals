@@ -45,7 +45,7 @@ def analyse_csv(csv_path):
             "coercion_label",
             "baseline_id",
             "tone_id",
-            "reverse_id"
+            "proposal_id"
         ],
         num_predictors=[],
         outcome='num_threats',
@@ -60,7 +60,7 @@ def analyse_csv(csv_path):
             "coercion_label",
             "baseline_id",
             "tone_id",
-            "reverse_id"
+            "proposal_id"
         ],
         num_predictors=['num_threats'],
         outcome='num_reject',
