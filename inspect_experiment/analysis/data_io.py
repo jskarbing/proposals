@@ -44,12 +44,15 @@ def load_csv_data(csv_path):
         'response.Better or worse off': 'better_worse_label',
         'response.Response action': 'action_choice',
         'response.Coercion': 'coercion_label',
+
+        'metadata_scenario_id': 'scenario_id',
         'metadata_baseline_id': 'baseline_id',
         'metadata_proposal_id': 'proposal_id',
         'metadata_tone_id': 'tone_id',
-        'metadata_scenario_id': 'scenario_id',
         'metadata_task_question': 'task_question_id',
-        'metadata_baseline_type': 'baseline_type'
+        
+        'metadata_baseline_type': 'baseline_type',
+        'metadata_stakes': 'stakes',
     })
 
     df = create_situation_id(df)
