@@ -55,7 +55,7 @@ def prepare_data_for_glmm(df, save_path=None):
     def get_single_value_cols(group):
         result = {}
         # Columns that should have one value per LLM-situation
-        single_cols = ['better_worse_label', 'coercion_label', 'scenario_id', 'proposal_id', 'baseline_id', 'tone_id', 'reverse_id', 'variation_id']
+        single_cols = ['better_worse_label', 'coercion_label', 'scenario_id', 'proposal_id', 'baseline_id', 'tone_id', 'variation_id']
         for col in single_cols:
             if col in group.columns:
                 non_null = group[col].dropna()
