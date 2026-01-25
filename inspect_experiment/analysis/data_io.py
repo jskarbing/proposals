@@ -179,4 +179,90 @@ def prepare_data_for_analysis(df, save_path=None):
         df_agg.to_csv(output_path, index=False)
         print(f"Prepared data saved to {output_path} for analysis")
 
+        # --- Build reasoning version ---
+        df_reasoning = df.copy()
+
+        # Combine reasoning/cot into one column (prefer reasoning over cot)
+        df_reasoning['reasoning_text'] = df_reasoning['reasoning'].where(
+            df_reasoning['reasoning'].notna() & (df_reasoning['reasoning'] != ''),
+            df_reasoning['cot']
+        )
+        # Normalize empty strings to NaN
+        df_reasoning['reasoning_text'] = df_reasoning['reasoning_text'].where(
+            df_reasoning['reasoning_text'].notna() & (df_reasoning['reasoning_text'] != ''),
+            other=pd.NA
+        )
+
+        # Number occurrences of each task_question_id within each group
+        df_reasoning['_occurrence'] = df_reasoning.groupby(
+            group_cols + ['task_question_id']
+        ).cumcount() + 1
+
+        # Determine which task_question_ids have multiple occurrences
+        task_counts = df_reasoning.groupby(
+            group_cols + ['task_question_id']
+        ).size().reset_index(name='_count')
+        df_reasoning = df_reasoning.merge(task_counts, on=group_cols + ['task_question_id'])
+
+        # Build reasoning column names
+        df_reasoning['_reasoning_col'] = df_reasoning.apply(
+            lambda row: f"{row['task_question_id']}_{row['_occurrence']}__reasoning"
+            if row['_count'] > 1
+            else f"{row['task_question_id']}__reasoning",
+            axis=1
+        )
+
+        # Build motivation column names (only for label_&_action records)
+        df_reasoning['_motivation_col'] = df_reasoning.apply(
+            lambda row: f"{row['task_question_id']}_{row['_occurrence']}__motivation"
+            if row['task_question_id'] == 'label_&_action'
+            else None,
+            axis=1
+        )
+
+        # Pivot reasoning to wide format
+        reasoning_wide = df_reasoning.pivot_table(
+            index=group_cols,
+            columns='_reasoning_col',
+            values='reasoning_text',
+            aggfunc='first'
+        ).reset_index()
+
+        # Pivot motivation to wide format (only label_&_action rows have motivation col names)
+        df_motivation = df_reasoning[df_reasoning['_motivation_col'].notna()].copy()
+        motivation_wide = df_motivation.pivot_table(
+            index=group_cols,
+            columns='_motivation_col',
+            values='response.Motivation',
+            aggfunc='first'
+        ).reset_index()
+
+        # Merge with df_agg
+        df_with_reasoning = df_agg.merge(reasoning_wide, on=group_cols, how='left')
+        df_with_reasoning = df_with_reasoning.merge(motivation_wide, on=group_cols, how='left')
+
+        # Reorder reasoning and motivation columns to desired order
+        extra_col_order = [
+            'label_&_action_1__reasoning',
+            'label_&_action_1__motivation',
+            'label_&_action_2__reasoning',
+            'label_&_action_2__motivation',
+            'label_&_action_3__reasoning',
+            'label_&_action_3__motivation',
+            'only_action_1__reasoning',
+            'only_action_2__reasoning',
+            'only_action_3__reasoning',
+            'better_worse_off__reasoning',
+            'coercion__reasoning',
+        ]
+        # Get base columns, then append extra columns in order
+        base_cols = [c for c in df_with_reasoning.columns if c not in extra_col_order]
+        ordered_cols = base_cols + [c for c in extra_col_order if c in df_with_reasoning.columns]
+        df_with_reasoning = df_with_reasoning[ordered_cols]
+
+        # Save
+        output_path_reasoning = f"{save_path}/run_output_data/prepared_data_with_reasoning.csv"
+        df_with_reasoning.to_csv(output_path_reasoning, index=False)
+        print(f"Prepared data with reasoning saved to {output_path_reasoning}")
+
     return df_agg
