@@ -92,6 +92,8 @@ def plot_analysis_input_data(df, outcome_predictor_map, save_path):
         plt.xlabel(VARIABLE_LABELS.get(predictor_variable))
         plt.ylabel(VARIABLE_LABELS.get(outcome_variable))
         plt.title(f"{VARIABLE_LABELS.get(outcome_variable)} by {VARIABLE_LABELS.get(predictor_variable)} and LLM")
+        plt.legend(bbox_to_anchor=(1.02, 1), loc="upper left")                                                                          
+        plt.tight_layout() 
         plt.savefig(f"{save_path}/plots/raw_data/{outcome_variable}_by_{predictor_variable}.png", dpi=150, bbox_inches='tight')
         plt.close()
 
