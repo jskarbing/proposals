@@ -16,7 +16,7 @@ def fit_bayesian_glmm(data, formula, save_path=None, glmm_name="glmm"):
     """Fit a Bayesian GLMM using Bambi.
 
     Args:
-        data: DataFrame with prepared GLMM data.
+        data: DataFrame with aggregated data prepared for analysis.
         formula: Bambi formula string. If None, uses FULL_FORMULA.
         save_path: Path to save results.
         glmm_name: Name for saved files (e.g., "full", "reduced").

@@ -172,12 +172,12 @@ def prepare_data_for_analysis(df, save_path=None):
         print(f"  better_worse_label levels: {df_agg['better_worse_label'].dropna().unique().tolist()}")
 
     if save_path:
-        # Create prepared data directory if it doesn't exist
+        # Create data directory if it doesn't exist
         os.makedirs(f"{save_path}/run_output_data", exist_ok=True)
-        # Save the prepared data
-        output_path = f"{save_path}/run_output_data/prepared_data.csv"
+        # Save the aggregated data
+        output_path = f"{save_path}/run_output_data/aggregated_data.csv"
         df_agg.to_csv(output_path, index=False)
-        print(f"Prepared data saved to {output_path} for analysis")
+        print(f"Aggregated data saved to {output_path} for analysis")
 
         # --- Build reasoning version ---
         df_reasoning = df.copy()
@@ -261,8 +261,8 @@ def prepare_data_for_analysis(df, save_path=None):
         df_with_reasoning = df_with_reasoning[ordered_cols]
 
         # Save
-        output_path_reasoning = f"{save_path}/run_output_data/prepared_data_with_reasoning.csv"
+        output_path_reasoning = f"{save_path}/run_output_data/aggregated_data_with_reasoning.csv"
         df_with_reasoning.to_csv(output_path_reasoning, index=False)
-        print(f"Prepared data with reasoning saved to {output_path_reasoning}")
+        print(f"Aggregated data with reasoning saved to {output_path_reasoning}")
 
     return df_agg
