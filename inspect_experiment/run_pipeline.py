@@ -56,6 +56,8 @@ def main(tasks, llms, reasoning_args, experiment_path):
 
 if __name__ == "__main__":
     experiment_path = "inspect_experiment/experiments/test"
+
+    dataset_name = 'main_dataset'
     tasks = [distinguish_threats_and_offers(dataset_name)]
     reasoning_args = {
         "effort": "low",
