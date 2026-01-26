@@ -89,3 +89,4 @@ python -m inspect_experiment.run_pipeline
   - GLMM diagnostics: `plot_forest`, `plot_caterpillar`, `plot_probability_of_direction`, `plot_posterior_predictive_check`, `plot_residuals`
   - `plot_scenario_heatmap`
   - Marginalisation logic in `plot_population_average`
+- **Invalid sample recovery**: Create code to find invalid samples from inspect eval runs, automatically generate a subset dataset to re-run those samples, and replace the invalid responses in the original CSV with the new responses
