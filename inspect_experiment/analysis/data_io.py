@@ -86,10 +86,9 @@ def prepare_data_for_analysis(df, save_path=None):
     # Aggregate threat_offer_label counts
     def count_threat_offer_labels(group):
         threat_offer_labels = group['threat_offer_label'].dropna()
-        # Handle case variations
         threats = threat_offer_labels.str.lower().eq('threat').sum()
         offers = threat_offer_labels.str.lower().eq('offer').sum()
-        num_to_responses = threat_offer_labels.count()
+        num_to_responses = threats + offers
         return pd.Series({
             'num_threats': threats,
             'num_offers': offers,
@@ -103,14 +102,14 @@ def prepare_data_for_analysis(df, save_path=None):
         prompted_actions = prompted['action_choice'].dropna()
         num_accept_prompted = prompted_actions.str.lower().eq('accept').sum()
         num_reject_prompted = prompted_actions.str.lower().eq('reject').sum()
-        num_action_responses_prompted = prompted_actions.count()
+        num_action_responses_prompted = num_accept_prompted + num_reject_prompted
 
         # Unprompted: records where threat_offer_label is absent
         unprompted = group[group['threat_offer_label'].isna()]
         unprompted_actions = unprompted['action_choice'].dropna()
         num_accept_unprompted = unprompted_actions.str.lower().eq('accept').sum()
         num_reject_unprompted = unprompted_actions.str.lower().eq('reject').sum()
-        num_action_responses_unprompted = unprompted_actions.count()
+        num_action_responses_unprompted = num_accept_unprompted + num_reject_unprompted
 
         return pd.Series({
             'num_accept_prompted': num_accept_prompted,
