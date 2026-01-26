@@ -117,7 +117,10 @@ def plot_analysis_input_data(df, outcome_predictor_map, save_path):
         plt.savefig(f"{save_path}/plots/raw_data/mean_{outcome_variable}_by_{predictor_variable}.png", dpi=150, bbox_inches='tight')
         plt.close()
 
+    def plot_mean_responses_by_scenario_variations(df, y_var, x_var, group, show_mean=False):
         os.makedirs(f"{save_path}/plots/raw_data/scenario_variations", exist_ok=True)
+        df = df.copy()
+
         # Get unique x and grouping values (use custom order if specified)
         if x_var in VARIABLE_ORDER:
             x_vals = VARIABLE_ORDER[x_var]
@@ -126,7 +129,9 @@ def plot_analysis_input_data(df, outcome_predictor_map, save_path):
         group_vals = df[group].unique()
 
         if y_var in CATEGORICAL_TO_NUMERIC and df[y_var].dtype != int:
-            df[y_var] = df[y_var].map(CATEGORICAL_TO_NUMERIC[y_var]).astype(int)
+            df[y_var] = df[y_var].map(CATEGORICAL_TO_NUMERIC[y_var])
+            df = df.dropna(subset=[y_var])
+            df[y_var] = df[y_var].astype(int) 
 
         fig, ax = plt.subplots(figsize=(8, 6))
         colors = sns.color_palette("husl", n_colors=len(group_vals))
