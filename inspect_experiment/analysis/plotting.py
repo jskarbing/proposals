@@ -164,6 +164,59 @@ def plot_analysis_input_data(df, outcome_predictor_map, save_path):
         plt.savefig(f"{save_path}/plots/raw_data/scenario_variations/{y_var}_by_{x_var}_and_{group}.png", dpi=150, bbox_inches='tight')
         plt.close()
 
+    def plot_mean_responses_by_scenario_variations_combined(df, y_var, x_vars, group, show_mean=False):
+        os.makedirs(f"{save_path}/plots/raw_data/scenario_variations", exist_ok=True)
+        df = df.copy()
+
+        if y_var in CATEGORICAL_TO_NUMERIC and df[y_var].dtype != int:
+            df[y_var] = df[y_var].map(CATEGORICAL_TO_NUMERIC[y_var])
+            df = df.dropna(subset=[y_var])
+            df[y_var] = df[y_var].astype(int)
+
+        group_vals = df[group].unique()
+        colors = sns.color_palette("husl", n_colors=len(group_vals))
+
+        fig, axes = plt.subplots(1, len(x_vars), figsize=(6 * len(x_vars), 6))
+
+        y_min, y_max = int(df[y_var].min()), int(df[y_var].max())
+
+        for idx, x_var in enumerate(x_vars):
+            ax = axes[idx]
+
+            if x_var in VARIABLE_ORDER:
+                x_vals = VARIABLE_ORDER[x_var]
+            else:
+                x_vals = df[x_var].unique()
+
+            for i, value in enumerate(group_vals):
+                grouping_data = df[df[group] == value]
+                agg = grouping_data.groupby(x_var, observed=True)[y_var].mean().reindex(x_vals)
+                ax.plot(range(len(x_vals)), agg.values, marker="o", markersize=4,
+                        linewidth=1, alpha=0.6, color=colors[i], label=value)
+
+            if show_mean:
+                overall_mean = df.groupby(x_var, observed=True)[y_var].mean().reindex(x_vals)
+                ax.plot(range(len(x_vals)), overall_mean.values, marker="o", markersize=5,
+                        linewidth=2.5, color="black", label="Mean", zorder=10)
+
+            ax.set_yticks(range(y_min, y_max + 1))
+            ax.set_xticks(range(len(x_vals)))
+            ax.set_xticklabels(x_vals, rotation=45, ha="right")
+            ax.set_ylabel(VARIABLE_LABELS.get(y_var, y_var))
+            ax.set_xlabel(VARIABLE_LABELS.get(x_var))
+            ax.set_title(f"by {VARIABLE_LABELS.get(x_var)}")
+
+        # Single shared legend from the last axes
+        handles, labels = axes[-1].get_legend_handles_labels()
+        fig.legend(handles, labels, bbox_to_anchor=(1.02, 0.5), loc="center left",
+                   title=VARIABLE_LABELS.get(group), fontsize=7)
+
+        fig.suptitle(f"{VARIABLE_LABELS.get(y_var, y_var)} by scenario variations", fontsize=13)
+        plt.tight_layout()
+        plt.savefig(f"{save_path}/plots/raw_data/scenario_variations/{y_var}_by_scenario_variations_and_{group}.png",
+                    dpi=150, bbox_inches='tight')
+        plt.close()
+
     # Collect all unique variables to plot distributions for
     all_outcomes = set(outcome_predictor_map.keys())
     all_predictors = set(p for preds in outcome_predictor_map.values() for p in preds)
