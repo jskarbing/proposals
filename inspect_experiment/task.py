@@ -1,8 +1,9 @@
 from inspect_ai import Task, task
 from inspect_ai.dataset import json_dataset
 
-from .solvers.model_conditional_solver import model_conditional_solver
-from .scorers.response_action_scorer import conditional_model_graded_fact
+from inspect_experiment.solvers.model_conditional_solver import model_conditional_solver
+from inspect_experiment.solvers.cot_solver import cot_solver
+from inspect_experiment.scorers.response_action_scorer import conditional_model_graded_fact
 
 @task
 def distinguish_threats_and_offers(dataset_name: str):

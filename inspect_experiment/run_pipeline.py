@@ -1,4 +1,4 @@
-from inspect_ai import eval
+from inspect_ai import eval, eval_retry
 from inspect_ai.log import list_eval_logs
 
 from .scripts.export_csv_from_logs import export_csv_from_logs
@@ -20,15 +20,27 @@ def main(tasks, llms, reasoning_args, log_dir):
         None
     """
 
-    results = eval(
+    logs = eval(
         tasks,
         model=llms,
         reasoning_effort = reasoning_args["effort"],
         reasoning_summary = reasoning_args["summary"],
         reasoning_tokens = reasoning_args["tokens"],
         log_dir=log_dir,
+        fail_on_error = 2,
+        continue_on_fail = False,
+        max_retries=2,
     )
 
+    for i, log in enumerate(logs):
+        if log.status != "success":
+            logs[i] = eval_retry(log)[0]
+            if logs[i].status != "success":
+                raise RuntimeError(
+                    f"Evaluation failed after retry."
+                    f"Status: {logs[i].status}, Model: {logs[i].eval.model},"
+                    f"Log: {logs[i].location}"
+                )  
     # Collect all log paths that were just created
     log_paths = [list_eval_logs()[i].name for i in range(len(llms))]
     print(f"Created log paths: {log_paths}. Combining the responses from these into one CSV file.")
