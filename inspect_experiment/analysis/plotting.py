@@ -232,11 +232,16 @@ def plot_analysis_input_data(df, outcome_predictor_map, save_path):
             plot_mean_outcome_by_predictor_and_llm(outcome, predictor)
 
     for var in all_outcomes | all_predictors:
-        if var["num_threats", "better_worse_label", "coercion_label", "num_reject"]:
-            plot_mean_responses_by_scenario_variations(var, "baseline_id", "scenario_id", show_mean=True)
-            plot_mean_responses_by_scenario_variations(var, "proposal_id", "scenario_id", show_mean=True)
-            plot_mean_responses_by_scenario_variations(var, "tone_id", "scenario_id", show_mean=True)
+        if var in ["num_threats", "better_worse_label", "coercion_label", "num_reject_unprompted", "num_reject_prompted"]:
+            plot_mean_responses_by_scenario_variations_combined(
+                df, var, ["baseline_id", "proposal_id", "tone_id"], "scenario_id", show_mean=True
+            )
 
+    for var in all_outcomes | all_predictors:
+        if var in ["num_threats", "better_worse_label", "coercion_label", "num_reject_unprompted", "num_reject_prompted"]:
+            plot_mean_responses_by_scenario_variations_combined(
+                df, var, ["baseline_id", "proposal_id", "tone_id"], "llm", show_mean=True
+            )
 
 
 def plot_population_average_predictions(glmm, idata, data, predictor, grouping=None, save_path=None):
