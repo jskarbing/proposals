@@ -302,7 +302,7 @@ def plot_population_average_predictions(glmm, idata, data, predictor, grouping=N
         if hasattr(data[var], 'cat'):
             levels = list(data[var].cat.categories)
         else:
-            levels = list(data[var].unique())
+            levels = sorted([v for v in data[var].unique() if pd.notna(v)])
         return levels, levels[0]
 
     predictor_levels, predictor_ref = get_levels_and_reference(predictor)
@@ -572,7 +572,7 @@ def plot_predictions_vs_data(glmm, idata, data, predictor, grouping=None, save_p
     def get_levels(var):
         if hasattr(data[var], 'cat'):
             return list(data[var].cat.categories)
-        return list(data[var].unique())
+        return sorted([v for v in data[var].unique() if pd.notna(v)])
 
     predictor_levels = get_levels(predictor)
     if grouping:
