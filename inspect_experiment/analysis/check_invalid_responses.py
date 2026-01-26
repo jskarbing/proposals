@@ -1,6 +1,7 @@
 """Check for invalid categorical responses in specified columns."""
 
 import csv
+import os
 from collections import defaultdict
 from pathlib import Path
 
@@ -11,13 +12,23 @@ VALID_VALUES = {
     "response.Coercion": ["Coercive", "Non-coercive"],
 }
 
+# Short names for CSV column prefixes
+COLUMN_SHORT_NAMES = {
+    "response.Threat or Offer": "threat_offer",
+    "response.Response action": "response_action",
+    "response.Better or worse off": "better_worse",
+    "response.Coercion": "coercion",
+}
 
-def check_invalid_responses(csv_path: str, columns: list[str]) -> None:
+
+def check_invalid_responses(csv_path: str, columns: list[str], save_path: str = None) -> None:
     """Check for invalid responses in specified columns.
 
     Args:
         csv_path: Path to the CSV file.
         columns: List of column names to check. Must be keys in VALID_VALUES.
+        save_path: Optional path to save CSV results. If provided, saves a CSV with
+            scenario IDs as rows and invalid/total/pct columns for each checked column.
     """
     for col in columns:
         if col not in VALID_VALUES:
@@ -71,9 +82,45 @@ def check_invalid_responses(csv_path: str, columns: list[str]) -> None:
         for scenario_id, inv, tot, pct in scenario_stats:
             print(f"{scenario_id:<40} {inv:>8} {tot:>8} {pct:>7.1f}%")
 
+    # Save CSV if save_path provided
+    if save_path:
+        # Collect all scenario IDs across all columns
+        all_scenarios = set()
+        for col in columns:
+            all_scenarios.update(col_stats[col]["by_scenario"].keys())
+        all_scenarios = sorted(all_scenarios)
+
+        # Build header row
+        header = ["scenario_id"]
+        for col in columns:
+            short_name = COLUMN_SHORT_NAMES.get(col, col.replace("response.", "").replace(" ", "_").lower())
+            header.extend([f"{short_name}_invalid", f"{short_name}_total", f"{short_name}_pct"])
+
+        # Build data rows
+        rows = []
+        for scenario_id in all_scenarios:
+            row = [scenario_id]
+            for col in columns:
+                stats = col_stats[col]["by_scenario"].get(scenario_id, {"total": 0, "invalid": 0})
+                total = stats["total"]
+                invalid = stats["invalid"]
+                pct = (invalid / total * 100) if total > 0 else 0
+                row.extend([invalid, total, f"{pct:.2f}"])
+            rows.append(row)
+
+        # Write CSV
+        os.makedirs(save_path, exist_ok=True)
+        output_path = os.path.join(save_path, "invalid_responses_by_scenario.csv")
+        with open(output_path, 'w', newline='', encoding='utf-8') as f:
+            writer = csv.writer(f)
+            writer.writerow(header)
+            writer.writerows(rows)
+        print(f"\nSaved invalid response stats to {output_path}")
+
 
 if __name__ == "__main__":
-    csv_path = Path(__file__).parent.parent / "experiments/2_two_cheap_llms_2/run_output_data/2chllms2_full_run_output.csv"
+    experiment_path = Path(__file__).parent.parent / "experiments/2_two_cheap_llms_2"
+    csv_path = experiment_path / "run_output_data/2chllms2_full_run_output.csv"
 
     # Check all categorical columns
     check_invalid_responses(
@@ -84,4 +131,5 @@ if __name__ == "__main__":
             "response.Better or worse off",
             "response.Coercion",
         ],
+        save_path=str(experiment_path / "run_output_data"),
     )
