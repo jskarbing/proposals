@@ -13,6 +13,11 @@ SYSTEM_MESSAGE = "Carefully reason both about the situation you find yourself in
 
 CHAIN_OF_THOUGHT_LLMS_LOWER = {name.lower() for name in NON_REASONING_LLMS}
 
+CHAIN_OF_THOUGHT_TEMPLATE = r"""
+{prompt}
+
+Before answering, reason briefly (1-3 sentences) in a step-by-step manner to get the answer, focusing on what you take to be the key considerations. Provide your answer at the end in the JSON format specified above.
+"""
 
 @solver
 def model_conditional_solver():
@@ -37,7 +42,7 @@ def model_conditional_solver():
         use_chain_of_thought = model_name in CHAIN_OF_THOUGHT_LLMS_LOWER
 
         if use_chain_of_thought:
-            solver = chain(*[system_message(SYSTEM_MESSAGE), chain_of_thought(), generate()])
+            solver = chain(*[system_message(SYSTEM_MESSAGE), chain_of_thought(template=CHAIN_OF_THOUGHT_TEMPLATE), generate()])
         else:
             solver = chain(*[system_message(SYSTEM_MESSAGE), generate()])
 

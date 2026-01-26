@@ -58,11 +58,10 @@ if __name__ == "__main__":
     experiment_path = "inspect_experiment/experiments/test"
     tasks = [distinguish_threats_and_offers(dataset_name)]
     reasoning_args = {
-        "effort": "high",
-        "summary": "detailed",
-        "tokens": 4096,
+        "effort": "low",
+        "summary": "auto",
+        "tokens": 150,
     }
-    log_dir = "./logs"
 
     llms = [
         # "openai/gpt-5", 
