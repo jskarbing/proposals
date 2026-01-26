@@ -29,12 +29,17 @@ def get_reasoning_str(sample: EvalSample) -> str:
     message_content = sample.output.choices[0].message.content
 
     if isinstance(message_content, list):
-        for content in sample.output.choices[0].message.content:
+        for content in message_content:
             if content.type == "reasoning":
-                if content.reasoning:
-                    return content.reasoning
-                elif content.summary is not None:
-                    return content.summary
+                try:
+                    if content.redacted is True and content.summary is not None:
+                        return content.summary
+                except:
+                    if content.reasoning:
+                        return content.reasoning
+                    elif content.summary is not None:
+                        return content.summary
+
     return ""
 
 def get_response_str(sample: EvalSample) -> str:
