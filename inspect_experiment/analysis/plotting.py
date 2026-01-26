@@ -540,6 +540,14 @@ def plot_predictions_vs_data(glmm, idata, data, predictor, grouping=None, save_p
     pred_var = [v for v in idata.posterior.data_vars if "mean" in v.lower() or "p(" in v.lower() or v in ("p", "mu")]
     pred_probs = idata.posterior[pred_var[0]]
 
+    # Filter data to match observations used in model fitting (dropna)
+    # The model drops rows with NaN, so we need to match that
+    n_model_obs = pred_probs.shape[-1]
+    if len(data) != n_model_obs:
+        data = data.dropna(subset=[success_col, trial_col, predictor] + ([grouping] if grouping else []))
+        if len(data) != n_model_obs:
+            print(f"Warning: Data has {len(data)} rows after dropna, but model has {n_model_obs} observations. Results may be misaligned.")
+
     # Get number of trials per observation and convert probability to expected count
     n_trials = data[trial_col].values
     pred_counts = pred_probs * n_trials
