@@ -2,7 +2,7 @@ import sys
 import pandas as pd
 
 from .data_io import load_csv_data, prepare_data_for_analysis
-from .metrics import calculate_fleiss_kappas
+from .metrics import calculate_fleiss_kappa_for_variable, FLEISS_KAPPA_VARIABLES
 from .glmm import (
     GLMMResult,
     fit_bayesian_glmm,
@@ -57,10 +57,46 @@ def analyse_csv(csv_path, save_path):
         plot_scenario_heatmap(data, outcome="num_reject", save_path=save_path)
 
     def report_fleiss_kappas():
-        kappas = calculate_fleiss_kappas(data)
-        for llm in data['llm'].unique():
-            print(f"Fleiss' ϰ for {llm}: {kappas[llm]}")
-        plot_fleiss_kappa(kappas, save_path=save_path)
+        """Calculate and report Fleiss' kappa for each outcome variable.
+
+        For each variable, filters to records with the maximum number of responses
+        (to ensure equal rater counts required by Fleiss' kappa), then calculates
+        kappa per LLM. Reports filtering statistics when records are dropped.
+        """
+        all_kappas = {}  # {outcome_var: {llm: kappa}}
+
+        for outcome_var, (_, _, total_col) in FLEISS_KAPPA_VARIABLES.items():
+            print(f"\n{'-'*70}")
+            print(f"Fleiss' ϰ for {outcome_var}")
+            print(f"{'-'*70}")
+
+            # Find the maximum total responses (usually 3)
+            max_responses = data[total_col].max()
+
+            # Filter to records with the maximum number of responses
+            filtered_data = data[data[total_col] == max_responses].copy()
+            n_original = len(data)
+            n_filtered = len(filtered_data)
+
+            if n_filtered < n_original:
+                pct_retained = (n_filtered / n_original) * 100
+                print(f"  Filtered to records with {max_responses} responses: "
+                      f"{n_filtered}/{n_original} records ({pct_retained:.1f}% retained)")
+
+            if n_filtered == 0:
+                print(f"  No records with {max_responses} responses. Skipping.")
+                continue
+
+            # Calculate kappa for each LLM
+            kappas = calculate_fleiss_kappa_for_variable(filtered_data, outcome_var)
+            all_kappas[outcome_var] = kappas
+
+            for llm in filtered_data['llm'].unique():
+                print(f"  {llm}: ϰ = {kappas[llm]:.3f}")
+
+        # Plot all kappas (using the first variable's kappas for backwards compatibility)
+        if 'num_threats' in all_kappas:
+            plot_fleiss_kappa(all_kappas['num_threats'], save_path=save_path)
 
     # NOTE: Random forests not currently used in main analysis pipeline.
     # Kept for exploratory analysis or future use.
@@ -193,13 +229,9 @@ def analyse_csv(csv_path, save_path):
     data = prepare_data_for_analysis(df, save_path)
     plot_raw_data()
 
-    # Calculate Fleiss' ϰ only if num_to_responses is the same for every record
-    # (Fleiss' ϰ requires the same number of raters/responses per item)
-    if data['num_to_responses'].nunique() == 1:
-        report_fleiss_kappas()
-    else:
-        print(f"Skipping Fleiss' ϰ calculation: num_to_responses varies across records "
-              f"Likely due to invalid responses during the eval run. ")
+    # Calculate Fleiss' ϰ for each outcome variable
+    # (filters to records with max responses per variable, as Fleiss' ϰ requires equal rater counts)
+    report_fleiss_kappas()
 
     # Fit GLMMs
     label_glmm_results = fit_glmms(LABEL_FORMULAS)
