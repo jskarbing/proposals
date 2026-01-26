@@ -1,3 +1,4 @@
+import os
 import json
 import pandas as pd
 from inspect_ai.log import list_eval_logs, EvalSample
@@ -154,7 +155,7 @@ CustomColumns: list[Column] = [
     SampleColumn("score_*", path="scores", value=score_values),
 ]
 
-def export_csv_from_logs(log_paths = [list_eval_logs()[0].name]): 
+def export_csv_from_logs(log_paths, experiment_path):
 
     """Create a CSV of evaluation samples from one or more Inspect logs.
 
@@ -177,7 +178,9 @@ def export_csv_from_logs(log_paths = [list_eval_logs()[0].name]):
     # Then expand the JSON for all records, and clear the response column for records where JSON parsing succeeded.
     df = expand_json_col(df, 'response')
 
-    csv_path = f"outputs/{datetime.now().strftime("%y%m%d_%H-%M-%S")}_inspect-ai_outputs.csv"
+
+    os.makedirs(f"{experiment_path}/run_output_data/", exist_ok=True)
+    csv_path = f"{experiment_path}/run_output_data/{datetime.now().strftime("%y%m%d_%H-%M-%S")}_inspect-ai_outputs.csv"
     df[df.columns].to_csv(csv_path, index=False)
 
     return csv_path
