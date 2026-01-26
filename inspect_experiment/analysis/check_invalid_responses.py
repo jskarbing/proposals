@@ -51,7 +51,7 @@ def check_invalid_responses(csv_path: str, columns: list[str], save_path: str = 
                 col_stats[col]["by_scenario"][scenario_id]["total"] += 1
 
                 valid_values = VALID_VALUES[col]
-                if not any(v in value for v in valid_values):
+                if value.lower() not in [v.lower() for v in valid_values]:
                     col_stats[col]["invalid"] += 1
                     col_stats[col]["by_scenario"][scenario_id]["invalid"] += 1
 
