@@ -1,10 +1,15 @@
 import os
+from itertools import product
+
 import pandas as pd
 import matplotlib.pyplot as plt
+from matplotlib.lines import Line2D
+from matplotlib.patches import Patch
 import seaborn as sns
 import arviz as az
 import bambi as bmb
 import numpy as np
+from scipy import stats
 
 # Human-readable labels for plot axes and titles
 VARIABLE_LABELS = {
@@ -751,3 +756,649 @@ def plot_fleiss_kappa(kappas, save_path=None):
         os.makedirs(f"{save_path}/plots", exist_ok=True)
         plt.savefig(f"{save_path}/plots/fleiss_kappa_by_llm.png", dpi=150, bbox_inches='tight')
     plt.close()
+
+def plot_forest(idata, var_names=None, rope=None, save_path=None, glmm_name=None):
+    """Forest plot of GLMM fixed effects with HDI.
+
+    Shows regression coefficients on log-odds scale with 94% highest density intervals.
+
+    Args:
+        idata: ArviZ InferenceData from GLMM fitting.
+        var_names: List of variable names to include. If None, includes all fixed effects
+            (excludes random effects and sigma parameters).
+        rope: Optional tuple (low, high) for region of practical equivalence.
+            Draws a shaded region to indicate negligible effect sizes.
+        save_path: Optional path to save plot.
+        glmm_name: Optional name to include in saved filename.
+    """
+    posterior_vars = list(idata.posterior.data_vars)
+
+    # Filter to fixed effects only (exclude random effects and sigma)
+    if var_names is None:
+        var_names = [
+            v for v in posterior_vars
+            if "|" not in v and "_sigma" not in v
+        ]
+
+    # Validate requested variables exist
+    missing = [v for v in var_names if v not in posterior_vars]
+    if missing:
+        raise ValueError(f"Variables not found in posterior: {missing}. Available: {posterior_vars}")
+
+    n_vars = len(var_names)
+    fig, ax = plt.subplots(figsize=(8, max(4, n_vars * 0.5)))
+
+    # Extract summaries for each variable
+    y_positions = []
+    means = []
+    hdi_lows = []
+    hdi_highs = []
+
+    for i, var in enumerate(var_names):
+        samples = idata.posterior[var].values.flatten()
+        means.append(np.mean(samples))
+        hdi_lows.append(np.percentile(samples, 3))
+        hdi_highs.append(np.percentile(samples, 97))
+        y_positions.append(i)
+
+    # Sort by effect magnitude for readability
+    sorted_indices = np.argsort(means)
+    var_names = [var_names[i] for i in sorted_indices]
+    means = [means[i] for i in sorted_indices]
+    hdi_lows = [hdi_lows[i] for i in sorted_indices]
+    hdi_highs = [hdi_highs[i] for i in sorted_indices]
+
+    # Draw ROPE if specified
+    if rope is not None:
+        ax.axvspan(rope[0], rope[1], alpha=0.15, color='gray', label='ROPE')
+
+    # Draw zero reference line
+    ax.axvline(x=0, color='black', linestyle='--', linewidth=0.8, alpha=0.7)
+
+    # Plot coefficients with HDI
+    colors = ['#1f77b4' if hdi_low > 0 or hdi_high < 0 else '#7f7f7f'
+              for hdi_low, hdi_high in zip(hdi_lows, hdi_highs)]
+
+    for i, (mean, low, high, color) in enumerate(zip(means, hdi_lows, hdi_highs, colors)):
+        ax.plot([low, high], [i, i], color=color, linewidth=2, solid_capstyle='round')
+        ax.scatter([mean], [i], color=color, s=60, zorder=3)
+
+    ax.set_yticks(range(len(var_names)))
+    ax.set_yticklabels([VARIABLE_LABELS.get(v, v) for v in var_names])
+    ax.set_xlabel("Coefficient (log-odds)")
+    ax.set_title("Forest Plot: Fixed Effects with 94% HDI")
+
+    # Add legend for coloring
+    legend_elements = [
+        Line2D([0], [0], color='#1f77b4', linewidth=2, label='HDI excludes 0'),
+        Line2D([0], [0], color='#7f7f7f', linewidth=2, label='HDI includes 0'),
+    ]
+    if rope is not None:
+        legend_elements.append(Patch(facecolor='gray', alpha=0.15, label='ROPE'))
+    ax.legend(handles=legend_elements, loc='lower right')
+
+    plt.tight_layout()
+    if save_path:
+        os.makedirs(f"{save_path}/plots/glmm_diagnostics", exist_ok=True)
+        suffix = f"_{glmm_name}" if glmm_name else ""
+        plt.savefig(f"{save_path}/plots/glmm_diagnostics/forest_plot{suffix}.png", dpi=150, bbox_inches='tight')
+    plt.close()
+
+
+def plot_caterpillar(idata, cluster_var="scenario_id", save_path=None, glmm_name=None):
+    """Caterpillar plot of random effects ordered by magnitude.
+
+    Shows cluster-specific random intercepts with 94% HDI, ordered from
+    smallest to largest to reveal heterogeneity across clusters.
+
+    Args:
+        idata: ArviZ InferenceData from GLMM fitting.
+        cluster_var: Name of the clustering variable (default: "scenario_id").
+        save_path: Optional path to save plot.
+        glmm_name: Optional name to include in saved filename.
+    """
+    posterior_vars = list(idata.posterior.data_vars)
+
+    # Find random intercept variable
+    random_intercept_var = None
+    for var in posterior_vars:
+        if "|" in var and cluster_var in var and "_sigma" not in var:
+            random_intercept_var = var
+            break
+
+    if random_intercept_var is None:
+        raise ValueError(f"No random intercept found for '{cluster_var}'. "
+                        f"Available posterior vars: {posterior_vars}")
+
+    # Extract random effects
+    random_effects = idata.posterior[random_intercept_var]
+
+    # Find the cluster dimension (exclude chain and draw)
+    cluster_dims = [d for d in random_effects.dims if d not in ("chain", "draw")]
+    if not cluster_dims:
+        raise ValueError(f"No cluster dimension found for '{random_intercept_var}'")
+    cluster_dim = cluster_dims[0]
+    cluster_names = random_effects.coords[cluster_dim].values
+
+    # Compute summaries
+    means = random_effects.mean(dim=["chain", "draw"]).values
+    hdi_result = az.hdi(random_effects, hdi_prob=0.94)
+    hdi_values = hdi_result[random_intercept_var].values
+
+    # Sort by mean
+    sorted_indices = np.argsort(means)
+    cluster_names = [cluster_names[i] for i in sorted_indices]
+    means = means[sorted_indices]
+    hdi_lows = hdi_values[sorted_indices, 0]
+    hdi_highs = hdi_values[sorted_indices, 1]
+
+    n_clusters = len(cluster_names)
+    fig, ax = plt.subplots(figsize=(8, max(6, n_clusters * 0.3)))
+
+    # Draw zero reference line
+    ax.axvline(x=0, color='black', linestyle='--', linewidth=0.8, alpha=0.7)
+
+    # Plot random effects with HDI
+    colors = ['#d62728' if hdi_low > 0 or hdi_high < 0 else '#2ca02c'
+              for hdi_low, hdi_high in zip(hdi_lows, hdi_highs)]
+
+    for i, (mean, low, high, color) in enumerate(zip(means, hdi_lows, hdi_highs, colors)):
+        ax.plot([low, high], [i, i], color=color, linewidth=1.5, solid_capstyle='round')
+        ax.scatter([mean], [i], color=color, s=30, zorder=3)
+
+    ax.set_yticks(range(n_clusters))
+    ax.set_yticklabels(cluster_names, fontsize=8)
+    ax.set_xlabel("Random Intercept (log-odds)")
+    ax.set_ylabel(VARIABLE_LABELS.get(cluster_var, cluster_var))
+    ax.set_title(f"Caterpillar Plot: Random Effects by {VARIABLE_LABELS.get(cluster_var, cluster_var)}")
+
+    # Add legend
+    legend_elements = [
+        Line2D([0], [0], color='#d62728', linewidth=2, label='HDI excludes 0'),
+        Line2D([0], [0], color='#2ca02c', linewidth=2, label='HDI includes 0'),
+    ]
+    ax.legend(handles=legend_elements, loc='lower right')
+
+    plt.tight_layout()
+    if save_path:
+        os.makedirs(f"{save_path}/plots/glmm_diagnostics", exist_ok=True)
+        suffix = f"_{glmm_name}" if glmm_name else ""
+        plt.savefig(f"{save_path}/plots/glmm_diagnostics/caterpillar_plot{suffix}.png", dpi=150, bbox_inches='tight')
+    plt.close()
+
+
+def plot_probability_of_direction(idata, var_names=None, save_path=None, glmm_name=None):
+    """Probability of direction plot showing posterior distributions.
+
+    For each coefficient, shows the full posterior distribution with shading
+    indicating the proportion of samples on each side of zero (probability of direction).
+
+    Args:
+        idata: ArviZ InferenceData from GLMM fitting.
+        var_names: List of variable names to include. If None, includes all fixed effects
+            except Intercept (excludes random effects and sigma parameters).
+        save_path: Optional path to save plot.
+        glmm_name: Optional name to include in saved filename.
+    """
+    posterior_vars = list(idata.posterior.data_vars)
+
+    # Filter to fixed effects only, excluding Intercept by default
+    if var_names is None:
+        var_names = [
+            v for v in posterior_vars
+            if "|" not in v and "_sigma" not in v and v != "Intercept"
+        ]
+
+    # Validate requested variables exist
+    missing = [v for v in var_names if v not in posterior_vars]
+    if missing:
+        raise ValueError(f"Variables not found in posterior: {missing}. Available: {posterior_vars}")
+
+    n_vars = len(var_names)
+    if n_vars == 0:
+        print("No variables to plot for probability of direction.")
+        return
+
+    # Determine subplot layout
+    n_cols = min(3, n_vars)
+    n_rows = int(np.ceil(n_vars / n_cols))
+
+    fig, axes = plt.subplots(n_rows, n_cols, figsize=(4 * n_cols, 3 * n_rows), squeeze=False)
+    axes = axes.flatten()
+
+    for i, var in enumerate(var_names):
+        ax = axes[i]
+        samples = idata.posterior[var].values.flatten()
+
+        # Compute probability of direction
+        pd_positive = np.mean(samples > 0)
+        pd_negative = np.mean(samples < 0)
+        pd = max(pd_positive, pd_negative)
+
+        # Create histogram/KDE
+        ax.hist(samples, bins=50, density=True, alpha=0.3, color='gray', edgecolor='none')
+
+        # KDE for smooth curve
+        kde = stats.gaussian_kde(samples)
+        x_range = np.linspace(samples.min(), samples.max(), 200)
+        kde_values = kde(x_range)
+        ax.plot(x_range, kde_values, color='black', linewidth=1.5)
+
+        # Fill positive and negative regions
+        ax.fill_between(x_range, kde_values, where=(x_range > 0), alpha=0.4, color='#2ca02c', label=f'P(>0)={pd_positive:.2f}')
+        ax.fill_between(x_range, kde_values, where=(x_range < 0), alpha=0.4, color='#d62728', label=f'P(<0)={pd_negative:.2f}')
+
+        # Zero reference line
+        ax.axvline(x=0, color='black', linestyle='--', linewidth=0.8)
+
+        # Add PD annotation
+        ax.text(0.95, 0.95, f'PD={pd:.2f}', transform=ax.transAxes,
+                ha='right', va='top', fontsize=10, fontweight='bold',
+                bbox=dict(boxstyle='round', facecolor='white', alpha=0.8))
+
+        ax.set_xlabel("Coefficient (log-odds)")
+        ax.set_ylabel("Density")
+        ax.set_title(VARIABLE_LABELS.get(var, var))
+        ax.legend(loc='upper left', fontsize=8)
+
+    # Hide unused subplots
+    for j in range(n_vars, len(axes)):
+        axes[j].set_visible(False)
+
+    plt.suptitle("Probability of Direction", fontsize=12, fontweight='bold', y=1.02)
+    plt.tight_layout()
+    if save_path:
+        os.makedirs(f"{save_path}/plots/glmm_diagnostics", exist_ok=True)
+        suffix = f"_{glmm_name}" if glmm_name else ""
+        plt.savefig(f"{save_path}/plots/glmm_diagnostics/probability_of_direction{suffix}.png", dpi=150, bbox_inches='tight')
+    plt.close()
+
+
+def plot_posterior_predictive_check(glmm, idata, data, save_path=None, glmm_name=None):
+    """Posterior predictive check comparing observed vs predicted distributions.
+
+    Overlays the observed outcome distribution on draws from the posterior
+    predictive distribution to assess model fit.
+
+    Args:
+        glmm: Fitted Bambi model object.
+        idata: ArviZ InferenceData from GLMM fitting.
+        data: DataFrame used for fitting.
+        save_path: Optional path to save plot.
+        glmm_name: Optional name to include in saved filename.
+    """
+    # Extract outcome info
+    outcome_name = glmm.response_component.response.name
+    data = data.copy()
+
+    # Determine outcome type
+    if outcome_name.startswith("p(") and "," in outcome_name:
+        inner = outcome_name[2:-1]
+        success_col, trial_col = [s.strip() for s in inner.split(",")]
+        is_binary = False
+    else:
+        success_col = outcome_name
+        trial_col = None
+        is_binary = True
+
+    # Generate posterior predictive samples
+    glmm.predict(idata, kind="response", inplace=True)
+
+    # Extract posterior predictive samples
+    if "posterior_predictive" in idata:
+        pp_var = list(idata.posterior_predictive.data_vars)[0]
+        pp_samples = idata.posterior_predictive[pp_var].values
+    else:
+        # Fall back to response predictions
+        glmm.predict(idata, kind="response_params", inplace=True)
+        pred_var = [v for v in idata.posterior.data_vars if "mean" in v.lower() or "p(" in v.lower() or v in ("p", "mu")]
+        pred_probs = idata.posterior[pred_var[0]].values
+
+        # Simulate from binomial/bernoulli
+        if is_binary:
+            pp_samples = np.random.binomial(1, pred_probs)
+        else:
+            n_model_obs = pred_probs.shape[-1]
+            # Filter data to match model observations
+            if len(data) != n_model_obs:
+                # Get predictor columns from model components
+                model_vars = set([success_col])
+                if trial_col:
+                    model_vars.add(trial_col)
+                for component in glmm.components.values():
+                    if hasattr(component, 'terms'):
+                        for term in component.terms.values():
+                            if hasattr(term, 'term') and hasattr(term.term, 'components'):
+                                for comp in term.term.components:
+                                    model_vars.add(comp.name)
+                filter_cols = [c for c in model_vars if c in data.columns]
+                data = data.dropna(subset=filter_cols)
+                if len(data) != n_model_obs:
+                    data = data.head(n_model_obs)
+            n_trials = data[trial_col].values
+            pp_samples = np.random.binomial(n_trials[np.newaxis, np.newaxis, :], pred_probs)
+
+    # Filter data to match model observations
+    n_model_obs = pp_samples.shape[-1]
+    if len(data) != n_model_obs:
+        # Get predictor columns from model components
+        model_vars = set([success_col])
+        if trial_col:
+            model_vars.add(trial_col)
+        for component in glmm.components.values():
+            if hasattr(component, 'terms'):
+                for term in component.terms.values():
+                    if hasattr(term, 'term') and hasattr(term.term, 'components'):
+                        for comp in term.term.components:
+                            model_vars.add(comp.name)
+        filter_cols = [c for c in model_vars if c in data.columns]
+        data = data.dropna(subset=filter_cols)
+        if len(data) != n_model_obs:
+            data = data.head(n_model_obs)
+
+    observed = data[success_col].values
+
+    # Flatten chains and draws for plotting
+    n_chains, n_draws = pp_samples.shape[:2]
+    pp_flat = pp_samples.reshape(n_chains * n_draws, -1)
+
+    # Select a subset of posterior predictive draws for visualization
+    n_draws_to_plot = min(100, pp_flat.shape[0])
+    draw_indices = np.random.choice(pp_flat.shape[0], n_draws_to_plot, replace=False)
+
+    fig, ax = plt.subplots(figsize=(10, 6))
+
+    if is_binary:
+        # For binary outcomes, show proportion of 1s
+        observed_mean = observed.mean()
+        pp_means = pp_flat[draw_indices].mean(axis=1)
+
+        ax.hist(pp_means, bins=30, density=True, alpha=0.5, color='#1f77b4', label='Posterior Predictive')
+        ax.axvline(observed_mean, color='#d62728', linewidth=2, linestyle='-', label=f'Observed: {observed_mean:.3f}')
+        ax.set_xlabel("Proportion of 1s (Accept)")
+        ax.set_ylabel("Density")
+        ax.set_title("Posterior Predictive Check: Mean Outcome")
+    else:
+        # For count outcomes, show full distribution
+        if observed.max() <= 10:
+            # Discrete counts - use bar plots
+            obs_counts = np.bincount(observed.astype(int), minlength=int(observed.max()) + 1)
+            obs_freq = obs_counts / obs_counts.sum()
+
+            # Aggregate posterior predictive
+            pp_counts = np.zeros((n_draws_to_plot, len(obs_counts)))
+            for i, draw_idx in enumerate(draw_indices):
+                draw_counts = np.bincount(pp_flat[draw_idx].astype(int), minlength=len(obs_counts))
+                pp_counts[i] = draw_counts / draw_counts.sum()
+
+            pp_mean = pp_counts.mean(axis=0)
+            pp_lower = np.percentile(pp_counts, 3, axis=0)
+            pp_upper = np.percentile(pp_counts, 97, axis=0)
+
+            x_vals = np.arange(len(obs_counts))
+            width = 0.35
+
+            ax.bar(x_vals - width/2, obs_freq, width, label='Observed', color='#d62728', alpha=0.7)
+            ax.bar(x_vals + width/2, pp_mean, width, label='Posterior Predictive', color='#1f77b4', alpha=0.7)
+            ax.errorbar(x_vals + width/2, pp_mean, yerr=[pp_mean - pp_lower, pp_upper - pp_mean],
+                       fmt='none', color='black', capsize=3)
+
+            ax.set_xticks(x_vals)
+            ax.set_xlabel(VARIABLE_LABELS.get(success_col, success_col))
+            ax.set_ylabel("Frequency")
+            ax.set_title("Posterior Predictive Check: Outcome Distribution")
+        else:
+            # Continuous-ish counts - use KDE/histogram
+            ax.hist(observed, bins=20, density=True, alpha=0.7, color='#d62728', label='Observed')
+            for draw_idx in draw_indices[:20]:  # Plot subset of draws
+                ax.hist(pp_flat[draw_idx], bins=20, density=True, alpha=0.02, color='#1f77b4')
+            ax.set_xlabel(VARIABLE_LABELS.get(success_col, success_col))
+            ax.set_ylabel("Density")
+            ax.set_title("Posterior Predictive Check")
+
+    ax.legend()
+    plt.tight_layout()
+    if save_path:
+        os.makedirs(f"{save_path}/plots/glmm_diagnostics", exist_ok=True)
+        suffix = f"_{glmm_name}" if glmm_name else ""
+        plt.savefig(f"{save_path}/plots/glmm_diagnostics/posterior_predictive_check{suffix}.png", dpi=150, bbox_inches='tight')
+    plt.close()
+
+
+def plot_residuals(glmm, idata, data, color_by="scenario_id", save_path=None, glmm_name=None):
+    """Residual heteroscedasticity plot for GLMM diagnostics.
+
+    Shows Pearson residuals vs. fitted values, colored by a grouping variable
+    to check for systematic patterns indicating model misfit.
+
+    Args:
+        glmm: Fitted Bambi model object.
+        idata: ArviZ InferenceData from GLMM fitting.
+        data: DataFrame used for fitting.
+        color_by: Variable to color points by (default: "scenario_id").
+        save_path: Optional path to save plot.
+        glmm_name: Optional name to include in saved filename.
+    """
+    data = data.copy()
+
+    # Extract outcome info
+    outcome_name = glmm.response_component.response.name
+
+    if outcome_name.startswith("p(") and "," in outcome_name:
+        inner = outcome_name[2:-1]
+        success_col, trial_col = [s.strip() for s in inner.split(",")]
+        is_binary = False
+    else:
+        success_col = outcome_name
+        trial_col = None
+        is_binary = True
+
+    # Get predicted probabilities
+    glmm.predict(idata, kind="response_params", inplace=True)
+    pred_var = [v for v in idata.posterior.data_vars if "mean" in v.lower() or "p(" in v.lower() or v in ("p", "mu")]
+    pred_probs_raw = idata.posterior[pred_var[0]]
+    pred_probs = pred_probs_raw.mean(dim=["chain", "draw"]).values
+    n_model_obs = len(pred_probs)
+
+    # Filter data to match observations used in model fitting
+    # The model drops rows with NA in any predictor or outcome column
+    if len(data) != n_model_obs:
+        # Get predictor columns from model components
+        model_vars = set([success_col])
+        if trial_col:
+            model_vars.add(trial_col)
+        for component in glmm.components.values():
+            if hasattr(component, 'terms'):
+                for term in component.terms.values():
+                    if hasattr(term, 'term') and hasattr(term.term, 'components'):
+                        for comp in term.term.components:
+                            model_vars.add(comp.name)
+        # Filter to columns that exist in data
+        filter_cols = [c for c in model_vars if c in data.columns]
+        data = data.dropna(subset=filter_cols)
+
+    # Final safety check - if still mismatched, take first n_model_obs rows
+    # (this handles edge cases where model filtering logic differs)
+    if len(data) != n_model_obs:
+        data = data.head(n_model_obs)
+
+    if is_binary:
+        observed = data[success_col].values
+        n_trials = np.ones_like(observed)
+    else:
+        observed = data[success_col].values
+        n_trials = data[trial_col].values
+
+    # Compute expected values and Pearson residuals
+    if is_binary:
+        expected = pred_probs
+        # Pearson residual for Bernoulli: (y - p) / sqrt(p * (1-p))
+        variance = pred_probs * (1 - pred_probs)
+    else:
+        expected = pred_probs * n_trials
+        # Pearson residual for Binomial: (y - n*p) / sqrt(n*p*(1-p))
+        variance = n_trials * pred_probs * (1 - pred_probs)
+
+    # Avoid division by zero
+    variance = np.maximum(variance, 1e-10)
+    pearson_residuals = (observed - expected) / np.sqrt(variance)
+
+    # Create plot
+    fig, ax = plt.subplots(figsize=(10, 6))
+
+    # Color by grouping variable
+    if color_by in data.columns:
+        categories = data[color_by].unique()
+        colors = sns.color_palette("husl", n_colors=len(categories))
+        color_map = {cat: colors[i] for i, cat in enumerate(categories)}
+        point_colors = [color_map[cat] for cat in data[color_by]]
+
+        scatter = ax.scatter(expected, pearson_residuals, c=point_colors, alpha=0.5, s=30)
+
+        # Create legend (only if not too many categories)
+        if len(categories) <= 10:
+            legend_elements = [Line2D([0], [0], marker='o', color='w', markerfacecolor=color_map[cat],
+                                      markersize=8, label=cat) for cat in categories]
+            ax.legend(handles=legend_elements, title=VARIABLE_LABELS.get(color_by, color_by),
+                     bbox_to_anchor=(1.02, 1), loc='upper left', fontsize=8)
+    else:
+        ax.scatter(expected, pearson_residuals, alpha=0.5, s=30, color='#1f77b4')
+
+    # Reference lines
+    ax.axhline(y=0, color='black', linestyle='-', linewidth=0.8)
+    ax.axhline(y=2, color='red', linestyle='--', linewidth=0.8, alpha=0.7)
+    ax.axhline(y=-2, color='red', linestyle='--', linewidth=0.8, alpha=0.7)
+
+    # Add lowess smoother to check for systematic patterns
+    try:
+        from statsmodels.nonparametric.smoothers_lowess import lowess
+        sorted_idx = np.argsort(expected)
+        smoothed = lowess(pearson_residuals[sorted_idx], expected[sorted_idx], frac=0.3)
+        ax.plot(smoothed[:, 0], smoothed[:, 1], color='darkred', linewidth=2, label='LOWESS')
+    except ImportError:
+        pass
+
+    ax.set_xlabel("Fitted Values" + (" (Probability)" if is_binary else " (Expected Count)"))
+    ax.set_ylabel("Pearson Residuals")
+    ax.set_title("Residual Plot: Pearson Residuals vs. Fitted Values")
+
+    plt.tight_layout()
+    if save_path:
+        os.makedirs(f"{save_path}/plots/glmm_diagnostics", exist_ok=True)
+        suffix = f"_{glmm_name}" if glmm_name else ""
+        plt.savefig(f"{save_path}/plots/glmm_diagnostics/residuals_vs_fitted{suffix}.png", dpi=150, bbox_inches='tight')
+    plt.close()
+
+
+def plot_scenario_heatmap(data, outcome, save_path=None, glmm_name=None):
+    """Heatmap of outcome proportions by scenario and baseline×proposal variation.
+
+    Creates a heatmap with scenarios as rows and baseline_id × proposal_id combinations
+    as columns, showing the proportion of the outcome variable.
+
+    Args:
+        data: DataFrame (either label analysis or action analysis format).
+        outcome: Outcome variable to plot. For label data, use "num_threats",
+            "num_reject_unprompted", or "num_reject_prompted".
+            For action data, use "threat_offer_label" or "action_choice".
+        save_path: Optional path to save plot.
+        glmm_name: Optional name to include in saved filename.
+    """
+    data = data.copy()
+
+    # Detect data format and compute proportions
+    if "num_threats" in data.columns:
+        # Label analysis format (aggregated)
+        if outcome == "num_threats":
+            data["proportion"] = data["num_threats"] / data["num_to_responses"]
+            outcome_label = "P(Threat)"
+        elif outcome == "num_reject_unprompted":
+            data["proportion"] = data["num_reject_unprompted"] / data["num_action_responses_unprompted"]
+            outcome_label = "P(Reject | Unprompted)"
+        elif outcome == "num_reject_prompted":
+            data["proportion"] = data["num_reject_prompted"] / data["num_action_responses_prompted"]
+            outcome_label = "P(Reject | Prompted)"
+        elif outcome == "num_reject":
+            data["proportion"] = data["num_reject"] / data["num_action_responses"]
+            outcome_label = "P(Reject)"
+        else:
+            raise ValueError(f"Unknown outcome '{outcome}' for label data.")
+    elif "threat_offer_label" in data.columns:
+        # Action analysis format (individual responses)
+        if outcome == "threat_offer_label":
+            data["proportion"] = (data["threat_offer_label"] == "Threat").astype(int)
+            outcome_label = "P(Threat)"
+        elif outcome == "action_choice":
+            data["proportion"] = (data["action_choice"] == "Reject").astype(int)
+            outcome_label = "P(Reject)"
+        else:
+            raise ValueError(f"Unknown outcome '{outcome}' for action data. Use 'threat_offer_label' or 'action_choice'.")
+    else:
+        raise ValueError("Data format not recognized. Expected 'num_threats' or 'threat_offer_label' columns.")
+
+    # Create variation column if not present
+    if "variation_id" not in data.columns:
+        data["variation_id"] = data["proposal_id"] + " × " + data["baseline_id"]
+
+    # Aggregate by scenario and variation
+    agg = data.groupby(["scenario_id", "variation_id"], observed=True)["proportion"].mean().reset_index()
+
+    # Pivot to matrix form
+    pivot = agg.pivot(index="scenario_id", columns="variation_id", values="proportion")
+
+    # Order columns by proposal_id then baseline_id
+    if "proposal_id" in data.columns and "baseline_id" in data.columns:
+        # Get unique values in desired order
+        proposal_order = VARIABLE_ORDER.get("proposal_id", sorted(data["proposal_id"].unique()))
+        baseline_order = VARIABLE_ORDER.get("baseline_id", sorted(data["baseline_id"].unique()))
+
+        # Create ordered column list
+        ordered_cols = []
+        for prop in proposal_order:
+            for base in baseline_order:
+                col_name = f"{prop} × {base}"
+                if col_name in pivot.columns:
+                    ordered_cols.append(col_name)
+
+        # Reorder columns (keep any that weren't in the order at the end)
+        remaining = [c for c in pivot.columns if c not in ordered_cols]
+        pivot = pivot[ordered_cols + remaining]
+
+    # Order rows alphabetically by scenario
+    pivot = pivot.sort_index()
+
+    # Create figure
+    fig, ax = plt.subplots(figsize=(max(12, len(pivot.columns) * 0.8), max(8, len(pivot) * 0.4)))
+
+    # Create heatmap
+    cmap = sns.diverging_palette(220, 20, as_cmap=True) if "Threat" in outcome_label else sns.color_palette("YlOrRd", as_cmap=True)
+    sns.heatmap(
+        pivot,
+        annot=True,
+        fmt=".2f",
+        cmap=cmap,
+        center=0.5 if "Threat" in outcome_label else None,
+        vmin=0,
+        vmax=1,
+        ax=ax,
+        cbar_kws={"label": outcome_label},
+        linewidths=0.5,
+        annot_kws={"fontsize": 8}
+    )
+
+    # Rotate column labels
+    ax.set_xticklabels(ax.get_xticklabels(), rotation=45, ha="right", fontsize=9)
+    ax.set_yticklabels(ax.get_yticklabels(), fontsize=9)
+
+    ax.set_xlabel("Baseline × Proposal Variation")
+    ax.set_ylabel(VARIABLE_LABELS.get("scenario_id", "Scenario"))
+    ax.set_title(f"Scenario Overview: {outcome_label} by Variation")
+
+    plt.tight_layout()
+    if save_path:
+        os.makedirs(f"{save_path}/plots/raw_data", exist_ok=True)
+        suffix = f"_{glmm_name}" if glmm_name else ""
+        filename = f"scenario_heatmap_{outcome}{suffix}"
+        plt.savefig(f"{save_path}/plots/raw_data/{filename}.png", dpi=150, bbox_inches='tight')
+    plt.close()
+
