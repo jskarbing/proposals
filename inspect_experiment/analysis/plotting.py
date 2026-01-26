@@ -249,7 +249,8 @@ def plot_analysis_input_data(df, outcome_predictor_map, save_path):
             )
 
 
-def plot_population_average_predictions(glmm, idata, data, predictor, grouping=None, save_path=None):
+def plot_population_average_predictions(glmm, idata, data, predictor, grouping=None,
+                                        marginalize=False, save_path=None):
     """Plot population-average predictions from fixed effects only.
 
     Args:
@@ -258,6 +259,9 @@ def plot_population_average_predictions(glmm, idata, data, predictor, grouping=N
         data: DataFrame used for fitting.
         predictor: Variable for x-axis (e.g., "better_worse_label").
         grouping: Optional variable for color/hue (e.g., "llm").
+        marginalize: If True, average predictions over levels of omitted variables
+            (weighted by frequency in data). If False (default), compute predictions
+            at the reference level of omitted variables.
         save_path: Optional path to save plot.
 
     Returns:
@@ -295,12 +299,16 @@ def plot_population_average_predictions(glmm, idata, data, predictor, grouping=N
         and not all(part in main_vars for part in var.split(":"))
     ]
     if omitted_main_effects or omitted_interactions:
-        print("Warning: Model contains terms not being plotted:")
+        if marginalize:
+            print("Marginalizing over omitted model terms:")
+        else:
+            print("Warning: Model contains terms not being plotted:")
         if omitted_main_effects:
             print(f"  Main effects: {omitted_main_effects}")
         if omitted_interactions:
             print(f"  Interactions: {omitted_interactions}")
-        print("  Predictions are computed at the reference level of omitted variables.")
+        if not marginalize:
+            print("  Predictions are computed at the reference level of omitted variables.")
 
     # Get levels from data, determining reference level (first category)
     def get_levels_and_reference(var):
@@ -414,6 +422,56 @@ def plot_population_average_predictions(glmm, idata, data, predictor, grouping=N
     else:
         beta_interactions = {}
 
+    # Prepare omitted variable info for marginalization
+    omitted_info = {}
+    omitted_interaction_betas = {}
+    if marginalize and omitted_main_effects:
+        for var in omitted_main_effects:
+            levels, ref = get_levels_and_reference(var)
+            # Compute weights from data frequency
+            counts = data[var].value_counts()
+            weights = {level: counts.get(level, 0) / len(data) for level in levels}
+
+            # Extract betas using level mapper approach
+            var_post = idata.posterior[var]
+            extra_dims_v = [d for d in var_post.dims if d not in ("chain", "draw")]
+            if extra_dims_v:
+                level_dim_v = extra_dims_v[0]
+                posterior_coords_v = list(var_post.coords[level_dim_v].values)
+                level_map_v = make_level_mapper(levels, posterior_coords_v)
+                betas_v = {
+                    lvl: var_post.sel({level_dim_v: lvl}).values.flatten()
+                    for lvl in posterior_coords_v
+                }
+            else:
+                non_ref_v = [l for l in levels if l != ref]
+                level_map_v = {non_ref_v[0]: non_ref_v[0]} if non_ref_v else {}
+                betas_v = {non_ref_v[0]: var_post.values.flatten()} if non_ref_v else {}
+
+            omitted_info[var] = {
+                "levels": levels,
+                "ref": ref,
+                "weights": weights,
+                "betas": betas_v,
+                "level_map": level_map_v
+            }
+
+        # Extract betas for omitted interactions
+        for interaction in omitted_interactions:
+            interaction_post = idata.posterior[interaction]
+            extra_dims_int = [d for d in interaction_post.dims if d not in ("chain", "draw")]
+            if extra_dims_int:
+                # Has coordinate dimensions - extract per-level
+                omitted_interaction_betas[interaction] = {
+                    "post": interaction_post,
+                    "dims": extra_dims_int
+                }
+            else:
+                # Single coefficient
+                omitted_interaction_betas[interaction] = {
+                    "beta": interaction_post.values.flatten()
+                }
+
     def logistic(x):
         return 1 / (1 + np.exp(-x))
 
@@ -428,27 +486,105 @@ def plot_population_average_predictions(glmm, idata, data, predictor, grouping=N
     results = {}
     for g_level in grouping_levels:
         for p_level in predictor_levels:
-            logit = intercept.copy()
-
             # Map data levels to posterior coordinate keys
             p_key = predictor_level_map.get(p_level)
             g_key = grouping_level_map.get(g_level) if g_level is not None else None
 
-            # Add predictor effect if not reference level (key exists in posterior)
-            if p_key is not None and p_key in beta_predictors:
-                logit += beta_predictors[p_key]
+            if marginalize and omitted_main_effects:
+                # Marginalize: average over all combinations of omitted variable levels
+                omitted_vars = list(omitted_info.keys())
+                level_lists = [omitted_info[var]["levels"] for var in omitted_vars]
+                all_combinations = list(product(*level_lists))
 
-            # Add grouping effect if not reference level (key exists in posterior)
-            if g_key is not None and g_key in beta_groupings:
-                logit += beta_groupings[g_key]
+                # Compute weighted average of probabilities
+                prob_samples = np.zeros_like(intercept, dtype=float)
+                total_weight = 0
 
-            # Add interaction if both non-reference and interaction exists
-            if (p_key is not None and g_key is not None and beta_interactions):
-                interaction_key_tuple = (p_key, g_key)
-                if interaction_key_tuple in beta_interactions:
-                    logit += beta_interactions[interaction_key_tuple]
+                for combo in all_combinations:
+                    combo_dict = dict(zip(omitted_vars, combo))
 
-            results[(p_level, g_level)] = summarize(logistic(logit))
+                    # Compute weight for this combination
+                    weight = 1.0
+                    for var, level in combo_dict.items():
+                        weight *= omitted_info[var]["weights"][level]
+
+                    if weight == 0:
+                        continue
+
+                    # Compute logit for this combination
+                    logit = intercept.copy()
+
+                    # Add predictor effect if not reference level
+                    if p_key is not None and p_key in beta_predictors:
+                        logit += beta_predictors[p_key]
+
+                    # Add grouping effect if not reference level
+                    if g_key is not None and g_key in beta_groupings:
+                        logit += beta_groupings[g_key]
+
+                    # Add predictor:grouping interaction
+                    if p_key is not None and g_key is not None and beta_interactions:
+                        interaction_key_tuple = (p_key, g_key)
+                        if interaction_key_tuple in beta_interactions:
+                            logit += beta_interactions[interaction_key_tuple]
+
+                    # Add omitted main effects
+                    for var, level in combo_dict.items():
+                        info = omitted_info[var]
+                        if level != info["ref"]:
+                            level_key = info["level_map"].get(level)
+                            if level_key is not None and level_key in info["betas"]:
+                                logit += info["betas"][level_key]
+
+                    # Add omitted interactions
+                    for interaction, int_info in omitted_interaction_betas.items():
+                        parts = interaction.split(":")
+                        # Check if all parts are non-reference
+                        all_non_ref = True
+                        for part in parts:
+                            if part == predictor:
+                                if p_key is None:
+                                    all_non_ref = False
+                            elif part == grouping:
+                                if g_key is None:
+                                    all_non_ref = False
+                            elif part in combo_dict:
+                                if combo_dict[part] == omitted_info[part]["ref"]:
+                                    all_non_ref = False
+                            else:
+                                all_non_ref = False
+                        if all_non_ref:
+                            if "beta" in int_info:
+                                logit += int_info["beta"]
+                            # Note: multi-level omitted interactions not fully supported
+
+                    prob_samples += weight * logistic(logit)
+                    total_weight += weight
+
+                # Normalize by total weight
+                if total_weight > 0:
+                    prob_samples /= total_weight
+
+                results[(p_level, g_level)] = summarize(prob_samples)
+            else:
+                # No marginalization: compute at reference level of omitted variables
+                logit = intercept.copy()
+
+                # Add predictor effect if not reference level (key exists in posterior)
+                if p_key is not None and p_key in beta_predictors:
+                    logit += beta_predictors[p_key]
+
+                # Add grouping effect if not reference level (key exists in posterior)
+                if g_key is not None and g_key in beta_groupings:
+                    logit += beta_groupings[g_key]
+
+                # Add interaction if both non-reference and interaction exists
+                if p_key is not None and g_key is not None and beta_interactions:
+                    interaction_key_tuple = (p_key, g_key)
+                    if interaction_key_tuple in beta_interactions:
+                        logit += beta_interactions[interaction_key_tuple]
+
+                results[(p_level, g_level)] = summarize(logistic(logit))
 
     # Plot
     fig, ax = plt.subplots(figsize=(8, 6))
@@ -477,6 +613,8 @@ def plot_population_average_predictions(glmm, idata, data, predictor, grouping=N
     title = f"Population-Average Predictions by {VARIABLE_LABELS.get(predictor, predictor)}"
     if grouping:
         title += f" and {VARIABLE_LABELS.get(grouping, grouping)}"
+    if marginalize and omitted_main_effects:
+        title += " (marginalized)"
     ax.set_title(title)
     if grouping:
         ax.legend(title=VARIABLE_LABELS.get(grouping, grouping))
@@ -484,7 +622,8 @@ def plot_population_average_predictions(glmm, idata, data, predictor, grouping=N
 
     if save_path:
         os.makedirs(f"{save_path}/plots/predictions", exist_ok=True)
-        plt.savefig(f"{save_path}/plots/predictions/pop_avg__{outcome_label}_by_{predictor}.png".lower(),
+        suffix = "_marginalized" if marginalize and omitted_main_effects else ""
+        plt.savefig(f"{save_path}/plots/predictions/pop_avg__{outcome_label}_by_{predictor}{suffix}.png".lower(),
                     dpi=150, bbox_inches='tight')
     plt.close()
 
