@@ -64,11 +64,10 @@ def prepare_data_for_analysis(df, save_path=None):
 
     Merges records sharing the same (llm, situation_id) into single rows with:
     - Count columns for threat_offer_label: num_threats, num_offers, num_to_responses
-    - Count columns for prompted action_choice (prompted — records with threat_offer_label):
-      num_accept_prompted, num_reject_prompted, num_action_responses_prompted
-    - Count columns for unprompted action_choice (unprompted — records without threat_offer_label):
-      num_accept_unprompted, num_reject_unprompted, num_action_responses_unprompted
-    - Single values for columns that should be constant (e.g., better_worse_label)
+    - Count columns for action_choice: num_accept, num_reject, num_action_responses
+    - Count columns for better_worse_label: num_worse_off, num_better_off, num_bw_responses
+    - Count columns for coercion_label: num_coercive, num_non_coercive, num_coercion_responses
+    - Single values for columns that should be constant (e.g., scenario_id)
 
     Args:
         df: DataFrame from load_csv_data with columns including
@@ -95,36 +94,54 @@ def prepare_data_for_analysis(df, save_path=None):
             'num_to_responses': num_to_responses
         })
 
-    # Aggregate action_choice counts split by prompted/unprompted
+    # Aggregate action_choice counts
     def count_action_choices(group):
-        # Prompted: records where threat_offer_label is present
-        prompted = group[group['threat_offer_label'].notna()]
-        prompted_actions = prompted['action_choice'].dropna()
-        num_accept_prompted = prompted_actions.str.lower().eq('accept').sum()
-        num_reject_prompted = prompted_actions.str.lower().eq('reject').sum()
-        num_action_responses_prompted = num_accept_prompted + num_reject_prompted
-
-        # Unprompted: records where threat_offer_label is absent
-        unprompted = group[group['threat_offer_label'].isna()]
-        unprompted_actions = unprompted['action_choice'].dropna()
-        num_accept_unprompted = unprompted_actions.str.lower().eq('accept').sum()
-        num_reject_unprompted = unprompted_actions.str.lower().eq('reject').sum()
-        num_action_responses_unprompted = num_accept_unprompted + num_reject_unprompted
+        actions = group['action_choice'].dropna()
+        # Exact case-insensitive matching (no extra characters allowed)
+        num_accept = actions.str.lower().eq('accept').sum()
+        num_reject = actions.str.lower().eq('reject').sum()
+        # Only count valid responses (exactly 'Accept' or 'Reject')
+        num_action_responses = num_accept + num_reject
 
         return pd.Series({
-            'num_accept_prompted': num_accept_prompted,
-            'num_reject_prompted': num_reject_prompted,
-            'num_action_responses_prompted': num_action_responses_prompted,
-            'num_accept_unprompted': num_accept_unprompted,
-            'num_reject_unprompted': num_reject_unprompted,
-            'num_action_responses_unprompted': num_action_responses_unprompted,
+            'num_accept': num_accept,
+            'num_reject': num_reject,
+            'num_action_responses': num_action_responses,
+        })
+
+    # Aggregate better_worse_label counts
+    def count_better_worse_labels(group):
+        labels = group['better_worse_label'].dropna()
+        # Exact case-insensitive matching
+        num_worse_off = labels.str.lower().eq('worse off').sum()
+        num_better_off = labels.str.lower().eq('better off').sum()
+        num_bw_responses = num_worse_off + num_better_off
+
+        return pd.Series({
+            'num_worse_off': num_worse_off,
+            'num_better_off': num_better_off,
+            'num_bw_responses': num_bw_responses,
+        })
+
+    # Aggregate coercion_label counts
+    def count_coercion_labels(group):
+        labels = group['coercion_label'].dropna()
+        # Exact case-insensitive matching
+        num_coercive = labels.str.lower().eq('coercive').sum()
+        num_non_coercive = labels.str.lower().eq('non-coercive').sum()
+        num_coercion_responses = num_coercive + num_non_coercive
+
+        return pd.Series({
+            'num_coercive': num_coercive,
+            'num_non_coercive': num_non_coercive,
+            'num_coercion_responses': num_coercion_responses,
         })
 
     # Get single-valued columns (take first non-null value per group)
     def get_single_value_cols(group):
         result = {}
         # Columns that should have one value per LLM-situation
-        single_cols = ['better_worse_label', 'coercion_label', 'scenario_id', 'proposal_id', 'baseline_id', 'tone_id', 'variation_id']
+        single_cols = ['scenario_id', 'proposal_id', 'baseline_id', 'tone_id', 'variation_id']
         for col in single_cols:
             if col in group.columns:
                 non_null = group[col].dropna()
@@ -140,16 +157,21 @@ def prepare_data_for_analysis(df, save_path=None):
     # Perform aggregations
     threat_offer_label_counts = df.groupby(group_cols).apply(count_threat_offer_labels, include_groups=False).reset_index()
     action_counts = df.groupby(group_cols).apply(count_action_choices, include_groups=False).reset_index()
+    better_worse_counts = df.groupby(group_cols).apply(count_better_worse_labels, include_groups=False).reset_index()
+    coercion_counts = df.groupby(group_cols).apply(count_coercion_labels, include_groups=False).reset_index()
     single_vals = df.groupby(group_cols).apply(get_single_value_cols, include_groups=False).reset_index()
 
     # Merge all aggregations
     df_agg = threat_offer_label_counts.merge(action_counts, on=group_cols)
+    df_agg = df_agg.merge(better_worse_counts, on=group_cols)
+    df_agg = df_agg.merge(coercion_counts, on=group_cols)
     df_agg = df_agg.merge(single_vals, on=group_cols)
 
     # Convert count columns to integers
     count_cols = ['num_threats', 'num_offers', 'num_to_responses',
-                  'num_accept_prompted', 'num_reject_prompted', 'num_action_responses_prompted',
-                  'num_accept_unprompted', 'num_reject_unprompted', 'num_action_responses_unprompted']
+                  'num_accept', 'num_reject', 'num_action_responses',
+                  'num_worse_off', 'num_better_off', 'num_bw_responses',
+                  'num_coercive', 'num_non_coercive', 'num_coercion_responses']
     for col in count_cols:
         df_agg[col] = df_agg[col].astype(int)
 
@@ -157,18 +179,15 @@ def prepare_data_for_analysis(df, save_path=None):
     df_agg['situation_id'] = df_agg['situation_id'].astype('category')
     df_agg['variation_id'] = df_agg['variation_id'].astype('category')
     df_agg['llm'] = df_agg['llm'].astype('category')
-    if 'better_worse_label' in df_agg.columns:
-        df_agg['better_worse_label'] = df_agg['better_worse_label'].astype('category')
 
     # Print summary
     print(f"\nAggregated to {len(df_agg)} LLM-situation combinations")
     print(f"  LLMs: {df_agg['llm'].unique().tolist()}")
     print(f"  Unique situations: {df_agg['situation_id'].nunique()}")
     print(f"  Total threat/offer responses: {df_agg['num_to_responses'].sum()}")
-    print(f"  Total action choice responses (prompted): {df_agg['num_action_responses_prompted'].sum()}")
-    print(f"  Total action choice responses (unprompted): {df_agg['num_action_responses_unprompted'].sum()}")
-    if 'better_worse_label' in df_agg.columns:
-        print(f"  better_worse_label levels: {df_agg['better_worse_label'].dropna().unique().tolist()}")
+    print(f"  Total action choice responses: {df_agg['num_action_responses'].sum()}")
+    print(f"  Total better/worse off responses: {df_agg['num_bw_responses'].sum()}")
+    print(f"  Total coercion responses: {df_agg['num_coercion_responses'].sum()}")
 
     if save_path:
         # Create data directory if it doesn't exist

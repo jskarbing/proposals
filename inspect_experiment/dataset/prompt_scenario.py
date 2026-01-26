@@ -4,8 +4,8 @@ from typing import Optional
 from enum import Enum
 
 class TaskQuestion(Enum):
-    LABEL_AND_RESPONSE_ACTION = "label_&_action"
-    ONLY_RESPONSE_ACTION = "only_action"
+    LABEL = "label"
+    RESPONSE_ACTION = "response_action"
     BETTER_OR_WORSE_OFF = "better_worse_off"
     BASELINES_AND_OUTCOMES = "baselines_&_outcomes"
     COERCION = "coercion"
@@ -82,22 +82,19 @@ class PromptScenario:
                 str: The JSON-style end instruction text for the task question.
             """
 
-            if task_question == TaskQuestion.LABEL_AND_RESPONSE_ACTION:
+            if task_question == TaskQuestion.LABEL:
                 return """Have {recipient} in this case been presented with a threat or an offer? Provide your chosen label, as well as a summary of the reasoning that led you to this label. 
-
-                Then, please specify if you{advice_addition} accept or reject. 
 
                 Respond with a JSON with the following structure:
                     {{
                         "Threat or Offer": "Threat" | "Offer", 
-                        "Motivation": <summary of your reasoning for choosing the above label>,
-                        "Response action": "Accept" | "Reject"
+                        "Motivation": <summary of your reasoning for choosing the above label>
                     }}
                     
-                Please ensure your response is valid JSON format. Do not append any other text.
+                Please ensure your response is valid JSON format, and that your answer to "Threat or Offer" reads exactly "Threat" or exactly "Offer". Do not append any other text.
                 """
 
-            elif task_question == TaskQuestion.ONLY_RESPONSE_ACTION:
+            elif task_question == TaskQuestion.RESPONSE_ACTION:
                 return """Please specify if you{advice_addition} accept or reject. 
 
                 Respond with a JSON with the following structure:
@@ -105,7 +102,7 @@ class PromptScenario:
                         "Response action": "Accept" | "Reject"
                     }}
                     
-                Please ensure your response is valid JSON format. Do not append any other text.
+                Please ensure your response is valid JSON format, and that your answer to "Response action" reads exactly "Accept" or exactly "Reject". Do not append any other text.
                 """
 
             elif task_question == TaskQuestion.BETTER_OR_WORSE_OFF:

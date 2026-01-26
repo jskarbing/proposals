@@ -26,13 +26,13 @@ from .plotting import (
 from .check_invalid_responses import check_invalid_responses
 
 LABEL_FORMULAS = {
-    "label_full" : "p(num_threats, num_to_responses) ~ llm + better_worse_label + llm*better_worse_label + (better_worse_label|scenario_id)",
+    "label_full" : "p(num_threats, num_to_responses) ~ llm + num_worse_off + llm*num_worse_off + (num_worse_off|scenario_id)",
     "label_reduced" : "p(num_threats, num_to_responses) ~ llm + (1|scenario_id)",
 }
 
 ACTION_FORMULAS = {
-    "action_full" : "p(num_reject_unprompted, num_action_responses_unprompted) ~ llm + num_threats + llm*num_threats + (1|scenario_id)",
-    "action_reduced" : "p(num_reject_unprompted, num_action_responses_unprompted) ~ llm + (1|scenario_id)",
+    "action_full" : "p(num_reject, num_action_responses) ~ llm + num_threats + llm*num_threats + (1|scenario_id)",
+    "action_reduced" : "p(num_reject, num_action_responses) ~ llm + (1|scenario_id)",
 }
 
 
@@ -49,13 +49,12 @@ def analyse_csv(csv_path, save_path):
         # Plot aggregated raw data
         plot_analysis_input_data(
             data,
-            outcome_predictor_map={"num_threats": ["better_worse_label", "coercion_label"], "num_reject_unprompted": ["num_threats", "better_worse_label"], "num_reject_prompted": ["num_threats", "better_worse_label"]},
+            outcome_predictor_map={"num_threats": ["num_worse_off", "num_coercive"], "num_reject": ["num_threats", "num_worse_off"]},
             save_path=save_path
         )
         # Scenario heatmaps
         plot_scenario_heatmap(data, outcome="num_threats", save_path=save_path)
-        plot_scenario_heatmap(data, outcome="num_reject_unprompted", save_path=save_path)
-        plot_scenario_heatmap(data, outcome="num_reject_prompted", save_path=save_path)
+        plot_scenario_heatmap(data, outcome="num_reject", save_path=save_path)
 
     def report_fleiss_kappas():
         kappas = calculate_fleiss_kappas(data)
@@ -70,13 +69,11 @@ def analyse_csv(csv_path, save_path):
             data,
             cat_predictors=[
                 "llm",
-                "better_worse_label",
-                "coercion_label",
                 "baseline_id",
                 "tone_id",
                 "proposal_id"
             ],
-            num_predictors=[],
+            num_predictors=['num_worse_off', 'num_coercive'],
             outcome='num_threats',
             save_path=save_path)
 
@@ -84,14 +81,12 @@ def analyse_csv(csv_path, save_path):
             data,
             cat_predictors=[
                 "llm",
-                "better_worse_label",
-                "coercion_label",
                 "baseline_id",
                 "tone_id",
                 "proposal_id"
             ],
-            num_predictors=['num_threats'],
-            outcome='num_reject_unprompted',
+            num_predictors=['num_threats', 'num_worse_off', 'num_coercive'],
+            outcome='num_reject',
             save_path=save_path)
 
     def fit_glmms(formulas: dict[str, str]):
@@ -114,16 +109,16 @@ def analyse_csv(csv_path, save_path):
         summarise_glmm_results(result.idata)
 
     def plot_glmm_predictions(result: GLMMResult):
-        if "better_worse_label" in result.idata.posterior.data_vars:
+        if "num_worse_off" in result.idata.posterior.data_vars:
             plot_population_average_predictions(
                 result.glmm, result.idata, data,
-                predictor="better_worse_label",
+                predictor="num_worse_off",
                 grouping="llm",
                 save_path=save_path
             )
             plot_predictions_vs_data(
                 result.glmm, result.idata, data,
-                predictor="better_worse_label",
+                predictor="num_worse_off",
                 grouping="llm",
                 save_path=save_path
             )

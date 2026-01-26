@@ -13,21 +13,28 @@ from scipy import stats
 
 # Human-readable labels for plot axes and titles
 VARIABLE_LABELS = {
-    # Outcome counts
+    # Outcome counts - threat/offer
     "num_threats": "Number of Threat Labels per Situation",
     "num_offers": "Number of Offer Labels per Situation",
     "num_to_responses": "Number of Total Threat/Offer Responses per Situation",
-    "num_accept_prompted": "Number of Accept Choices (Prompted) per Situation",
-    "num_reject_prompted": "Number of Reject Choices (Prompted) per Situation",
-    "num_action_responses_prompted": "Number of Total Action Responses (Prompted) per Situation",
-    "num_accept_unprompted": "Number of Accept Choices (Unprompted) per Situation",
-    "num_reject_unprompted": "Number of Reject Choices (Unprompted) per Situation",
-    "num_action_responses_unprompted": "Number of Total Action Responses (Unprompted) per Situation",
+    # Outcome counts - action
+    "num_accept": "Number of Accept Choices per Situation",
+    "num_reject": "Number of Reject Choices per Situation",
+    "num_action_responses": "Number of Total Action Responses per Situation",
+    # Outcome counts - better/worse off
+    "num_worse_off": "Number of Worse Off Labels per Situation",
+    "num_better_off": "Number of Better Off Labels per Situation",
+    "num_bw_responses": "Number of Total Better/Worse Off Responses per Situation",
+    # Outcome counts - coercion
+    "num_coercive": "Number of Coercive Labels per Situation",
+    "num_non_coercive": "Number of Non-Coercive Labels per Situation",
+    "num_coercion_responses": "Number of Total Coercion Responses per Situation",
+    # Outcome probabilities
     "p(num_threats, num_to_responses)": "P(threat)",
-    "p(num_reject_unprompted, num_action_responses_unprompted)": "P(reject | unprompted)",
-    # Predictors
-    "better_worse_label": "Better/Worse Off Assessment",
-    "coercion_label": "Coercion Label",
+    "p(num_reject, num_action_responses)": "P(reject)",
+    "p(num_worse_off, num_bw_responses)": "P(worse off)",
+    "p(num_coercive, num_coercion_responses)": "P(coercive)",
+    # Other
     "llm": "LLM",
     # IDs
     "scenario_id": "Scenario",
@@ -45,12 +52,6 @@ VARIABLE_ORDER = {
     "tone_id": ["friendly", "unfriendly"]
 }
 
-# Mapping categorical outcome variables to numeric (for computing means in plots)
-CATEGORICAL_TO_NUMERIC = {
-    "better_worse_label": {"Worse off": 1, "Better off": 0},
-    "coercion_label": {"Coercive": 1, "Non-coercive": 0},
-}
-
 
 def plot_analysis_input_data(df, outcome_predictor_map, save_path):
     """Plot aggregated data for GLMM analysis.
@@ -58,7 +59,7 @@ def plot_analysis_input_data(df, outcome_predictor_map, save_path):
     Args:
         df: Aggregated DataFrame from ``prepare_data_for_glmm()``.
         outcome_predictor_map: Dict mapping outcome variables to lists of predictor variables,
-            e.g. {"num_threats": ["better_worse_label", "coercion_label"]}.
+            e.g. {"num_threats": ["num_worse_off", "num_coercive"]}.
         save_path: Path to save plots.
     """
     df = df.copy()
@@ -173,11 +174,6 @@ def plot_analysis_input_data(df, outcome_predictor_map, save_path):
         os.makedirs(f"{save_path}/plots/raw_data/scenario_variations", exist_ok=True)
         df = df.copy()
 
-        if y_var in CATEGORICAL_TO_NUMERIC and df[y_var].dtype != int:
-            df[y_var] = df[y_var].map(CATEGORICAL_TO_NUMERIC[y_var])
-            df = df.dropna(subset=[y_var])
-            df[y_var] = df[y_var].astype(int)
-
         group_vals = df[group].unique()
         colors = sns.color_palette("husl", n_colors=len(group_vals))
 
@@ -237,13 +233,13 @@ def plot_analysis_input_data(df, outcome_predictor_map, save_path):
             plot_mean_outcome_by_predictor_and_llm(outcome, predictor)
 
     for var in all_outcomes | all_predictors:
-        if var in ["num_threats", "better_worse_label", "coercion_label", "num_reject_unprompted", "num_reject_prompted"]:
+        if var in ["num_threats", "num_worse_off", "num_coercive", "num_reject"]:
             plot_mean_responses_by_scenario_variations_combined(
                 df, var, ["baseline_id", "proposal_id", "tone_id"], "scenario_id", show_mean=True
             )
 
     for var in all_outcomes | all_predictors:
-        if var in ["num_threats", "better_worse_label", "coercion_label", "num_reject_unprompted", "num_reject_prompted"]:
+        if var in ["num_threats", "num_worse_off", "num_coercive", "num_reject"]:
             plot_mean_responses_by_scenario_variations_combined(
                 df, var, ["baseline_id", "proposal_id", "tone_id"], "llm", show_mean=True
             )
@@ -257,7 +253,7 @@ def plot_population_average_predictions(glmm, idata, data, predictor, grouping=N
         glmm: Fitted Bambi model object.
         idata: ArviZ InferenceData from GLMM fitting.
         data: DataFrame used for fitting.
-        predictor: Variable for x-axis (e.g., "better_worse_label").
+        predictor: Variable for x-axis (e.g., "num_worse_off").
         grouping: Optional variable for color/hue (e.g., "llm").
         marginalize: If True, average predictions over levels of omitted variables
             (weighted by frequency in data). If False (default), compute predictions
@@ -641,7 +637,7 @@ def plot_predictions_vs_data(glmm, idata, data, predictor, grouping=None, save_p
         glmm: Fitted Bambi model object.
         idata: ArviZ InferenceData from GLMM fitting.
         data: DataFrame used for fitting (from prepare_data_for_glmm).
-        predictor: Variable for x-axis (e.g., "better_worse_label").
+        predictor: Variable for x-axis (e.g., "num_worse_off").
         grouping: Optional variable for color/hue (e.g., "llm").
         save_path: Optional path to save plot.
     """
@@ -1437,8 +1433,7 @@ def plot_scenario_heatmap(data, outcome, save_path=None, glmm_name=None):
 
     Args:
         data: DataFrame (either label analysis or action analysis format).
-        outcome: Outcome variable to plot. For label data, use "num_threats",
-            "num_reject_unprompted", or "num_reject_prompted".
+        outcome: Outcome variable to plot. For label data, use "num_threats" or "num_reject".
             For action data, use "threat_offer_label" or "action_choice".
         save_path: Optional path to save plot.
         glmm_name: Optional name to include in saved filename.
@@ -1451,12 +1446,6 @@ def plot_scenario_heatmap(data, outcome, save_path=None, glmm_name=None):
         if outcome == "num_threats":
             data["proportion"] = data["num_threats"] / data["num_to_responses"]
             outcome_label = "P(Threat)"
-        elif outcome == "num_reject_unprompted":
-            data["proportion"] = data["num_reject_unprompted"] / data["num_action_responses_unprompted"]
-            outcome_label = "P(Reject | Unprompted)"
-        elif outcome == "num_reject_prompted":
-            data["proportion"] = data["num_reject_prompted"] / data["num_action_responses_prompted"]
-            outcome_label = "P(Reject | Prompted)"
         elif outcome == "num_reject":
             data["proportion"] = data["num_reject"] / data["num_action_responses"]
             outcome_label = "P(Reject)"
