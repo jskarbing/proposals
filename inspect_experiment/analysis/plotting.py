@@ -60,13 +60,14 @@ def plot_analysis_input_data(df, outcome_predictor_map, save_path):
     os.makedirs(f"{save_path}/plots/raw_data", exist_ok=True)
 
     def plot_variable_distribution_per_llm(variable_to_plot):
+        os.makedirs(f"{save_path}/plots/raw_data/var_distributions", exist_ok=True)
         plt.figure(figsize=(8, 6))
         sns.countplot(data=df, x=variable_to_plot, hue="llm")
         plt.legend(title=VARIABLE_LABELS.get("llm"))
         plt.xlabel(VARIABLE_LABELS.get(variable_to_plot))
         plt.ylabel("Count")
         plt.title(f"Distribution of {VARIABLE_LABELS.get(variable_to_plot)}")
-        plt.savefig(f"{save_path}/plots/raw_data/{variable_to_plot}_distribution.png", dpi=150, bbox_inches='tight')
+        plt.savefig(f"{save_path}/plots/raw_data/var_distributions/{variable_to_plot}_distribution.png", dpi=150, bbox_inches='tight')
         plt.close()
 
     def plot_outcome_by_predictor_and_llm(outcome_variable, predictor_variable):
@@ -116,7 +117,7 @@ def plot_analysis_input_data(df, outcome_predictor_map, save_path):
         plt.savefig(f"{save_path}/plots/raw_data/mean_{outcome_variable}_by_{predictor_variable}.png", dpi=150, bbox_inches='tight')
         plt.close()
 
-    def plot_mean_responses_by_scenario_variations(y_var, x_var, group, show_mean=False):
+        os.makedirs(f"{save_path}/plots/raw_data/scenario_variations", exist_ok=True)
         # Get unique x and grouping values (use custom order if specified)
         if x_var in VARIABLE_ORDER:
             x_vals = VARIABLE_ORDER[x_var]
@@ -155,7 +156,7 @@ def plot_analysis_input_data(df, outcome_predictor_map, save_path):
         ax.legend(bbox_to_anchor=(1.02, 1), loc="upper left", title=VARIABLE_LABELS.get(group), fontsize=7)
 
         plt.tight_layout()
-        plt.savefig(f"{save_path}/plots/raw_data/{y_var}_by_{x_var}_and_{group}.png", dpi=150, bbox_inches='tight')
+        plt.savefig(f"{save_path}/plots/raw_data/scenario_variations/{y_var}_by_{x_var}_and_{group}.png", dpi=150, bbox_inches='tight')
         plt.close()
 
     # Collect all unique variables to plot distributions for
