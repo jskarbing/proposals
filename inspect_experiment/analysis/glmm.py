@@ -66,11 +66,32 @@ def compare_glmms(glmm_dict, save_path=None, data=None):
         data: Optional DataFrame with scenario_id column for diagnostics.
 
     Returns:
-        Tuple of (loo_comparison, waic_comparison) DataFrames.
+        Tuple of (loo_comparison, waic_comparison) DataFrames, or None if comparison not possible.
     """
     print("\n" + "="*70)
     print("GLMM Comparison")
     print("="*70)
+
+    # Check that all models have the same number of observations
+    obs_counts = {}
+    for model_name, idata in glmm_dict.items():
+        # Get observation count from log_likelihood shape
+        if "log_likelihood" in idata:
+            ll_var = list(idata.log_likelihood.data_vars)[0]
+            n_obs = idata.log_likelihood[ll_var].shape[-1]
+        else:
+            n_obs = "unknown"
+        obs_counts[model_name] = n_obs
+
+    unique_counts = set(obs_counts.values())
+    if len(unique_counts) > 1:
+        print("\nWARNING: Models have different numbers of observations - cannot compare with LOO-CV.")
+        print("  Observation counts by model:")
+        for model_name, n_obs in obs_counts.items():
+            print(f"    {model_name}: {n_obs}")
+        print("\n  This typically happens when models use different predictors with different NA patterns.")
+        print("  To enable comparison, pre-filter data to remove NAs from all predictor columns before fitting.")
+        return None, None
 
     # LOO-CV comparison
     print("\nLOO-CV Comparison:")
