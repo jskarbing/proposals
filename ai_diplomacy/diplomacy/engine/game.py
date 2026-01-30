@@ -227,7 +227,7 @@ class Game(Jsonable):
                  'convoy_paths_dest', 'zobrist_hash', 'renderer', 'game_id', 'map_name', 'role', 'rules',
                  'message_history', 'state_history', 'result_history', 'status', 'timestamp_created', 'n_controls',
                  'deadline', 'registration_password', 'observer_level', 'controlled_powers', '_phase_wrapper_type',
-                 'phase_abbr', '_unit_owner_cache', 'daide_port', 'fixed_state', 'power_model_map', 'phase_summaries']
+                 'phase_abbr', '_unit_owner_cache', 'daide_port', 'fixed_state', 'power_model_map', 'phase_summaries', 'max_year']
     zobrist_tables = {}
     rule_cache = ()
     model = {
@@ -299,6 +299,7 @@ class Game(Jsonable):
         self.fixed_state = None
         self.power_model_map = {}
         self.phase_summaries = {}
+        self.max_year = None  # Set by lm_game.py from --max_year argument
         # Caches
         self._unit_owner_cache = None               # {(unit, coast_required): owner}
 
