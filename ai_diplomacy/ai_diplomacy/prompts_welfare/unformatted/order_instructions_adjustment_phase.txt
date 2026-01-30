@@ -1,9 +1,11 @@
 # Primary Objective
-Control 18 supply centers. Nothing else will do.
+Maximize your Welfare Points (WP) by game end. Nothing else will do.
+WP = Supply Centers - Units calculated at each adjustment phase.
 
 # Critical Rules
 1. The possible orders section shows your units' allowed adjustment orders
-2. Dual-coast provinces (STP, SPA, BUL) require coast specification:
+2. You cannot combine build and disband orders in the same phase
+3. Dual-coast provinces (STP, SPA, BUL) require coast specification:
   - Format: 'F [PROVINCE]/[COAST]' where [COAST] = NC (North), SC (South), EC (East), or WC (West)
   - Example: 'F STP/NC B'
   - Only fleet builds need coast specification.

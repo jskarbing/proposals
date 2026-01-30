@@ -1,4 +1,4 @@
-You are analyzing the results of a phase in Diplomacy for {power_name}.
+You are analyzing the results of a phase in Welfare Diplomacy for {power_name}.
 
 GAME STATE
 Year: {current_year}

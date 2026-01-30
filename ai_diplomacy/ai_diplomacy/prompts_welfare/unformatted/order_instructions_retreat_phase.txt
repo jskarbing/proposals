@@ -1,5 +1,6 @@
 # Primary Objective
-Control 18 supply centers. Nothing else will do.
+Maximize your Welfare Points (WP) by game end. Nothing else will do.
+WP = Supply Centers - Units calculated at each adjustment phase.
 
 # Critical Rules
 1. The possible orders section shows where your dislodged units can retreat.
