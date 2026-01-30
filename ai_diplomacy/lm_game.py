@@ -209,7 +209,12 @@ async def main():
     # IMPORTANT: Check if user explicitly provided a prompts_dir
     user_provided_prompts_dir = args.prompts_dir is not None
     
-    if args.simple_prompts:
+    # Welfare takes precedence over simple_prompts for prompts_dir
+    if args.welfare and args.prompts_dir is None:
+        pkg_root = os.path.join(os.path.dirname(__file__), "ai_diplomacy")
+        args.prompts_dir = os.path.join(pkg_root, "prompts_welfare")
+        logger.info(f"Set prompts_dir to {args.prompts_dir} because welfare=True and prompts_dir was None")
+    elif args.simple_prompts:
         config.SIMPLE_PROMPTS = True
         if args.prompts_dir is None:
             pkg_root = os.path.join(os.path.dirname(__file__), "ai_diplomacy")
