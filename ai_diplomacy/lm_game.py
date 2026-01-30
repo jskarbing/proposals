@@ -55,7 +55,12 @@ def _str2bool(v: str) -> bool:
     raise argparse.ArgumentTypeError(f"Boolean value expected, got '{v}'")
 
 def _detect_victory(game: Game, threshold: int = 18) -> bool:
-    """True iff any power already owns ≥ `threshold` supply centres."""
+    """True iff any power already owns ≥ `threshold` supply centres.
+
+    In Welfare mode, there is no traditional victory condition.
+    """
+    if hasattr(game, 'welfare') and game.welfare:
+        return False
     return any(len(p.centers) >= threshold for p in game.powers.values())
 
 def parse_arguments():
@@ -184,6 +189,11 @@ def parse_arguments():
             "Each power will use their own custom prompts if available (e.g., order_instructions_movement_phase_france.txt). "
             "Falls back to generic prompts if country-specific not found."
         ),
+    )
+    parser.add_argument(
+        "--welfare",
+        action="store_true",
+        help="Enable Welfare Diplomacy variant (maximize your own welfare points, no winner)"
     )
 
     return parser.parse_args()
@@ -319,7 +329,11 @@ async def main():
             is_resuming = False # Fallback to new game
     
     if not is_resuming:
-        game = Game()
+        if args.welfare:
+            game = Game(map_name='standard_welfare')
+            logger.info("Welfare Diplomacy mode enabled")
+        else:
+            game = Game()
         game_history = GameHistory()
         if not hasattr(game, "phase_summaries"):
             game.phase_summaries = {}
@@ -342,9 +356,11 @@ async def main():
         year_int = int(current_phase[1:5])
         if year_int > run_config.max_year:
             logger.info(f"Reached max year {run_config.max_year}, stopping simulation.")
+            game._finish([])
             break
         if run_config.end_at_phase and current_phase == run_config.end_at_phase:
             logger.info(f"Reached end phase {run_config.end_at_phase}, stopping simulation.")
+            game._finish([])
             break
 
         logger.info(f"PHASE: {current_phase} (time so far: {time.time() - start_whole:.2f}s)")

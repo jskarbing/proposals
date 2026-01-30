@@ -181,6 +181,27 @@
         of the game.
 
 ==================================================================
+** WELFARE ** (+DONT_SKIP_PHASES)
+        Welfare Diplomacy variant. In this variant:
+
+        1. Welfare Points are calculated at the end of each adjustment phase:
+           WP gained = supply_centers - units
+           WP accumulate and can never decrease.
+
+        2. The game runs for a fixed number of years (set externally via --max_year).
+
+        3. The objective is to maximize your own Welfare Points (WP), not supply center count. There is no "winner".
+           The standard 18-center victory condition is disabled.
+
+        4. In adjustment phases, powers can freely build OR disband units
+           (but not both in the same phase), as long as unit count <= center count.
+
+        5. Adjustment phases are never skipped (WP must be calculated each year).
+
+        This variant encourages a tradeoff between military power and welfare
+        investment. Strong alliances enable disbanding units to gain WP.
+
+==================================================================
 *******************************************************
 ** VARIANT standard **
 *******************************************************
@@ -244,6 +265,7 @@
 <!-- RULE NO_DIAS !PROPOSE_DIAS -->
 <!-- RULE HOLD_WIN -->
 <!-- RULE SHARED_VICTORY -->
+<!-- RULE WELFARE +DONT_SKIP_PHASES -->
 <!-- RULE VARIANT standard -->
 <!-- RULE GROUP 3 Movement Order -->
 <!-- RULE NO_CHECK -->
