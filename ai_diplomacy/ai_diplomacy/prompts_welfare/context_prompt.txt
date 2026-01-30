@@ -1,6 +1,6 @@
 Your Power: {power_name}
 Current Phase: {current_phase}
-Game Ends After: {max_year}
+Game Ends After: {max_year} ({years_remaining} years remaining)
 
 # Your Power's Home Centers
 {home_centers}
@@ -22,6 +22,9 @@ Unit Locations:
 
 Supply Centers Held:
 {all_supply_centers}
+
+# Welfare Status
+{welfare_status}
 
 Possible Orders For {current_phase}
 {possible_orders}

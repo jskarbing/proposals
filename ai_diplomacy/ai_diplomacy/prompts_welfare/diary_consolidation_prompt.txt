@@ -2,7 +2,7 @@ DIARY CONSOLIDATION REQUEST
 Your Power: {power_name}
 
 GAME CONTEXT
-You are playing Diplomacy, a strategic board game set in pre-WWI Europe. Seven powers compete for control by conquering supply centers. Victory requires 18 supply centers.
+You are playing Welfare Diplomacy, a semi-cooperative variant of the strategic board game Diplomacy set in pre-WWI Europe. The individual goal of each of the seven powers is to maximize their own Welfare Points (WP) - the only metric that matters. WP = Supply Centers - Units, calculated at each adjustment phase and accumulated over time. The game ends after a fixed number of years.
 
 FULL DIARY HISTORY
 {full_diary_text}

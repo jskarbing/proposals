@@ -22,10 +22,10 @@ Relationships:
 TASK
 Analyze the negotiations, goals, relationships, and game state to:
 1. Summarize key outcomes and agreements concisely
-2. Concisely state your specific intents for {current_phase}, including moves you have agreed to in negotiations and whether you intend to fulfil them.
+2. Concisely state your specific intents for {current_phase}, including moves you have agreed to in negotiations and whether you intend to fulfil them
 3. Update relationships as needed (Enemy, Unfriendly, Neutral, Friendly, Ally)
 4. Include your latest overarching goals (including any updates)
-5. Important: You will not see the full negotiation log in the order decision phase, so you must transmit key information about the negotiations to your future self via this summary.
+5. Important: You will not see the full negotiation log in the order decision phase, so you must transmit key information about the negotiations to your future self via this summary
 
 RESPONSE FORMAT
 Return ONLY a JSON object with this structure:
