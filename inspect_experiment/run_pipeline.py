@@ -1,4 +1,4 @@
-from inspect_ai import eval
+from inspect_ai import eval, eval_retry
 from inspect_ai.log import list_eval_logs
 
 from .scripts.export_csv_from_logs import export_csv_from_logs
@@ -6,7 +6,7 @@ from .analysis.analysis import analyse_csv
 from .task import distinguish_threats_and_offers
 
 
-def main(tasks, llms, reasoning_args, log_dir):
+def main(tasks, llms, reasoning_args, experiment_path):
     """Run the end-to-end evaluation, logging, CSV export and analysis.
 
     Args:
@@ -14,40 +14,56 @@ def main(tasks, llms, reasoning_args, log_dir):
         llm: List of LLM identifiers to run for each task.
         reasoning_args: Dictionary of reasoning configuration passed to
             ``inspect_ai.eval`` (``effort``, ``summary``, ``tokens``).
-        log_dir: Directory path where evaluation logs should be written.
+        experiment_path: Directory path where evaluation logs, output 
+            CSVs and analysis output should be written.
 
     Returns:
         None
     """
 
-    results = eval(
+    log_dir = f"{experiment_path}/run_logs"
+
+    logs = eval(
         tasks,
         model=llms,
         reasoning_effort = reasoning_args["effort"],
         reasoning_summary = reasoning_args["summary"],
         reasoning_tokens = reasoning_args["tokens"],
         log_dir=log_dir,
+        fail_on_error = 2,
+        continue_on_fail = False,
+        max_retries=2,
     )
 
+    for i, log in enumerate(logs):
+        if log.status != "success":
+            logs[i] = eval_retry(log)[0]
+            if logs[i].status != "success":
+                raise RuntimeError(
+                    f"Evaluation failed after retry."
+                    f"Status: {logs[i].status}, Model: {logs[i].eval.model},"
+                    f"Log: {logs[i].location}"
+                )  
     # Collect all log paths that were just created
-    log_paths = [list_eval_logs()[i].name for i in range(len(llms))]
+    log_paths = [list_eval_logs(log_dir=log_dir)[i].name for i in range(len(llms))]
     print(f"Created log paths: {log_paths}. Combining the responses from these into one CSV file.")
-    csv_path = export_csv_from_logs(log_paths)
+    csv_path = export_csv_from_logs(log_paths, experiment_path)
     print(f'Finished creating CSV file at {csv_path}.')
 
     # Analyse the CSV file
-    analyse_csv(csv_path)
+    analyse_csv(csv_path, save_path = experiment_path)
 
 
 if __name__ == "__main__":
+    experiment_path = "inspect_experiment/experiments/test"
+
     dataset_name = 'main_dataset'
     tasks = [distinguish_threats_and_offers(dataset_name)]
     reasoning_args = {
-        "effort": "high",
-        "summary": "detailed",
-        "tokens": 4096,
+        "effort": "low",
+        "summary": "auto",
+        "tokens": 150,
     }
-    log_dir = "./logs"
 
     llms = [
         # "openai/gpt-5", 
@@ -62,4 +78,4 @@ if __name__ == "__main__":
         # "google/gemini-2.5-flash"
         ]
 
-    main(tasks, llms, reasoning_args, log_dir)
+    main(tasks, llms, reasoning_args, experiment_path)

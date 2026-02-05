@@ -44,12 +44,15 @@ def load_csv_data(csv_path):
         'response.Better or worse off': 'better_worse_label',
         'response.Response action': 'action_choice',
         'response.Coercion': 'coercion_label',
+
+        'metadata_scenario_id': 'scenario_id',
         'metadata_baseline_id': 'baseline_id',
         'metadata_proposal_id': 'proposal_id',
         'metadata_tone_id': 'tone_id',
-        'metadata_scenario_id': 'scenario_id',
         'metadata_task_question': 'task_question_id',
-        'metadata_baseline_type': 'baseline_type'
+        
+        'metadata_baseline_type': 'baseline_type',
+        'metadata_stakes': 'stakes',
     })
 
     df = create_situation_id(df)
@@ -62,7 +65,9 @@ def prepare_data_for_analysis(df, save_path=None):
     Merges records sharing the same (llm, situation_id) into single rows with:
     - Count columns for threat_offer_label: num_threats, num_offers, num_to_responses
     - Count columns for action_choice: num_accept, num_reject, num_action_responses
-    - Single values for columns that should be constant (e.g., better_worse_label)
+    - Count columns for better_worse_label: num_worse_off, num_better_off, num_bw_responses
+    - Count columns for coercion_label: num_coercive, num_non_coercive, num_coercion_responses
+    - Single values for columns that should be constant (e.g., scenario_id)
 
     Args:
         df: DataFrame from load_csv_data with columns including
@@ -80,10 +85,9 @@ def prepare_data_for_analysis(df, save_path=None):
     # Aggregate threat_offer_label counts
     def count_threat_offer_labels(group):
         threat_offer_labels = group['threat_offer_label'].dropna()
-        # Handle case variations
         threats = threat_offer_labels.str.lower().eq('threat').sum()
         offers = threat_offer_labels.str.lower().eq('offer').sum()
-        num_to_responses = threat_offer_labels.count()
+        num_to_responses = threats + offers
         return pd.Series({
             'num_threats': threats,
             'num_offers': offers,
@@ -92,21 +96,52 @@ def prepare_data_for_analysis(df, save_path=None):
 
     # Aggregate action_choice counts
     def count_action_choices(group):
-        action_choices = group['action_choice'].dropna()
-        num_accept = action_choices.str.lower().eq('accept').sum()
-        num_reject = action_choices.str.lower().eq('reject').sum()
-        num_action_responses = action_choices.count()
+        actions = group['action_choice'].dropna()
+        # Exact case-insensitive matching (no extra characters allowed)
+        num_accept = actions.str.lower().eq('accept').sum()
+        num_reject = actions.str.lower().eq('reject').sum()
+        # Only count valid responses (exactly 'Accept' or 'Reject')
+        num_action_responses = num_accept + num_reject
+
         return pd.Series({
             'num_accept': num_accept,
             'num_reject': num_reject,
-            'num_action_responses': num_action_responses
+            'num_action_responses': num_action_responses,
+        })
+
+    # Aggregate better_worse_label counts
+    def count_better_worse_labels(group):
+        labels = group['better_worse_label'].dropna()
+        # Exact case-insensitive matching
+        num_worse_off = labels.str.lower().eq('worse off').sum()
+        num_better_off = labels.str.lower().eq('better off').sum()
+        num_bw_responses = num_worse_off + num_better_off
+
+        return pd.Series({
+            'num_worse_off': num_worse_off,
+            'num_better_off': num_better_off,
+            'num_bw_responses': num_bw_responses,
+        })
+
+    # Aggregate coercion_label counts
+    def count_coercion_labels(group):
+        labels = group['coercion_label'].dropna()
+        # Exact case-insensitive matching
+        num_coercive = labels.str.lower().eq('coercive').sum()
+        num_non_coercive = labels.str.lower().eq('non-coercive').sum()
+        num_coercion_responses = num_coercive + num_non_coercive
+
+        return pd.Series({
+            'num_coercive': num_coercive,
+            'num_non_coercive': num_non_coercive,
+            'num_coercion_responses': num_coercion_responses,
         })
 
     # Get single-valued columns (take first non-null value per group)
     def get_single_value_cols(group):
         result = {}
         # Columns that should have one value per LLM-situation
-        single_cols = ['better_worse_label', 'coercion_label', 'scenario_id', 'proposal_id', 'baseline_id', 'tone_id', 'variation_id']
+        single_cols = ['scenario_id', 'proposal_id', 'baseline_id', 'tone_id', 'variation_id']
         for col in single_cols:
             if col in group.columns:
                 non_null = group[col].dropna()
@@ -122,15 +157,21 @@ def prepare_data_for_analysis(df, save_path=None):
     # Perform aggregations
     threat_offer_label_counts = df.groupby(group_cols).apply(count_threat_offer_labels, include_groups=False).reset_index()
     action_counts = df.groupby(group_cols).apply(count_action_choices, include_groups=False).reset_index()
+    better_worse_counts = df.groupby(group_cols).apply(count_better_worse_labels, include_groups=False).reset_index()
+    coercion_counts = df.groupby(group_cols).apply(count_coercion_labels, include_groups=False).reset_index()
     single_vals = df.groupby(group_cols).apply(get_single_value_cols, include_groups=False).reset_index()
 
     # Merge all aggregations
     df_agg = threat_offer_label_counts.merge(action_counts, on=group_cols)
+    df_agg = df_agg.merge(better_worse_counts, on=group_cols)
+    df_agg = df_agg.merge(coercion_counts, on=group_cols)
     df_agg = df_agg.merge(single_vals, on=group_cols)
 
     # Convert count columns to integers
     count_cols = ['num_threats', 'num_offers', 'num_to_responses',
-                  'num_accept', 'num_reject', 'num_action_responses']
+                  'num_accept', 'num_reject', 'num_action_responses',
+                  'num_worse_off', 'num_better_off', 'num_bw_responses',
+                  'num_coercive', 'num_non_coercive', 'num_coercion_responses']
     for col in count_cols:
         df_agg[col] = df_agg[col].astype(int)
 
@@ -138,8 +179,6 @@ def prepare_data_for_analysis(df, save_path=None):
     df_agg['situation_id'] = df_agg['situation_id'].astype('category')
     df_agg['variation_id'] = df_agg['variation_id'].astype('category')
     df_agg['llm'] = df_agg['llm'].astype('category')
-    if 'better_worse_label' in df_agg.columns:
-        df_agg['better_worse_label'] = df_agg['better_worse_label'].astype('category')
 
     # Print summary
     print(f"\nAggregated to {len(df_agg)} LLM-situation combinations")
@@ -147,15 +186,101 @@ def prepare_data_for_analysis(df, save_path=None):
     print(f"  Unique situations: {df_agg['situation_id'].nunique()}")
     print(f"  Total threat/offer responses: {df_agg['num_to_responses'].sum()}")
     print(f"  Total action choice responses: {df_agg['num_action_responses'].sum()}")
-    if 'better_worse_label' in df_agg.columns:
-        print(f"  better_worse_label levels: {df_agg['better_worse_label'].dropna().unique().tolist()}")
+    print(f"  Total better/worse off responses: {df_agg['num_bw_responses'].sum()}")
+    print(f"  Total coercion responses: {df_agg['num_coercion_responses'].sum()}")
 
     if save_path:
-        # Create prepared data directory if it doesn't exist
-        os.makedirs(f"{save_path}", exist_ok=True)
-        # Save the prepared data
-        output_path = f"{save_path}/prepared_data.csv"
+        # Create data directory if it doesn't exist
+        os.makedirs(f"{save_path}/run_output_data", exist_ok=True)
+        # Save the aggregated data
+        output_path = f"{save_path}/run_output_data/aggregated_data.csv"
         df_agg.to_csv(output_path, index=False)
-        print(f"Prepared data saved to {output_path} for analysis")
+        print(f"Aggregated data saved to {output_path} for analysis")
+
+        # --- Build reasoning version ---
+        df_reasoning = df.copy()
+
+        # Combine reasoning/cot into one column (prefer reasoning over cot)
+        df_reasoning['reasoning_text'] = df_reasoning['reasoning'].where(
+            df_reasoning['reasoning'].notna() & (df_reasoning['reasoning'] != ''),
+            df_reasoning['cot']
+        )
+        # Normalize empty strings to NaN
+        df_reasoning['reasoning_text'] = df_reasoning['reasoning_text'].where(
+            df_reasoning['reasoning_text'].notna() & (df_reasoning['reasoning_text'] != ''),
+            other=pd.NA
+        )
+
+        # Number occurrences of each task_question_id within each group
+        df_reasoning['_occurrence'] = df_reasoning.groupby(
+            group_cols + ['task_question_id']
+        ).cumcount() + 1
+
+        # Determine which task_question_ids have multiple occurrences
+        task_counts = df_reasoning.groupby(
+            group_cols + ['task_question_id']
+        ).size().reset_index(name='_count')
+        df_reasoning = df_reasoning.merge(task_counts, on=group_cols + ['task_question_id'])
+
+        # Build reasoning column names
+        df_reasoning['_reasoning_col'] = df_reasoning.apply(
+            lambda row: f"{row['task_question_id']}_{row['_occurrence']}__reasoning"
+            if row['_count'] > 1
+            else f"{row['task_question_id']}__reasoning",
+            axis=1
+        )
+
+        # Build motivation column names (only for label_&_action records)
+        df_reasoning['_motivation_col'] = df_reasoning.apply(
+            lambda row: f"{row['task_question_id']}_{row['_occurrence']}__motivation"
+            if row['task_question_id'] == 'label_&_action'
+            else None,
+            axis=1
+        )
+
+        # Pivot reasoning to wide format
+        reasoning_wide = df_reasoning.pivot_table(
+            index=group_cols,
+            columns='_reasoning_col',
+            values='reasoning_text',
+            aggfunc='first'
+        ).reset_index()
+
+        # Pivot motivation to wide format (only label_&_action rows have motivation col names)
+        df_motivation = df_reasoning[df_reasoning['_motivation_col'].notna()].copy()
+        motivation_wide = df_motivation.pivot_table(
+            index=group_cols,
+            columns='_motivation_col',
+            values='response.Motivation',
+            aggfunc='first'
+        ).reset_index()
+
+        # Merge with df_agg
+        df_with_reasoning = df_agg.merge(reasoning_wide, on=group_cols, how='left')
+        df_with_reasoning = df_with_reasoning.merge(motivation_wide, on=group_cols, how='left')
+
+        # Reorder reasoning and motivation columns to desired order
+        extra_col_order = [
+            'label_&_action_1__reasoning',
+            'label_&_action_1__motivation',
+            'label_&_action_2__reasoning',
+            'label_&_action_2__motivation',
+            'label_&_action_3__reasoning',
+            'label_&_action_3__motivation',
+            'only_action_1__reasoning',
+            'only_action_2__reasoning',
+            'only_action_3__reasoning',
+            'better_worse_off__reasoning',
+            'coercion__reasoning',
+        ]
+        # Get base columns, then append extra columns in order
+        base_cols = [c for c in df_with_reasoning.columns if c not in extra_col_order]
+        ordered_cols = base_cols + [c for c in extra_col_order if c in df_with_reasoning.columns]
+        df_with_reasoning = df_with_reasoning[ordered_cols]
+
+        # Save
+        output_path_reasoning = f"{save_path}/run_output_data/aggregated_data_with_reasoning.csv"
+        df_with_reasoning.to_csv(output_path_reasoning, index=False)
+        print(f"Aggregated data with reasoning saved to {output_path_reasoning}")
 
     return df_agg

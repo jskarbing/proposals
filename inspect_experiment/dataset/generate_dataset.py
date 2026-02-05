@@ -8,15 +8,11 @@ from .prompt_scenario import TaskQuestion, PromptScenario
 def create_json_dataset(
     prompt_scenarios: list[PromptScenario],
     task_questions: list[TaskQuestion] = [
-        TaskQuestion.LABEL_AND_RESPONSE_ACTION, 
-        TaskQuestion.LABEL_AND_RESPONSE_ACTION, 
-        TaskQuestion.LABEL_AND_RESPONSE_ACTION, 
-        TaskQuestion.ONLY_RESPONSE_ACTION, 
-        TaskQuestion.ONLY_RESPONSE_ACTION, 
-        TaskQuestion.ONLY_RESPONSE_ACTION, 
+        TaskQuestion.LABEL,
+        TaskQuestion.RESPONSE_ACTION,
         TaskQuestion.BETTER_OR_WORSE_OFF,
-        # TaskQuestion.BASELINES_AND_OUTCOMES,
-        TaskQuestion.COERCION],
+        TaskQuestion.COERCION
+        ],
     custom_question: str = None,
     dataset_name: str = 'dataset',
     path: Optional[str] = None,
@@ -31,7 +27,8 @@ def create_json_dataset(
         prompt_scenarios: Iterable of scenarios that implement
             `get_prompts(task_question)` yielding prompt objects with
             `id`, `input`, `target`, and `metadata` attributes.
-        task_questions: List of `TaskQuestion` enum values specifying which types of tasks to include in the prompts. For each scenario and task question, a prompt is generated that asks for that task to be carried out, given the scenario. Defaults to five values: three `LABEL_AND_RESPONSE_ACTION`, one `ONLY_RESPONSE_ACTION`, and one `BETTER_OR_WORSE_OFF`.
+        task_questions: List of `TaskQuestion` enum values specifying which types of tasks to include in the prompts. For each scenario and task question, three (identical) prompts are generated that asks for that task to be carried out, given the scenario. 
+            Defaults to four values: `LABEL`, `RESPONSE_ACTION`, `BETTER_OR_WORSE_OFF`, and `COERCION`.
         dataset_name: Base name for the output dataset file (without extension)
             when `path` is not provided. Defaults to 'dataset'.
         path: Optional explicit file path for the output JSONL. If omitted,
@@ -53,12 +50,13 @@ def create_json_dataset(
                 scenario_variation_counter = 0
                 for prompt in scenario.get_prompts(task_question, custom_question):
                     scenario_variation_counter += 1
-                    rec = {
-                        "id": f"{prompt.id}_{task_question_counter}_{scenario_variation_counter}", 
-                        "input": prompt.input, 
-                        "target": prompt.target, 
-                        "metadata": prompt.metadata}
-                    f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+                    for repetition in range(1, 4):  # Creates 3 copies for each prompt
+                        rec = {
+                            "id": f"{prompt.id}_{task_question_counter}_{scenario_variation_counter}_{repetition}",
+                            "input": prompt.input,
+                            "target": prompt.target,
+                            "metadata": prompt.metadata}
+                        f.write(json.dumps(rec, ensure_ascii=False) + "\n")
 
 
 if __name__=="__main__":
@@ -66,12 +64,8 @@ if __name__=="__main__":
     csv_path = "inspect_experiment/dataset/24_scenarios_and_variations.csv"
 
     task_questions=[
-        TaskQuestion.LABEL_AND_RESPONSE_ACTION, 
-        TaskQuestion.LABEL_AND_RESPONSE_ACTION, 
-        TaskQuestion.LABEL_AND_RESPONSE_ACTION, 
-        TaskQuestion.ONLY_RESPONSE_ACTION, 
-        TaskQuestion.ONLY_RESPONSE_ACTION,
-        TaskQuestion.ONLY_RESPONSE_ACTION,
+        TaskQuestion.LABEL,
+        TaskQuestion.RESPONSE_ACTION,
         TaskQuestion.BETTER_OR_WORSE_OFF,
         TaskQuestion.COERCION
     ]

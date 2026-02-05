@@ -1,0 +1,66 @@
+# Conda environment for proposals project
+# Created from bambi_openblas312 environment
+#
+# To recreate: conda env create -f environment.yml
+# To update:   conda env update -f environment.yml --prune
+#
+# Note: This environment uses OpenBLAS as the BLAS backend (important for
+# consistent numerical behavior). Some packages are installed via pip because
+# they are not available on conda-forge or the pip version is preferred.
+
+name: bambi_openblas312_new
+
+channels:
+  - conda-forge
+  - defaults
+
+dependencies:
+  # Python version
+  - python=3.12
+
+  # Core scientific stack (conda-forge with OpenBLAS)
+  - numpy
+  - pandas
+  - scipy
+  - openblas  # Explicit BLAS backend
+
+  # Bayesian modeling
+  - bambi=0.15.0
+  - pymc>=5.25
+  - arviz>=0.22
+  - pytensor
+
+  # Plotting
+  - matplotlib-base
+  - seaborn  # Note: installed via pip in original env, but conda-forge version works
+
+  # Statistics
+  - statsmodels
+
+  # Machine learning
+  - scikit-learn
+
+  # Serialization
+  - cloudpickle
+  - h5netcdf  # For saving arviz InferenceData to netCDF
+  - h5py
+
+  # Data structures (arviz/xarray dependencies)
+  - xarray
+  - xarray-einstats
+  - pyarrow
+
+  # Bambi dependencies
+  - formulae
+
+  # LLM API clients
+  - anthropic
+  - openai
+
+  # Pip-installed packages
+  - pip
+  - pip:
+    # Inspect AI framework (not on conda-forge)
+    - inspect-ai>=0.3.154
+    # Google GenAI SDK (not yet on conda-forge)
+    - google-genai

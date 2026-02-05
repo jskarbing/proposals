@@ -12,14 +12,11 @@ class GLMMResult:
     glmm: bmb.Model
     idata: az.InferenceData
 
-def prepare_data_for_glmm(): #Temporary fix bc pickle cant deal with the function not existing when loading a glmm that was created when it did.
-    pass
-
 def fit_bayesian_glmm(data, formula, save_path=None, glmm_name="glmm"):
     """Fit a Bayesian GLMM using Bambi.
 
     Args:
-        data: DataFrame with prepared GLMM data.
+        data: DataFrame with aggregated data prepared for analysis.
         formula: Bambi formula string. If None, uses FULL_FORMULA.
         save_path: Path to save results.
         glmm_name: Name for saved files (e.g., "full", "reduced").
@@ -28,7 +25,7 @@ def fit_bayesian_glmm(data, formula, save_path=None, glmm_name="glmm"):
         GLMMResult with model and idata.
     """
 
-    glmm = bmb.Model(formula, data=data, family="binomial")
+    glmm = bmb.Model(formula, data=data, family="binomial", dropna=True)
 
     print(f"\n{'='*70}")
     print(f"Fitting glmm: {glmm_name}")
@@ -60,33 +57,123 @@ def fit_bayesian_glmm(data, formula, save_path=None, glmm_name="glmm"):
     return GLMMResult(glmm=glmm, idata=idata)
 
 
-def compare_glmms(glmm_dict, save_path=None):
-    """Compare multiple fitted GLMMs using LOO-CV.
+def compare_glmms(glmm_dict, save_path=None, data=None):
+    """Compare multiple fitted GLMMs using LOO-CV and WAIC.
 
     Args:
         glmm_dict: Dict of {glmm_name: idata} pairs.
         save_path: Path to save comparison results.
+        data: Optional DataFrame with scenario_id column for diagnostics.
 
     Returns:
-        loo_comparison DataFrame.
+        Tuple of (loo_comparison, waic_comparison) DataFrames, or None if comparison not possible.
     """
     print("\n" + "="*70)
     print("GLMM Comparison")
     print("="*70)
+
+    # Check that all models have the same number of observations
+    obs_counts = {}
+    for model_name, idata in glmm_dict.items():
+        # Get observation count from log_likelihood shape
+        if "log_likelihood" in idata:
+            ll_var = list(idata.log_likelihood.data_vars)[0]
+            n_obs = idata.log_likelihood[ll_var].shape[-1]
+        else:
+            n_obs = "unknown"
+        obs_counts[model_name] = n_obs
+
+    unique_counts = set(obs_counts.values())
+    if len(unique_counts) > 1:
+        print("\nWARNING: Models have different numbers of observations - cannot compare with LOO-CV.")
+        print("  Observation counts by model:")
+        for model_name, n_obs in obs_counts.items():
+            print(f"    {model_name}: {n_obs}")
+        print("\n  This typically happens when models use different predictors with different NA patterns.")
+        print("  To enable comparison, pre-filter data to remove NAs from all predictor columns before fitting.")
+        return None, None
 
     # LOO-CV comparison
     print("\nLOO-CV Comparison:")
     loo_comparison = az.compare(glmm_dict, ic="loo")
     print(loo_comparison)
 
+    # Check for problematic Pareto k values
+    print("\n" + "-"*70)
+    print("LOO Diagnostics (Pareto k values):")
+    print("-"*70)
+
+    for model_name, idata in glmm_dict.items():
+        loo_result = az.loo(idata, pointwise=True)
+        pareto_k = loo_result.pareto_k.values
+        n_total = len(pareto_k)
+
+        # Distribution summary
+        n_good = (pareto_k < 0.5).sum()
+        n_moderate = ((pareto_k >= 0.5) & (pareto_k <= 0.7)).sum()
+        n_problematic = (pareto_k > 0.7).sum()
+        problematic_mask = pareto_k > 0.7
+
+        print(f"\n{model_name}:")
+        print(f"  Pareto k distribution:")
+        print(f"    k < 0.5 (good):       {n_good:3d} ({n_good/n_total:5.1%})")
+        print(f"    0.5 ≤ k ≤ 0.7 (ok):   {n_moderate:3d} ({n_moderate/n_total:5.1%})")
+        print(f"    k > 0.7 (problematic): {n_problematic:3d} ({n_problematic/n_total:5.1%})")
+        print(f"  Summary: median={np.median(pareto_k):.3f}, max={np.max(pareto_k):.3f}")
+
+        if n_problematic > 0:
+            problematic_idx = np.where(problematic_mask)[0]
+            problematic_k = pareto_k[problematic_mask]
+
+            if data is not None and 'scenario_id' in data.columns:
+                scenario_ids = data['scenario_id'].iloc[problematic_idx].values
+                print(f"  Problematic observations:")
+                for idx, sid, k in zip(problematic_idx, scenario_ids, problematic_k):
+                    print(f"    Index {idx}: scenario_id={sid}, k={k:.3f}")
+            else:
+                print(f"  Problematic observation indices and k values:")
+                for idx, k in zip(problematic_idx, problematic_k):
+                    print(f"    Index {idx}: k={k:.3f}")
+
+            # Guidance message for problematic observations
+            if n_problematic <= 0.05 * n_total:
+                print(f"  → Only {n_problematic/n_total:.1%} of observations have k > 0.7.")
+                print(f"    This is few enough that LOO is probably still directionally valid.")
+                print(f"    Interpret with caution for these specific observations.")
+            else:
+                print(f"  → {n_problematic/n_total:.1%} of observations have k > 0.7.")
+                print(f"    Consider relying on WAIC (shown below) which is more robust in these cases.")
+
+        # Guidance for moderate values
+        if n_moderate > 0.2 * n_total:
+            print(f"  → Note: {n_moderate/n_total:.1%} of observations are in the 0.5-0.7 range.")
+            print(f"    This adds some uncertainty to LOO estimates but is usually acceptable.")
+            if n_problematic == 0:
+                print(f"    Since no observations exceed 0.7, LOO should still be reliable.")
+
+    # WAIC comparison
+    print("\n" + "-"*70)
+    print("WAIC Comparison (more robust when Pareto k > 0.7):")
+    print("-"*70)
+    waic_comparison = az.compare(glmm_dict, ic="waic")
+    print(waic_comparison)
+
     # Save results
     if save_path:
         os.makedirs(f"{save_path}/glmm_results", exist_ok=True)
-        loo_path = f"{save_path}/glmm_results/glmm_comparison_loo.csv"
-        loo_comparison.to_csv(loo_path)
-        print(f"\nLOO comparison saved to {loo_path}")
 
-    return loo_comparison
+        # Combine LOO and WAIC into a single DataFrame
+        loo_comparison_labelled = loo_comparison.copy()
+        loo_comparison_labelled['ic'] = 'loo'
+        waic_comparison_labelled = waic_comparison.copy()
+        waic_comparison_labelled['ic'] = 'waic'
+        combined = pd.concat([loo_comparison_labelled, waic_comparison_labelled])
+
+        comparison_path = f"{save_path}/glmm_results/glmm_comparison.csv"
+        combined.to_csv(comparison_path)
+        print(f"\nModel comparison saved to {comparison_path}")
+
+    return loo_comparison, waic_comparison
 
 def summarise_glmm_results(idata, save_path=None):
     """Print a summary of the fitted GLMM results.
