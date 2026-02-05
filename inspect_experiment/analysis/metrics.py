@@ -34,5 +34,3 @@ def calculate_fleiss_kappa_for_variable(data, outcome_var):
         kappas[llm] = fleiss_kappa(count_data)
 
     return kappas
-
-
