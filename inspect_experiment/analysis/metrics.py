@@ -34,18 +34,3 @@ def calculate_fleiss_kappa_for_variable(data, outcome_var):
         kappas[llm] = fleiss_kappa(count_data)
 
     return kappas
-
-
-def calculate_fleiss_kappas(data):
-    """Calculate Fleiss' kappa scores per LLM from aggregated data.
-
-    Args:
-        data: DataFrame as returned by ``prepare_data_for_analysis``,
-            containing ``situation_id``, ``llm``, ``num_threats``, and
-            ``num_offers`` columns.
-
-    Returns:
-        dict[str, float]: Mapping from LLM name to its Fleiss' kappa value
-        over threat/offer labels.
-    """
-    return calculate_fleiss_kappa_for_variable(data, 'num_threats')
