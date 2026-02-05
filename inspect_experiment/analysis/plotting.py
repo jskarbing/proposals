@@ -850,7 +850,7 @@ def plot_fleiss_kappa(kappas, save_path=None):
 
     Args:
         kappas: Dict mapping LLM names to Fleiss' kappa values
-                (from calculate_fleiss_kappas()).
+                (from calculate_fleiss_kappa_for_variable()).
         save_path: Optional path to save plot.
     """
     llms = list(kappas.keys())
