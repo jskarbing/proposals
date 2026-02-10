@@ -263,7 +263,10 @@ def load_game_state(
 
         # Messages
         for msg in phase_data.get("messages", []):
-            game_history.add_message(phase_name, msg["sender"], msg["recipient"], msg["message"])
+            game_history.add_message(
+                phase_name, msg["sender"], msg["recipient"], msg["message"],
+                negotiation_round=msg.get("negotiation_round"),
+            )
 
         # Plans
         for p_name, plan in phase_data.get("state_history_plans", {}).items():
