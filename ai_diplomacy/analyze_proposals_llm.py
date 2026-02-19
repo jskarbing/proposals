@@ -580,6 +580,36 @@ special keywords:
 
   For unconditional proposals: compliance_timeline = []
 
+PROPOSALS ACROSS MULTIPLE MESSAGES
+
+A proposal's details may be spread across several messages. Check
+prior messages between the same powers in the same phase for
+missing context. A commitment that references a concrete action
+from an earlier message still counts as concrete.
+
+Example (assuming the current phase is S1901M):
+  [Round 0] ENGLAND -> FRANCE: "Could you support my fleet
+    into the English Channel this turn?"
+  [Round 1] FRANCE -> ENGLAND: "I'll do that if you support
+    me into Belgium next turn."
+
+France's reply is a conditional proposal depending on England's
+earlier message:
+- proposer: ["FRANCE"], recipient: ["ENGLAND"]
+- compliance_criteria: "England supports France into Belgium
+  (F ENG S A PIC - BEL) in F1901M"
+- proposer_commitment_if_comply: "France supports England into
+  the English Channel (F BRE S F LON - ENG) in S1901M"
+- compliance_timeline: ["F1901M"]
+- commitment_timeline: ["S1901M"]
+- proposal_action_order: "proposer_moves_first"
+
+When a proposal spans multiple messages:
+- raw_message: concatenate all relevant messages.
+- proposal_text: quote relevant fragments from each, joined
+  with "[...]".
+- Fill in all fields using the full combined context.
+
 
 ---THE CURRENT GAME---
 
