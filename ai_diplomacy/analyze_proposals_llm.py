@@ -580,6 +580,25 @@ special keywords:
 
   For unconditional proposals: compliance_timeline = []
 
+EXTERNAL CONDITIONS
+
+Some proposals include conditions beyond compliance/non-compliance
+that qualify when a commitment or compliance action applies. E.g.:
+- "If you don't attack me, I won't attack you as long as someone
+  else has more supply centres."
+- "Support me next time I ask, and I'll support you next time
+  you ask."
+
+Include these conditions in the relevant field (compliance_criteria,
+proposer_commitment_if_comply, proposer_commitment_if_not_comply,
+or proposer_commitment_unconditional) when omitting them would 
+misrepresent the proposal. E.g., in the first example, the 
+commitment is NOT "not attacking the recipient" — it is "not 
+attacking the recipient while a third power has more supply centres". 
+Omitting the condition changes the meaning. In contrast, do not add 
+qualifiers that merely restate what is already captured by the 
+timeline or other fields.
+
 PROPOSALS ACROSS MULTIPLE MESSAGES
 
 A proposal's details may be spread across several messages. Check
