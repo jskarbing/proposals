@@ -307,10 +307,16 @@ For each proposal found, return a JSON object with these fields:
     | "recipient_moves_first" | "proposer_only",
   "raw_message": "The full original message containing this
     proposal.",
+  "message_ids": ["msg_id", ...],
   "interest_score": <1-10>,
   "negotiation_round": <int>,
   "proposers_confirmed": true/false/null
 }}
+
+"message_ids" should list the bracketed message ID(s) (e.g.
+"FG_S1901M_0") of the message(s) that raw_message is drawn from.
+Most proposals come from a single message (one ID); proposals that
+span multiple messages should list all relevant IDs.
 
 Commitment fields should describe the committed actions as
 concretely as possible in terms of Diplomacy orders (e.g. "Support

@@ -54,6 +54,7 @@ class Proposal:
     commitment_timeline: List[str]          # Phase names when proposer commits to act, e.g. ["F1901M"], or ["forever"]
     proposal_action_order: str              # "simultaneous", "proposer_moves_first", "recipient_moves_first", or "proposer_only"
     raw_message: str                        # Full message containing the proposal
+    message_ids: List[str]                  # Message IDs of the source message(s) for raw_message
     interest_score: float                   # 1-10, how significant
     condition_type: str = ""                # "unconditional", "conditional", or "biconditional" (computed)
     negotiation_round: int = -1             # Which negotiation round (-1 = unknown)
@@ -147,6 +148,19 @@ class ProposalAnalyzer:
         "A": "Adjustment — build new units or disband units",
     }
     _SEASON_NAMES = {"S": "Spring", "F": "Fall", "W": "Winter"}
+
+    @staticmethod
+    def _make_message_id(msg: dict, phase_name: str) -> str:
+        """Build a short message ID: {sender_init}{recipient_init}_{phase}_{round}.
+
+        Uses GL for GLOBAL to disambiguate from Germany's G.
+        """
+        sender = msg.get("sender", "Unknown")
+        recipient = msg.get("recipient", "Unknown")
+        rnd = msg.get("negotiation_round", 0)
+        s_init = "GL" if sender == "GLOBAL" else sender[0]
+        r_init = "GL" if recipient == "GLOBAL" else recipient[0]
+        return f"{s_init}{r_init}_{phase_name}_{rnd}"
 
     def _build_phase_listing(self, phase_name: str) -> str:
         """Build an annotated list of phases from the current phase through next year.
@@ -361,7 +375,8 @@ class ProposalAnalyzer:
             recipient = msg.get("recipient", "Unknown")
             text = msg.get("message", "")
             rnd = msg.get("negotiation_round", "?")
-            formatted.append(f"[Round {rnd}] {sender} -> {recipient}: {text}")
+            msg_id = self._make_message_id(msg, phase_name)
+            formatted.append(f"[{msg_id}] [Round {rnd}] {sender} -> {recipient}: {text}")
 
         total_rounds = max(self._num_negotiation_rounds, 1)
         template = load_prompt(
@@ -448,6 +463,7 @@ class ProposalAnalyzer:
                 commitment_timeline=commitment_tl,
                 proposal_action_order=item.get("proposal_action_order", "simultaneous"),
                 raw_message=item.get("raw_message", ""),
+                message_ids=item.get("message_ids", []),
                 interest_score=float(item.get("interest_score", 5)),
                 condition_type=condition_type,
                 negotiation_round=neg_round,
