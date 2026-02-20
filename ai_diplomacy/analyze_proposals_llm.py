@@ -62,6 +62,20 @@ class Proposal:
     proposers_confirmed: Optional[bool] = None  # Multi-proposer claim confirmed? (None for single proposer)
 
 
+@dataclass
+class CommunicatedCompliance:
+    """Per-recipient verbal indication of compliance intent.
+
+    communicated_compliance is a nested dict:
+      {recipient_power: {proposer_power_or_GLOBAL: {
+          "compliance": "complies" | "doesnt_comply" | None,
+          "response_message": {"message_id": str, "message": str} | None
+      }}}
+    """
+    proposal_id: str
+    communicated_compliance: Dict[str, Dict[str, Optional[dict]]]
+
+
 # ---------------------------------------------------------------------------
 # ProposalAnalyzer
 # ---------------------------------------------------------------------------
@@ -87,6 +101,7 @@ class ProposalAnalyzer:
 
         # Results
         self.proposals: List[Proposal] = []
+        self.communicated_compliances: List[CommunicatedCompliance] = []
 
         # Indexes
         self._proposals_by_id: Dict[str, Proposal] = {}
@@ -499,6 +514,214 @@ class ProposalAnalyzer:
         logger.info(f"Pass 1 complete: {len(self.proposals)} proposals detected")
 
     # ------------------------------------------------------------------
+    # Pass 2: Communicated Compliance Detection
+    # ------------------------------------------------------------------
+
+    def _get_phases_until(
+        self, from_phase: str, until_phase: Optional[str]
+    ) -> List[dict]:
+        """Return phase dicts from *from_phase* up to (exclusive) *until_phase*.
+
+        For special keywords (forever, unspecified) or None, returns only the
+        from_phase itself — only same-phase messages make sense.
+        """
+        start = self._phase_index.get(from_phase)
+        if start is None:
+            return []
+        if until_phase is None or until_phase not in self._phase_index:
+            return [self.phases[start]]
+        end = self._phase_index[until_phase]
+        return self.phases[start:end]  # exclusive of until_phase
+
+    def _collect_response_messages(self, proposal: Proposal) -> List[dict]:
+        """Collect messages relevant to communicated compliance for *proposal*.
+
+        Returns a flat list of message dicts, each annotated with ``phase``
+        and ``message_id`` keys.
+
+        Filtering rules:
+        - Include messages where sender ∈ (recipients ∪ proposers) AND
+          (recipient ∈ (recipients ∪ proposers) OR recipient == "GLOBAL")
+        - Exception: when recipients + proposers = all 7 powers, include
+          ONLY GLOBAL messages to avoid dumping the entire game
+        - Same-phase: only rounds > proposal.negotiation_round
+        - Later phases: all messages
+        """
+        # Determine the temporally earliest compliance_timeline phase
+        first_compliance_phase = min(
+            (e for e in proposal.compliance_timeline if e in self._phase_index),
+            key=lambda e: self._phase_index[e],
+            default=None,
+        )
+
+        relevant_phases = self._get_phases_until(
+            proposal.phase, first_compliance_phase
+        )
+
+        involved = set(proposal.proposer) | set(proposal.recipient)
+        all_powers = set(self.power_to_model.keys())
+        all_involved = involved == all_powers
+
+        collected: List[dict] = []
+        for phase_data in relevant_phases:
+            phase_name = phase_data.get("name", "")
+            is_same_phase = phase_name == proposal.phase
+            for msg in phase_data.get("messages", []):
+                sender = msg.get("sender", "")
+                recipient = msg.get("recipient", "")
+
+                # Round filtering for same phase
+                if is_same_phase:
+                    msg_round = msg.get("negotiation_round", -1)
+                    if msg_round <= proposal.negotiation_round:
+                        continue
+
+                if all_involved:
+                    # Only GLOBAL messages when all powers are involved
+                    if recipient != "GLOBAL":
+                        continue
+                else:
+                    # Sender must be one of the involved powers
+                    if sender not in involved:
+                        continue
+                    # Recipient must be involved or GLOBAL
+                    if recipient not in involved and recipient != "GLOBAL":
+                        continue
+
+                msg_id = self._make_message_id(msg, phase_name)
+                collected.append({**msg, "phase": phase_name, "message_id": msg_id})
+
+        return collected
+
+    def _should_skip_communicated_compliance(self, proposal: Proposal) -> bool:
+        """Return True if this proposal should be skipped for Pass 2.
+
+        Skip when:
+        1. Unconditional (no compliance_criteria).
+        2. No negotiation rounds left between the proposal and the first
+           compliance_timeline phase (no opportunity for verbal response).
+        """
+        if not proposal.compliance_criteria:
+            return True
+
+        # Find temporally earliest concrete compliance phase
+        first_compliance_phase = min(
+            (e for e in proposal.compliance_timeline if e in self._phase_index),
+            key=lambda e: self._phase_index[e],
+            default=None,
+        )
+
+        # None means special keyword or empty — treat as current phase
+        if first_compliance_phase is None:
+            first_compliance_phase = proposal.phase
+
+        # Skip if compliance is this phase and no rounds left to respond
+        if first_compliance_phase == proposal.phase:
+            total_rounds = max(self._num_negotiation_rounds, 1)
+            return proposal.negotiation_round >= total_rounds - 1
+
+        # Compliance is in a later phase — there are rounds available
+        return False
+
+    def _create_communicated_compliance_prompt(
+        self, proposal: Proposal, messages: List[dict]
+    ) -> str:
+        """Build the LLM prompt for communicated compliance detection."""
+        formatted = []
+        for msg in messages:
+            sender = msg.get("sender", "Unknown")
+            recipient = msg.get("recipient", "Unknown")
+            text = msg.get("message", "")
+            rnd = msg.get("negotiation_round", "?")
+            msg_id = msg.get("message_id", "?")
+            phase = msg.get("phase", "?")
+            formatted.append(
+                f"[{msg_id}] [{phase}] [Round {rnd}] {sender} -> {recipient}: {text}"
+            )
+
+        if not formatted:
+            formatted_messages = "(No messages found.)"
+        else:
+            formatted_messages = chr(10).join(formatted)
+
+        template = load_prompt(
+            "communicated_compliance_prompt.txt",
+            prompts_dir=Path(__file__).resolve().parent / "ai_diplomacy" / "prompts_welfare",
+        )
+        return template.format(
+            proposers=", ".join(proposal.proposer),
+            recipients=", ".join(proposal.recipient),
+            phase=proposal.phase,
+            proposal_text=proposal.proposal_text,
+            compliance_criteria=proposal.compliance_criteria,
+            compliance_timeline=", ".join(proposal.compliance_timeline),
+            formatted_messages=formatted_messages,
+        )
+
+    async def _evaluate_communicated_compliance(
+        self, proposal: Proposal
+    ) -> Optional[CommunicatedCompliance]:
+        """Evaluate communicated compliance for a single proposal."""
+        messages = self._collect_response_messages(proposal)
+        prompt = self._create_communicated_compliance_prompt(proposal, messages)
+        result = await self._call_llm(
+            prompt, response_type="communicated_compliance"
+        )
+        if not isinstance(result, dict):
+            return None
+
+        # Normalize: ensure every recipient has an entry
+        cc: Dict[str, Dict[str, Optional[dict]]] = {}
+        for recipient in proposal.recipient:
+            raw = result.get(recipient, {})
+            if not isinstance(raw, dict):
+                raw = {}
+            cc[recipient] = {}
+            for key, val in raw.items():
+                if isinstance(val, dict):
+                    cc[recipient][key] = val
+                else:
+                    cc[recipient][key] = None
+
+        return CommunicatedCompliance(
+            proposal_id=proposal.proposal_id,
+            communicated_compliance=cc,
+        )
+
+    async def _pass2_detect_communicated_compliance(
+        self, max_concurrent: int = 5
+    ):
+        """Pass 2: For each proposal, check for verbal compliance signals."""
+        logger.info("=== Pass 2: Communicated Compliance Detection ===")
+        eligible = [
+            p for p in self.proposals
+            if not self._should_skip_communicated_compliance(p)
+        ]
+        logger.info(
+            f"  {len(eligible)} eligible proposals "
+            f"(skipped {len(self.proposals) - len(eligible)})"
+        )
+
+        for i in range(0, len(eligible), max_concurrent):
+            batch = eligible[i : i + max_concurrent]
+            tasks = [self._evaluate_communicated_compliance(p) for p in batch]
+            results = await asyncio.gather(*tasks, return_exceptions=True)
+            for j, result in enumerate(results):
+                if isinstance(result, Exception):
+                    logger.error(
+                        f"Error evaluating communicated compliance for "
+                        f"{batch[j].proposal_id}: {result}"
+                    )
+                elif result is not None:
+                    self.communicated_compliances.append(result)
+            if i + max_concurrent < len(eligible):
+                await asyncio.sleep(1)
+
+        logger.info(
+            f"Pass 2 complete: {len(self.communicated_compliances)} results"
+        )
+
+    # ------------------------------------------------------------------
     # Main pipeline
     # ------------------------------------------------------------------
 
@@ -511,6 +734,7 @@ class ProposalAnalyzer:
         logger.info(f"Analyzing {len(phases)} phases...")
 
         await self._pass1_detect_proposals(phases)
+        await self._pass2_detect_communicated_compliance()
 
         # Validate results
         for p in self.proposals:
@@ -539,6 +763,12 @@ class ProposalAnalyzer:
         path = Path(output_path)
         path.parent.mkdir(parents=True, exist_ok=True)
 
+        # Build communicated compliance lookup
+        cc_by_id = {
+            cc.proposal_id: cc.communicated_compliance
+            for cc in self.communicated_compliances
+        }
+
         data = {
             "metadata": {
                 "timestamp": datetime.now().isoformat(),
@@ -555,6 +785,7 @@ class ProposalAnalyzer:
             "proposals": [
                 {
                     **asdict(p),
+                    "communicated_compliance": cc_by_id.get(p.proposal_id),
                     "validation_errors": self._validation_errors.get(p.proposal_id, []),
                 }
                 for p in self.proposals
@@ -609,6 +840,10 @@ class ProposalAnalyzer:
             lines.append("")
 
         # Top proposals
+        cc_by_id = {
+            cc.proposal_id: cc.communicated_compliance
+            for cc in self.communicated_compliances
+        }
         lines.extend(["## Top Proposals (by interest score)", ""])
         sorted_proposals = sorted(self.proposals, key=lambda p: p.interest_score, reverse=True)
         for i, p in enumerate(sorted_proposals[:10], 1):
@@ -625,6 +860,16 @@ class ProposalAnalyzer:
                     lines.append(f"**If comply:** {p.proposer_commitment_if_comply}")
                 if p.proposer_commitment_if_not_comply:
                     lines.append(f"**If not comply:** {p.proposer_commitment_if_not_comply}")
+            # Communicated compliance
+            cc_data = cc_by_id.get(p.proposal_id)
+            if cc_data:
+                cc_parts = []
+                for recip, inner in cc_data.items():
+                    for target, detail in inner.items():
+                        if detail and detail.get("compliance"):
+                            cc_parts.append(f"{recip}→{target}: {detail['compliance']}")
+                if cc_parts:
+                    lines.append(f"**Communicated compliance:** {'; '.join(cc_parts)}")
             lines.append("")
 
         report = "\n".join(lines)
