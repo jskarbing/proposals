@@ -95,6 +95,9 @@ Does NOT count as concrete:
 - "I'll help you later" (no determinable timeframe or action)
 - "I'm thinking about moving to Burgundy" (stated intention, not
   a commitment)
+- "If you disband a unit this phase, I'll consider disbanding a 
+  unit next phase" ("considering" taking an action is not strong
+  enough to form a concrete commitment)
 
 DOES count as concrete:
 - "I'll support you into Munich this turn" (support-move, this phase)
