@@ -284,8 +284,8 @@ upcoming phases, so here are all phases for this year and next:
 
 NEGOTIATION ROUNDS
 
-Messages are tagged [Round N]. There are {total_rounds} round(s)
-(rounds 0 through {max_round}). Messages in round N can only
+Messages are tagged [Round N]. There are {total_negotiation_rounds} round(s)
+(rounds 0 through {max_negotiation_round}). Messages in round N can only
 respond to messages from rounds < N. Messages within the same round
 were composed simultaneously.
 

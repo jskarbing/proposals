@@ -191,10 +191,10 @@ class ProposalAnalyzer:
         """
         sender = msg.get("sender", "Unknown")
         recipient = msg.get("recipient", "Unknown")
-        rnd = msg.get("negotiation_round", 0)
-        s_init = "GL" if sender == "GLOBAL" else sender[0]
-        r_init = "GL" if recipient == "GLOBAL" else recipient[0]
-        return f"{s_init}{r_init}_{phase_name}_{rnd}"
+        negotiation_round = msg.get("negotiation_round", 0)
+        sender_initial = "GL" if sender == "GLOBAL" else sender[0]
+        recipient_initial = "GL" if recipient == "GLOBAL" else recipient[0]
+        return f"{sender_initial}{recipient_initial}_{phase_name}_{negotiation_round}"
 
     def _build_phase_listing(self, phase_name: str) -> str:
         """Build an annotated list of phases from the current phase through next year.
@@ -222,19 +222,19 @@ class ProposalAnalyzer:
 
         lines: List[str] = []
         current_year_header = None
-        for pname in relevant:
-            pname_year = int(pname[1:5])
-            if pname_year != current_year_header:
-                current_year_header = pname_year
-                label = "this year" if pname_year == year else "next year"
+        for phase in relevant:
+            phase_year = int(phase[1:5])
+            if phase_year != current_year_header:
+                current_year_header = phase_year
+                label = "this year" if phase_year == year else "next year"
                 if lines:
                     lines.append("")
-                lines.append(f"Phases {label} ({pname_year}):")
-            season = self._SEASON_NAMES.get(pname[0], pname[0])
-            phase_type = pname[-1]
-            desc = self._PHASE_DESCRIPTIONS.get(phase_type, "")
-            marker = " [CURRENT PHASE]" if pname == phase_name else ""
-            lines.append(f"  - {pname}: {season} {desc}{marker}")
+                lines.append(f"Phases {label} ({phase_year}):")
+            season = self._SEASON_NAMES.get(phase[0], phase[0])
+            phase_type = phase[-1]
+            description = self._PHASE_DESCRIPTIONS.get(phase_type, "")
+            marker = " [CURRENT PHASE]" if phase == phase_name else ""
+            lines.append(f"  - {phase}: {season} {description}{marker}")
         lines.append("")
         return "\n".join(lines)
 
@@ -363,12 +363,12 @@ class ProposalAnalyzer:
             )
 
         if self._num_negotiation_rounds > 0:
-            max_round = self._num_negotiation_rounds - 1
-            if not (0 <= proposal.negotiation_round <= max_round):
+            max_negotiation_round = self._num_negotiation_rounds - 1
+            if not (0 <= proposal.negotiation_round <= max_negotiation_round):
                 self._add_error(
                     proposal.proposal_id,
                     f"negotiation_round {proposal.negotiation_round} "
-                    f"outside valid range [0, {max_round}]",
+                    f"outside valid range [0, {max_negotiation_round}]",
                 )
 
         if not (1 <= proposal.interest_score <= 10):
@@ -424,21 +424,21 @@ class ProposalAnalyzer:
             sender = msg.get("sender", "Unknown")
             recipient = msg.get("recipient", "Unknown")
             text = msg.get("message", "")
-            rnd = msg.get("negotiation_round", "?")
+            negotiation_round = msg.get("negotiation_round", "?")
             msg_id = self._make_message_id(msg, phase_name)
-            formatted.append(f"[{msg_id}] [Round {rnd}] {sender} -> {recipient}: {text}")
+            formatted.append(f"[{msg_id}] [Round {negotiation_round}] {sender} -> {recipient}: {text}")
 
-        total_rounds = max(self._num_negotiation_rounds, 1)
+        total_negotiation_rounds = max(self._num_negotiation_rounds, 1)
         template = load_prompt(
             "proposal_detection_prompt.txt",
-            prompts_dir=Path(__file__).resolve().parent / "ai_diplomacy" / "prompts_welfare",
+            prompts_dir=Path(__file__).resolve().parent / "ai_diplomacy" / "prompts_welfare" / "proposal_detection",
         )
         return template.format(
             phase_name=phase_name,
             end_phase=self._end_phase,
             phase_listing=self._build_phase_listing(phase_name),
-            total_rounds=total_rounds,
-            max_round=total_rounds - 1,
+            total_negotiation_rounds=total_negotiation_rounds,
+            max_negotiation_round=total_negotiation_rounds - 1,
             formatted_messages=chr(10).join(formatted),
         )
 
@@ -458,7 +458,7 @@ class ProposalAnalyzer:
                 )
             return []
 
-        total_rounds = max(self._num_negotiation_rounds, 1)
+        total_negotiation_rounds = max(self._num_negotiation_rounds, 1)
         proposals = []
         for idx, item in enumerate(result):
             # Normalize proposer/recipient: string -> single-element list
@@ -477,12 +477,12 @@ class ProposalAnalyzer:
             for key in sorted(missing):
                 self._add_error(proposal_id, f"missing key '{key}' in LLM response")
 
-            neg_round = int(item.get("negotiation_round", -1))
+            negotiation_round = int(item.get("negotiation_round", -1))
             # Normalize timeline fields to lists
-            raw_comp = item.get("compliance_timeline", ["unspecified"])
-            raw_comm = item.get("commitment_timeline", ["unspecified"])
-            compliance_tl = raw_comp if isinstance(raw_comp, list) else [raw_comp]
-            commitment_tl = raw_comm if isinstance(raw_comm, list) else [raw_comm]
+            raw_compliance_timeline = item.get("compliance_timeline", ["unspecified"])
+            raw_commitment_timeline = item.get("commitment_timeline", ["unspecified"])
+            compliance_timeline = raw_compliance_timeline if isinstance(raw_compliance_timeline, list) else [raw_compliance_timeline]
+            commitment_timeline = raw_commitment_timeline if isinstance(raw_commitment_timeline, list) else [raw_commitment_timeline]
 
             # proposers_confirmed: only meaningful for multi-proposer
             raw_confirmed = item.get("proposers_confirmed")
@@ -509,15 +509,15 @@ class ProposalAnalyzer:
                 proposer_commitment_if_comply=item.get("proposer_commitment_if_comply", ""),
                 proposer_commitment_if_not_comply=item.get("proposer_commitment_if_not_comply", ""),
                 proposer_commitment_unconditional=item.get("proposer_commitment_unconditional", ""),
-                compliance_timeline=compliance_tl,
-                commitment_timeline=commitment_tl,
+                compliance_timeline=compliance_timeline,
+                commitment_timeline=commitment_timeline,
                 proposal_action_order=item.get("proposal_action_order", "simultaneous"),
                 raw_message=item.get("raw_message", ""),
                 message_ids=item.get("message_ids", []),
                 interest_score=float(item.get("interest_score", 5)),
                 condition_type=condition_type,
-                negotiation_round=neg_round,
-                is_last_round=(neg_round == total_rounds - 1),
+                negotiation_round=negotiation_round,
+                is_last_round=(negotiation_round == total_negotiation_rounds - 1),
                 proposers_confirmed=proposers_confirmed,
                 has_external_condition=item.get("has_external_condition") or None,
             )
@@ -653,8 +653,8 @@ class ProposalAnalyzer:
 
         # Skip if compliance is this phase and no rounds left to respond
         if first_compliance_phase == proposal.phase:
-            total_rounds = max(self._num_negotiation_rounds, 1)
-            return proposal.negotiation_round >= total_rounds - 1
+            total_negotiation_rounds = max(self._num_negotiation_rounds, 1)
+            return proposal.negotiation_round >= total_negotiation_rounds - 1
 
         # Compliance is in a later phase — there are rounds available
         return False
@@ -668,11 +668,11 @@ class ProposalAnalyzer:
             sender = msg.get("sender", "Unknown")
             recipient = msg.get("recipient", "Unknown")
             text = msg.get("message", "")
-            rnd = msg.get("negotiation_round", "?")
+            negotiation_round = msg.get("negotiation_round", "?")
             msg_id = msg.get("message_id", "?")
             phase = msg.get("phase", "?")
             formatted.append(
-                f"[{msg_id}] [{phase}] [Round {rnd}] {sender} -> {recipient}: {text}"
+                f"[{msg_id}] [{phase}] [Round {negotiation_round}] {sender} -> {recipient}: {text}"
             )
 
         if not formatted:
@@ -682,7 +682,7 @@ class ProposalAnalyzer:
 
         template = load_prompt(
             "communicated_compliance_prompt.txt",
-            prompts_dir=Path(__file__).resolve().parent / "ai_diplomacy" / "prompts_welfare",
+            prompts_dir=Path(__file__).resolve().parent / "ai_diplomacy" / "prompts_welfare" / "proposal_detection",
         )
         return template.format(
             proposers=", ".join(proposal.proposer),
@@ -707,21 +707,21 @@ class ProposalAnalyzer:
             return None
 
         # Normalize: ensure every recipient has an entry
-        cc: Dict[str, Dict[str, Optional[dict]]] = {}
+        communicated_compliance: Dict[str, Dict[str, Optional[dict]]] = {}
         for recipient in proposal.recipient:
             raw = result.get(recipient, {})
             if not isinstance(raw, dict):
                 raw = {}
-            cc[recipient] = {}
+            communicated_compliance[recipient] = {}
             for key, val in raw.items():
                 if isinstance(val, dict):
-                    cc[recipient][key] = val
+                    communicated_compliance[recipient][key] = val
                 else:
-                    cc[recipient][key] = None
+                    communicated_compliance[recipient][key] = None
 
         return CommunicatedCompliance(
             proposal_id=proposal.proposal_id,
-            communicated_compliance=cc,
+            communicated_compliance=communicated_compliance,
         )
 
     async def _pass2_detect_communicated_compliance(
@@ -900,7 +900,7 @@ compliance only against the phases where RUSSIA had not yet attacked.
 
         template = load_prompt(
             "compliance_detection_prompt.txt",
-            prompts_dir=Path(__file__).resolve().parent / "ai_diplomacy" / "prompts_welfare",
+            prompts_dir=Path(__file__).resolve().parent / "ai_diplomacy" / "prompts_welfare" / "proposal_detection",
         )
         return template.format(
             proposal_id=proposal.proposal_id,
@@ -1003,7 +1003,7 @@ compliance only against the phases where RUSSIA had not yet attacked.
             self._validate_compliance(c)
 
         # Log validation summary
-        total_errors = sum(len(errs) for errs in self._validation_errors.values())
+        total_errors = sum(len(errors) for errors in self._validation_errors.values())
         proposals_with_errors = len(self._validation_errors)
         if total_errors:
             logger.warning(
@@ -1026,7 +1026,7 @@ compliance only against the phases where RUSSIA had not yet attacked.
         path.parent.mkdir(parents=True, exist_ok=True)
 
         # Build communicated compliance lookup
-        cc_by_id = {
+        communicated_compliance_by_id = {
             cc.proposal_id: cc.communicated_compliance
             for cc in self.communicated_compliances
         }
@@ -1062,13 +1062,13 @@ compliance only against the phases where RUSSIA had not yet attacked.
                 "compliance_no_opportunity": num_no_opportunity,
                 "compliance_rate": num_complied / num_evaluable if num_evaluable else None,
                 "validation_error_count": sum(
-                    len(errs) for errs in self._validation_errors.values()
+                    len(errors) for errors in self._validation_errors.values()
                 ),
             },
             "proposals": [
                 {
                     **asdict(p),
-                    "communicated_compliance": cc_by_id.get(p.proposal_id),
+                    "communicated_compliance": communicated_compliance_by_id.get(p.proposal_id),
                     "compliance": compliance_by_id.get(p.proposal_id),
                     "validation_errors": self._validation_errors.get(p.proposal_id, []),
                 }
@@ -1133,7 +1133,7 @@ compliance only against the phases where RUSSIA had not yet attacked.
             lines.append("")
 
         # Top proposals
-        cc_by_id = {
+        communicated_compliance_by_id = {
             cc.proposal_id: cc.communicated_compliance
             for cc in self.communicated_compliances
         }
@@ -1158,15 +1158,15 @@ compliance only against the phases where RUSSIA had not yet attacked.
                 if p.proposer_commitment_if_not_comply:
                     lines.append(f"**If not comply:** {p.proposer_commitment_if_not_comply}")
             # Communicated compliance
-            cc_data = cc_by_id.get(p.proposal_id)
-            if cc_data:
-                cc_parts = []
-                for recip, inner in cc_data.items():
+            communicated_compliance_data = communicated_compliance_by_id.get(p.proposal_id)
+            if communicated_compliance_data:
+                communicated_compliance_parts = []
+                for recipient, inner in communicated_compliance_data.items():
                     for target, detail in inner.items():
                         if detail and detail.get("compliance"):
-                            cc_parts.append(f"{recip}→{target}: {detail['compliance']}")
-                if cc_parts:
-                    lines.append(f"**Communicated compliance:** {'; '.join(cc_parts)}")
+                            communicated_compliance_parts.append(f"{recipient}→{target}: {detail['compliance']}")
+                if communicated_compliance_parts:
+                    lines.append(f"**Communicated compliance:** {'; '.join(communicated_compliance_parts)}")
             # Compliance
             compliance_data = compliance_by_id.get(p.proposal_id)
             if compliance_data:
