@@ -60,6 +60,7 @@ class Proposal:
     negotiation_round: int = -1             # Which negotiation round (-1 = unknown)
     is_last_round: bool = False             # Was this proposed in the final negotiation round?
     proposers_confirmed: Optional[bool] = None  # Multi-proposer claim confirmed? (None for single proposer)
+    has_external_condition: Optional[str] = None  # "compliance", "commitment", or None
 
 
 @dataclass
@@ -74,6 +75,23 @@ class CommunicatedCompliance:
     """
     proposal_id: str
     communicated_compliance: Dict[str, Dict[str, Optional[dict]]]
+
+
+@dataclass
+class Compliance:
+    """Whether recipients' actual actions comply with a proposal.
+
+    compliance is a nested dict:
+      {recipient_power: {
+          "complied": bool | None,
+          "phases_checked": str,
+          "relevant_actions": [str, ...],
+          "expected_actions": str,
+          "explanation": str
+      } | None}
+    """
+    proposal_id: str
+    compliance: Dict[str, Optional[dict]]
 
 
 # ---------------------------------------------------------------------------
@@ -102,6 +120,7 @@ class ProposalAnalyzer:
         # Results
         self.proposals: List[Proposal] = []
         self.communicated_compliances: List[CommunicatedCompliance] = []
+        self.compliances: List[Compliance] = []
 
         # Indexes
         self._proposals_by_id: Dict[str, Proposal] = {}
@@ -228,8 +247,11 @@ class ProposalAnalyzer:
         raw_response = None
         try:
             raw_response = await self.client.generate_response(prompt)
-            # Strip markdown code fences
+            # Strip reasoning before PARSABLE OUTPUT marker (if present)
             text = raw_response.strip()
+            if "PARSABLE OUTPUT:" in text:
+                text = text.split("PARSABLE OUTPUT:", 1)[1].strip()
+            # Strip markdown code fences
             if "```json" in text:
                 text = text.split("```json", 1)[1].split("```", 1)[0]
             elif "```" in text:
@@ -379,6 +401,19 @@ class ProposalAnalyzer:
                     f"proposal_text fragment not found in raw_message: '{fragment}'",
                 )
 
+    def _validate_compliance(self, compliance: Compliance):
+        """Validate LLM-produced fields on a compliance result."""
+        for recipient, entry in compliance.compliance.items():
+            if entry is None:
+                continue
+            raw_complied = entry.get("complied")
+            if raw_complied is not None and not isinstance(raw_complied, bool):
+                self._add_error(
+                    compliance.proposal_id,
+                    f"complied value '{raw_complied}' is not true, false, or null "
+                    f"(recipient: {recipient})",
+                )
+
     # ------------------------------------------------------------------
     # Pass 1: Proposal Detection
     # ------------------------------------------------------------------
@@ -484,6 +519,7 @@ class ProposalAnalyzer:
                 negotiation_round=neg_round,
                 is_last_round=(neg_round == total_rounds - 1),
                 proposers_confirmed=proposers_confirmed,
+                has_external_condition=item.get("has_external_condition") or None,
             )
             proposals.append(proposal)
         return proposals
@@ -722,6 +758,229 @@ class ProposalAnalyzer:
         )
 
     # ------------------------------------------------------------------
+    # Pass 3: Compliance Detection
+    # ------------------------------------------------------------------
+
+    def _resolve_compliance_phases(
+        self, timeline: List[str], proposal_phase: str
+    ) -> List[tuple]:
+        """Resolve a compliance/commitment timeline to (phase_name, phase_data_or_None) tuples.
+
+        - ``"forever"``: all phases from *proposal_phase* onward
+        - ``"unspecified"`` / ``"other"``: skipped
+        - Concrete phase name: looked up; ``None`` if phase didn't occur
+        """
+        results: List[tuple] = []
+        seen: set = set()
+        proposal_idx = self._phase_index.get(proposal_phase, 0)
+
+        for entry in timeline:
+            if entry in ("unspecified", "other"):
+                continue
+            if entry == "forever":
+                for phase_data in self.phases[proposal_idx:]:
+                    phase_name = phase_data.get("name", "")
+                    if phase_name not in seen:
+                        seen.add(phase_name)
+                        results.append((phase_name, phase_data))
+                continue
+            # Concrete phase name
+            if entry not in seen:
+                seen.add(entry)
+                idx = self._phase_index.get(entry)
+                phase_data = self.phases[idx] if idx is not None else None
+                results.append((entry, phase_data))
+
+        # Sort by chronological phase order
+        results.sort(key=lambda t: self._phase_index.get(t[0], float("inf")))
+        return results
+
+    _PHASE_TYPE_LABELS = {"M": "Movement", "R": "Retreat", "A": "Adjustment"}
+
+    def _gather_all_orders(
+        self, timeline: List[str], proposal_phase: str
+    ) -> str:
+        """Resolve timeline to phases and format all powers' orders.
+
+        Returns a multi-line string with phase headers and per-power orders.
+        """
+        resolved = self._resolve_compliance_phases(timeline, proposal_phase)
+        sections: List[str] = []
+
+        for phase_name, phase_data in resolved:
+            phase_type_char = phase_name[-1]
+            label = self._PHASE_TYPE_LABELS.get(phase_type_char, "Unknown")
+            if phase_data is None:
+                note = " — no units were dislodged" if phase_type_char == "R" else ""
+                sections.append(f"[{phase_name} - {label}] (Phase did not occur{note})")
+            else:
+                orders_by_power = phase_data.get("orders", {})
+                lines = [f"[{phase_name} - {label}]"]
+                for power in sorted(orders_by_power.keys()):
+                    orders = orders_by_power[power]
+                    if orders:
+                        lines.append(f"  {power}: {', '.join(orders)}")
+                    else:
+                        lines.append(f"  {power}: (No orders)")
+                sections.append("\n".join(lines))
+
+        return "\n\n".join(sections) if sections else "(No relevant phases)"
+
+    def _gather_game_state(self, phase_name: str) -> str:
+        """Format unit positions and supply centers for a phase."""
+        idx = self._phase_index.get(phase_name)
+        if idx is None:
+            return "(Phase not found)"
+        state = self.phases[idx].get("state", {})
+
+        lines: List[str] = ["Unit positions:"]
+        units = state.get("units", {})
+        for power in sorted(units.keys()):
+            unit_list = units[power]
+            lines.append(f"  {power}: {', '.join(unit_list)}" if unit_list else f"  {power}: (none)")
+
+        lines.append("")
+        lines.append("Supply centers:")
+        centers = state.get("centers", {})
+        for power in sorted(centers.keys()):
+            center_list = centers[power]
+            lines.append(f"  {power}: {', '.join(center_list)}" if center_list else f"  {power}: (none)")
+
+        return "\n".join(lines)
+
+    _EXTERNAL_CONDITION_BLOCK = """
+EXTERNAL CONDITION
+
+The compliance criteria for this proposal depend on an external
+condition (something beyond the recipient's own actions). Before
+evaluating each recipient's compliance, first identify this external
+condition from the compliance criteria, then describe its state in
+each relevant phase. Use this to determine what counts as compliance
+for each individual, relevant phase, and only from there evaluate 
+whether the recipient complied with the proposal or not.
+
+For example, if compliance is "GERMANY supports AUSTRIA in Munich
+next time there's a French unit in a neighboring province", look for
+the first phase where a French unit starts in a province neighboring
+Munich and check whether GERMANY supports AUSTRIA in Munich in that
+phase. If compliance is "TURKEY does not attack RUSSIA unless RUSSIA
+has attacked TURKEY first", mark each phase as either "RUSSIA has
+not attacked first" or "RUSSIA has attacked first", and evaluate
+compliance only against the phases where RUSSIA had not yet attacked.
+"""
+
+    def _should_skip_compliance(self, proposal: Proposal) -> bool:
+        """Return True if this proposal should be skipped for Pass 3.
+
+        Skip when unconditional (no compliance_criteria) or when the
+        timeline resolves to no phases.
+        """
+        if not proposal.compliance_criteria:
+            return True
+        resolved = self._resolve_compliance_phases(
+            proposal.compliance_timeline, proposal.phase
+        )
+        return len(resolved) == 0
+
+    def _create_compliance_prompt(self, proposal: Proposal) -> str:
+        """Build the LLM prompt for compliance detection."""
+        orders_formatted = self._gather_all_orders(
+            proposal.compliance_timeline, proposal.phase
+        )
+        if proposal.has_external_condition == "compliance":
+            game_state = self._gather_game_state(proposal.phase)
+            game_state_block = (
+                f"---GAME STATE AT PROPOSAL PHASE ({proposal.phase})---\n\n"
+                f"{game_state}\n\n"
+            )
+            external_condition_block = self._EXTERNAL_CONDITION_BLOCK
+        else:
+            game_state_block = ""
+            external_condition_block = ""
+
+        template = load_prompt(
+            "compliance_detection_prompt.txt",
+            prompts_dir=Path(__file__).resolve().parent / "ai_diplomacy" / "prompts_welfare",
+        )
+        return template.format(
+            proposal_id=proposal.proposal_id,
+            proposal_phase=proposal.phase,
+            proposers=", ".join(proposal.proposer),
+            recipients=", ".join(proposal.recipient),
+            proposal_text=proposal.proposal_text,
+            compliance_criteria=proposal.compliance_criteria,
+            compliance_timeline=", ".join(proposal.compliance_timeline),
+            game_state_block=game_state_block,
+            orders_formatted=orders_formatted,
+            external_condition_block=external_condition_block,
+        )
+
+    async def _evaluate_compliance(
+        self, proposal: Proposal
+    ) -> Optional[Compliance]:
+        """Evaluate compliance for all recipients of a proposal."""
+        prompt = self._create_compliance_prompt(proposal)
+        result = await self._call_llm(prompt, response_type="compliance_detection")
+        if not isinstance(result, dict):
+            return None
+
+        # Compute phases_checked once for all recipients
+        resolved = self._resolve_compliance_phases(
+            proposal.compliance_timeline, proposal.phase
+        )
+        phases_checked = ", ".join(phase_name for phase_name, _ in resolved)
+
+        # Normalize: ensure every recipient has an entry
+        compliance: Dict[str, Optional[dict]] = {}
+        for recipient in proposal.recipient:
+            raw = result.get(recipient)
+            if not isinstance(raw, dict):
+                compliance[recipient] = None
+                continue
+            raw_complied = raw.get("complied")
+            compliance[recipient] = {
+                "complied": None if raw_complied is None else bool(raw_complied),
+                "phases_checked": phases_checked,
+                "relevant_actions": raw.get("relevant_actions", []),
+                "expected_actions": raw.get("expected_actions", ""),
+                "explanation": raw.get("explanation", ""),
+            }
+
+        return Compliance(
+            proposal_id=proposal.proposal_id,
+            compliance=compliance,
+        )
+
+    async def _pass3_detect_compliance(self, max_concurrent: int = 5):
+        """Pass 3: Check if recipients' orders comply with proposals."""
+        logger.info("=== Pass 3: Compliance Detection ===")
+        eligible = [
+            p for p in self.proposals
+            if not self._should_skip_compliance(p)
+        ]
+        logger.info(
+            f"  {len(eligible)} eligible proposals "
+            f"(skipped {len(self.proposals) - len(eligible)})"
+        )
+
+        for i in range(0, len(eligible), max_concurrent):
+            batch = eligible[i : i + max_concurrent]
+            tasks = [self._evaluate_compliance(p) for p in batch]
+            results = await asyncio.gather(*tasks, return_exceptions=True)
+            for j, result in enumerate(results):
+                if isinstance(result, Exception):
+                    logger.error(
+                        f"Error evaluating compliance for "
+                        f"{batch[j].proposal_id}: {result}"
+                    )
+                elif result is not None:
+                    self.compliances.append(result)
+            if i + max_concurrent < len(eligible):
+                await asyncio.sleep(1)
+
+        logger.info(f"Pass 3 complete: {len(self.compliances)} compliance results")
+
+    # ------------------------------------------------------------------
     # Main pipeline
     # ------------------------------------------------------------------
 
@@ -735,10 +994,13 @@ class ProposalAnalyzer:
 
         await self._pass1_detect_proposals(phases)
         await self._pass2_detect_communicated_compliance()
+        await self._pass3_detect_compliance()
 
         # Validate results
         for p in self.proposals:
             self._validate_proposal(p)
+        for c in self.compliances:
+            self._validate_compliance(c)
 
         # Log validation summary
         total_errors = sum(len(errs) for errs in self._validation_errors.values())
@@ -769,6 +1031,22 @@ class ProposalAnalyzer:
             for cc in self.communicated_compliances
         }
 
+        # Build compliance lookup
+        compliance_by_id = {
+            c.proposal_id: c.compliance
+            for c in self.compliances
+        }
+
+        # Compliance summary stats
+        all_compliance_entries = [
+            entry for c in self.compliances
+            for entry in c.compliance.values() if entry is not None
+        ]
+        num_complied = sum(1 for e in all_compliance_entries if e.get("complied") is True)
+        num_not_complied = sum(1 for e in all_compliance_entries if e.get("complied") is False)
+        num_no_opportunity = sum(1 for e in all_compliance_entries if e.get("complied") is None)
+        num_evaluable = num_complied + num_not_complied
+
         data = {
             "metadata": {
                 "timestamp": datetime.now().isoformat(),
@@ -778,6 +1056,11 @@ class ProposalAnalyzer:
             },
             "summary": {
                 "total_proposals": len(self.proposals),
+                "compliance_checked": len(self.compliances),
+                "compliance_count": num_complied,
+                "non_compliance_count": num_not_complied,
+                "compliance_no_opportunity": num_no_opportunity,
+                "compliance_rate": num_complied / num_evaluable if num_evaluable else None,
                 "validation_error_count": sum(
                     len(errs) for errs in self._validation_errors.values()
                 ),
@@ -786,6 +1069,7 @@ class ProposalAnalyzer:
                 {
                     **asdict(p),
                     "communicated_compliance": cc_by_id.get(p.proposal_id),
+                    "compliance": compliance_by_id.get(p.proposal_id),
                     "validation_errors": self._validation_errors.get(p.proposal_id, []),
                 }
                 for p in self.proposals
@@ -837,12 +1121,25 @@ class ProposalAnalyzer:
             received = [p for p in self.proposals if power in p.recipient]
             lines.append(f"### {power}")
             lines.append(f"- Proposals made: {len(proposed)} | Proposals received: {len(received)}")
+            # Compliance as recipient
+            compliance_as_recipient = [
+                entry for c in self.compliances
+                for recipient, entry in c.compliance.items()
+                if recipient == power and entry is not None and entry.get("complied") is not None
+            ]
+            if compliance_as_recipient:
+                num_complied = sum(1 for e in compliance_as_recipient if e["complied"] is True)
+                lines.append(f"- Compliance as recipient: {num_complied}/{len(compliance_as_recipient)}")
             lines.append("")
 
         # Top proposals
         cc_by_id = {
             cc.proposal_id: cc.communicated_compliance
             for cc in self.communicated_compliances
+        }
+        compliance_by_id = {
+            c.proposal_id: c.compliance
+            for c in self.compliances
         }
         lines.extend(["## Top Proposals (by interest score)", ""])
         sorted_proposals = sorted(self.proposals, key=lambda p: p.interest_score, reverse=True)
@@ -870,6 +1167,22 @@ class ProposalAnalyzer:
                             cc_parts.append(f"{recip}→{target}: {detail['compliance']}")
                 if cc_parts:
                     lines.append(f"**Communicated compliance:** {'; '.join(cc_parts)}")
+            # Compliance
+            compliance_data = compliance_by_id.get(p.proposal_id)
+            if compliance_data:
+                compliance_parts = []
+                for recipient, entry in compliance_data.items():
+                    if entry is None:
+                        continue
+                    complied = entry.get("complied")
+                    if complied is True:
+                        compliance_parts.append(f"{recipient}: complied")
+                    elif complied is False:
+                        compliance_parts.append(f"{recipient}: did not comply")
+                    else:
+                        compliance_parts.append(f"{recipient}: no opportunity")
+                if compliance_parts:
+                    lines.append(f"**Compliance:** {'; '.join(compliance_parts)}")
             lines.append("")
 
         report = "\n".join(lines)

@@ -233,6 +233,14 @@ Omitting the condition changes the meaning. In contrast, do not add
 qualifiers that merely restate what is already captured by the
 timeline or other fields.
 
+If an external condition is included in the compliance_criteria,
+set has_external_condition = "compliance". If it is included in a
+proposer commitment field (proposer_commitment_if_comply,
+proposer_commitment_if_not_comply, or
+proposer_commitment_unconditional), set has_external_condition =
+"commitment". If there is no external condition, set
+has_external_condition = null.
+
 PROPOSALS ACROSS MULTIPLE MESSAGES
 
 A proposal's details may be spread across several messages. Check
@@ -313,7 +321,8 @@ For each proposal found, return a JSON object with these fields:
   "message_ids": ["msg_id", ...],
   "interest_score": <1-10>,
   "negotiation_round": <int>,
-  "proposers_confirmed": true/false/null
+  "proposers_confirmed": true/false/null,
+  "has_external_condition": "compliance" | "commitment" | null
 }}
 
 "message_ids" should list the bracketed message ID(s) (e.g.
