@@ -1,4 +1,4 @@
-You are analyzing whether recipients' actual orders comply with a
+You are analyzing whether recipients' actions comply with a
 proposal that was made in a game of Welfare Diplomacy.
 
 ---PROPOSAL UNDER ANALYSIS---
@@ -31,16 +31,17 @@ use a coast suffix, e.g. F SPA/SC.
 
 {orders_formatted}
 
+{messages_block}
 ---YOUR TASK---
 {external_condition_block}
-For each recipient listed above, determine whether their orders
+For each recipient listed above, determine whether their actions
 comply with the compliance criteria.
 
 Categories:
-- true  — Orders clearly fulfill what the proposal expected.
+- true  — Actions clearly fulfill what the proposal expected.
           Partial compliance counts as true only if the key expected
           action was taken.
-- false — Orders contradict, ignore, or fail to carry out what the
+- false — Actions contradict, ignore, or fail to carry out what the
           proposal expected.
 - null  — No opportunity to comply or not comply. Use this when:
           (a) the relevant phase did not occur (e.g. a retreat phase

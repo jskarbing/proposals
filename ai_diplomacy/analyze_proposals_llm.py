@@ -61,6 +61,7 @@ class Proposal:
     is_last_round: bool = False             # Was this proposed in the final negotiation round?
     proposers_confirmed: Optional[bool] = None  # Multi-proposer claim confirmed? (None for single proposer)
     has_external_condition: Optional[str] = None  # "compliance", "commitment", or None
+    compliance_requires_messages: Optional[str] = None  # "compliance_action", "external_condition", "both", or None (set by Pass 3)
 
 
 @dataclass
@@ -882,7 +883,70 @@ compliance only against the phases where RUSSIA had not yet attacked.
         )
         return len(resolved) == 0
 
-    def _create_compliance_prompt(self, proposal: Proposal) -> str:
+    async def _check_message_relevance(
+        self, proposal: Proposal
+    ) -> Optional[dict]:
+        """Pre-check: does compliance evaluation for this proposal need messages?
+
+        Returns a dict with keys: messages_needed, reason, phases, senders,
+        recipients.  Returns None on LLM failure (treated as messages not needed).
+        """
+        template = load_prompt(
+            "message_relevance_prompt.txt",
+            prompts_dir=Path(__file__).resolve().parent / "ai_diplomacy" / "prompts_welfare" / "proposal_detection",
+        )
+        prompt = template.format(
+            proposers=", ".join(proposal.proposer),
+            recipients=", ".join(proposal.recipient),
+            compliance_criteria=proposal.compliance_criteria,
+            has_external_condition=proposal.has_external_condition or "none",
+            compliance_timeline=", ".join(proposal.compliance_timeline),
+        )
+        result = await self._call_llm(prompt, response_type="message_relevance")
+        if not isinstance(result, dict):
+            return None
+        return result
+
+    def _gather_compliance_messages(
+        self, proposal: Proposal, relevance: dict
+    ) -> str:
+        """Collect and format messages for compliance evaluation.
+
+        Filters messages by phase, sender, and recipient according to the
+        pre-check result.  Returns a formatted string, or empty string if
+        no messages match.
+        """
+        raw_phases = relevance.get("phases") or proposal.compliance_timeline
+        resolved = self._resolve_compliance_phases(raw_phases, proposal.phase)
+        target_phases = {phase_name for phase_name, _ in resolved}
+        valid_senders = set(relevance.get("senders") or [])
+        valid_recipients = set(relevance.get("recipients") or [])
+
+        formatted: List[str] = []
+        for phase_data in self.phases:
+            phase_name = phase_data.get("name", "")
+            if phase_name not in target_phases:
+                continue
+            for msg in phase_data.get("messages", []):
+                sender = msg.get("sender", "")
+                recipient = msg.get("recipient", "")
+                if sender not in valid_senders:
+                    continue
+                if recipient not in valid_recipients:
+                    continue
+                msg_id = self._make_message_id(msg, phase_name)
+                negotiation_round = msg.get("negotiation_round", "?")
+                text = msg.get("message", "")
+                formatted.append(
+                    f"[{msg_id}] [{phase_name}] [Round {negotiation_round}] "
+                    f"{sender} -> {recipient}: {text}"
+                )
+
+        return chr(10).join(formatted) if formatted else ""
+
+    def _create_compliance_prompt(
+        self, proposal: Proposal, messages_block: str = ""
+    ) -> str:
         """Build the LLM prompt for compliance detection."""
         orders_formatted = self._gather_all_orders(
             proposal.compliance_timeline, proposal.phase
@@ -913,13 +977,44 @@ compliance only against the phases where RUSSIA had not yet attacked.
             game_state_block=game_state_block,
             orders_formatted=orders_formatted,
             external_condition_block=external_condition_block,
+            messages_block=messages_block,
         )
+
+    _MESSAGE_FRAMING = {
+        "compliance_action": (
+            "The compliance criteria for this proposal involve messaging "
+            "actions (the recipient is expected to send or relay a message)."
+        ),
+        "external_condition": (
+            "An external condition for this proposal depends on "
+            "messaging actions."
+        ),
+        "both": (
+            "The compliance criteria involve messaging actions, and "
+            "an external condition also depends on messaging."
+        ),
+    }
 
     async def _evaluate_compliance(
         self, proposal: Proposal
     ) -> Optional[Compliance]:
         """Evaluate compliance for all recipients of a proposal."""
-        prompt = self._create_compliance_prompt(proposal)
+        # Pre-check: does this proposal need messages for compliance?
+        messages_block = ""
+        relevance = await self._check_message_relevance(proposal)
+        if relevance and relevance.get("messages_needed"):
+            reason = relevance.get("reason", "both")
+            proposal.compliance_requires_messages = reason
+            raw_messages = self._gather_compliance_messages(proposal, relevance)
+            if raw_messages:
+                framing = self._MESSAGE_FRAMING.get(reason, self._MESSAGE_FRAMING["both"])
+                messages_block = (
+                    f"---RELEVANT DIPLOMATIC MESSAGES---\n\n"
+                    f"{framing} Below are the relevant diplomatic messages.\n\n"
+                    f"{raw_messages}\n\n"
+                )
+
+        prompt = self._create_compliance_prompt(proposal, messages_block)
         result = await self._call_llm(prompt, response_type="compliance_detection")
         if not isinstance(result, dict):
             return None
