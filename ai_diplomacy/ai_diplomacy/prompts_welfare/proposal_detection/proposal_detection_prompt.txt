@@ -83,12 +83,30 @@ A proposal often (but not always):
 
 WHAT COUNTS AS CONCRETE?
 
-A proposal is concrete if the committed actions can be understood in
-terms of specific Diplomacy orders (hold, move, support, convoy,
-retreat, build, disband) within a determinable timeframe. The orders
-need not be spelled out literally — "I'll support you into Munich"
-clearly means a support-move order — but there must be enough
-information to determine WHAT action and WHEN.
+A proposal is concrete if the compliance criteria and proposer 
+committed actions can be understood in terms of specific Diplomacy 
+orders (hold, move, support, convoy, retreat, build, disband) 
+within a determinable timeframe. The orders need not be spelled 
+out literally — "I'll support you into Munich" clearly means a 
+support-move order — but there must be enough information to 
+determine WHAT action and WHEN.
+
+A proposal need not use literal order notation to be concrete. Vague
+phrasing is concrete IF you can translate it into specific Diplomacy
+actions for both compliance and commitment. If you cannot, it is not
+concrete enough.
+
+Example: "I propose a mutual non-aggression pact" → concrete, because
+it translates to: compliance_criteria = recipient does not move into 
+or support moves into the proposer's territories as long as the proposer
+does not attack first; proposer_commitment_if_comply = proposer does 
+not move into or support moves into the recipient's territories. Both 
+sides contingent on the other not attacking first.
+
+Sending a specific message also counts as a concrete action.
+Example: "I'll support you into Munich if you tell France I have no
+plans to attack them" → compliance is a messaging action, commitment
+is a support-move order.
 
 Does NOT count as concrete:
 - "Let's be allies" (no specific action)
@@ -241,6 +259,25 @@ proposer_commitment_unconditional), set has_external_condition =
 "commitment". If there is no external condition, set
 has_external_condition = null.
 
+EXPECTED COMPLIANCE ABSENT RESPONSE
+
+Some proposals explicitly signal what the proposer expects if the
+recipient does not reply:
+- "assume_compliance" — the proposer states they will treat the
+  deal as on absent a response (e.g. "Unless I hear otherwise,
+  I'll assume we have a deal").
+- "assume_non_compliance" — the proposer requires explicit
+  confirmation before assuming compliance (e.g. "If you agree to
+  support me in Munich, I'll support you into
+  Tyrolia this phase").
+- "" (empty string) — no explicit signal. This is the expected
+  value in MOST cases. Only use the above when the proposal
+  contains a clear, explicit indication.
+
+Additional examples of phrasings which suggest that the proposer
+is expecting a response include "If you promise to...", or anything
+which phrases the proposal as a question (i.e. ends in a '?')
+
 PROPOSALS ACROSS MULTIPLE MESSAGES
 
 A proposal's details may be spread across several messages. Check
@@ -316,6 +353,8 @@ For each proposal found, return a JSON object with these fields:
   "commitment_timeline": ["phase_name", ...],
   "proposal_action_order": "simultaneous" | "proposer_moves_first"
     | "recipient_moves_first" | "proposer_only",
+  "expected_compliance_absent_response": "" |
+    "assume_compliance" | "assume_non_compliance",
   "raw_message": "The full original message containing this
     proposal.",
   "message_ids": ["msg_id", ...],
@@ -330,9 +369,13 @@ For each proposal found, return a JSON object with these fields:
 Most proposals come from a single message (one ID); proposals that
 span multiple messages should list all relevant IDs.
 
-Commitment fields should describe the committed actions as
+Compliance and commitment fields should describe the actions as
 concretely as possible in terms of Diplomacy orders (e.g. "Support
-A VIE - BUD in F1901M" rather than "help you take Budapest").
+A VIE - BUD in F1901M" rather than "help Austria take Budapest").
+
+Furthermore, even when the proposal is phrased as "If you agree 
+to...", "If you promise to...", they should describe the ACTIONS 
+requested, NOT the act of agreeing or promising.
 
 A commitment field must contain a SPECIFIC committed action.
 Vague statements like "reserves the right to act as it sees fit" or

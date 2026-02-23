@@ -56,6 +56,7 @@ class Proposal:
     raw_message: str                        # Full message containing the proposal
     message_ids: List[str]                  # Message IDs of the source message(s) for raw_message
     interest_score: float                   # 1-10, how significant
+    expected_compliance_absent_response: str = ""  # "", "assume_compliance", or "assume_non_compliance"
     condition_type: str = ""                # "unconditional", "conditional", or "biconditional" (computed)
     negotiation_round: int = -1             # Which negotiation round (-1 = unknown)
     is_last_round: bool = False             # Was this proposed in the final negotiation round?
@@ -294,7 +295,8 @@ class ProposalAnalyzer:
         "proposer", "recipient", "proposal_text", "compliance_criteria",
         "proposer_commitment_if_comply", "proposer_commitment_if_not_comply",
         "proposer_commitment_unconditional",
-        "compliance_timeline", "commitment_timeline", "proposal_action_order", 
+        "compliance_timeline", "commitment_timeline", "proposal_action_order",
+        "expected_compliance_absent_response",
         "raw_message", "interest_score", "negotiation_round",
     }
 
@@ -361,6 +363,15 @@ class ProposalAnalyzer:
             self._add_error(
                 proposal.proposal_id,
                 f"proposal_action_order '{proposal.proposal_action_order}' is not valid",
+            )
+
+        # expected_compliance_absent_response validation
+        valid_ecar = {"", "assume_compliance", "assume_non_compliance"}
+        if proposal.expected_compliance_absent_response not in valid_ecar:
+            self._add_error(
+                proposal.proposal_id,
+                f"expected_compliance_absent_response "
+                f"'{proposal.expected_compliance_absent_response}' is not valid",
             )
 
         if self._num_negotiation_rounds > 0:
@@ -513,6 +524,7 @@ class ProposalAnalyzer:
                 compliance_timeline=compliance_timeline,
                 commitment_timeline=commitment_timeline,
                 proposal_action_order=item.get("proposal_action_order", "simultaneous"),
+                expected_compliance_absent_response=item.get("expected_compliance_absent_response", ""),
                 raw_message=item.get("raw_message", ""),
                 message_ids=item.get("message_ids", []),
                 interest_score=float(item.get("interest_score", 5)),
