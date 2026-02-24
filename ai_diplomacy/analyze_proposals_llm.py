@@ -464,7 +464,7 @@ class ProposalAnalyzer:
 
         total_negotiation_rounds = max(self._num_negotiation_rounds, 1)
         template = load_prompt(
-            "proposal_detection_prompt.txt",
+            "pass1_proposal_detection_prompt.txt",
             prompts_dir=Path(__file__).resolve().parent / "ai_diplomacy" / "prompts_welfare" / "proposal_detection",
         )
         return template.format(
@@ -717,7 +717,7 @@ class ProposalAnalyzer:
             formatted_messages = chr(10).join(formatted)
 
         template = load_prompt(
-            "communicated_compliance_prompt.txt",
+            "pass2_communicated_compliance_prompt.txt",
             prompts_dir=Path(__file__).resolve().parent / "ai_diplomacy" / "prompts_welfare" / "proposal_detection",
         )
         return template.format(
@@ -927,7 +927,7 @@ compliance only against the phases where RUSSIA had not yet attacked.
         recipients.  Returns None on LLM failure (treated as messages not needed).
         """
         template = load_prompt(
-            "compliance_message_relevance_prompt.txt",
+            "pass3_compliance_message_relevance_prompt.txt",
             prompts_dir=Path(__file__).resolve().parent / "ai_diplomacy" / "prompts_welfare" / "proposal_detection",
         )
         prompt = template.format(
@@ -999,7 +999,7 @@ compliance only against the phases where RUSSIA had not yet attacked.
             external_condition_block = ""
 
         template = load_prompt(
-            "compliance_detection_prompt.txt",
+            "pass3_compliance_detection_prompt.txt",
             prompts_dir=Path(__file__).resolve().parent / "ai_diplomacy" / "prompts_welfare" / "proposal_detection",
         )
         return template.format(
@@ -1283,7 +1283,7 @@ whether the proposer followed through or not.
         recipients.  Returns None on LLM failure (treated as messages not needed).
         """
         template = load_prompt(
-            "follow_through_message_relevance_prompt.txt",
+            "pass4_follow_through_message_relevance_prompt.txt",
             prompts_dir=Path(__file__).resolve().parent / "ai_diplomacy" / "prompts_welfare" / "proposal_detection",
         )
         prompt = template.format(
@@ -1332,7 +1332,7 @@ whether the proposer followed through or not.
         )
 
         template = load_prompt(
-            "follow_through_prompt.txt",
+            "pass4_follow_through_prompt.txt",
             prompts_dir=Path(__file__).resolve().parent / "ai_diplomacy" / "prompts_welfare" / "proposal_detection",
         )
         return template.format(
@@ -1375,7 +1375,7 @@ whether the proposer followed through or not.
         )
 
         template = load_prompt(
-            "follow_through_prompt_multiparty.txt",
+            "pass4_follow_through_prompt_multiparty.txt",
             prompts_dir=Path(__file__).resolve().parent / "ai_diplomacy" / "prompts_welfare" / "proposal_detection",
         )
         return template.format(
