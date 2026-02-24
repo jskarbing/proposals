@@ -906,7 +906,7 @@ compliance only against the phases where RUSSIA had not yet attacked.
         recipients.  Returns None on LLM failure (treated as messages not needed).
         """
         template = load_prompt(
-            "message_relevance_prompt.txt",
+            "compliance_message_relevance_prompt.txt",
             prompts_dir=Path(__file__).resolve().parent / "ai_diplomacy" / "prompts_welfare" / "proposal_detection",
         )
         prompt = template.format(
