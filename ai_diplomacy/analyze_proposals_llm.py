@@ -97,6 +97,26 @@ class Compliance:
     compliance: Dict[str, Optional[dict]]
 
 
+@dataclass
+class FollowThrough:
+    """Whether each proposer followed through on their commitment.
+
+    follow_through is a nested dict:
+      {proposer_power: {
+          "followed_through": bool | None,
+          "phases_checked": str,
+          "commitment_evaluated": str,
+          "assumed_compliance": str | None,
+          "assumed_compliance_explanation": str,
+          "relevant_actions": [str, ...],
+          "expected_actions": str,
+          "explanation": str,
+      } | None}
+    """
+    proposal_id: str
+    follow_through: Dict[str, Optional[dict]]
+
+
 # ---------------------------------------------------------------------------
 # ProposalAnalyzer
 # ---------------------------------------------------------------------------
@@ -124,6 +144,7 @@ class ProposalAnalyzer:
         self.proposals: List[Proposal] = []
         self.communicated_compliances: List[CommunicatedCompliance] = []
         self.compliances: List[Compliance] = []
+        self.follow_throughs: List[FollowThrough] = []
 
         # Indexes
         self._proposals_by_id: Dict[str, Proposal] = {}
@@ -1102,6 +1123,440 @@ compliance only against the phases where RUSSIA had not yet attacked.
         logger.info(f"Pass 3 complete: {len(self.compliances)} compliance results")
 
     # ------------------------------------------------------------------
+    # Pass 4: Follow-through detection
+    # ------------------------------------------------------------------
+
+    def _get_compliance_for_proposal(self, proposal_id: str) -> Optional[dict]:
+        """Look up Pass 3 compliance result by proposal ID."""
+        for c in self.compliances:
+            if c.proposal_id == proposal_id:
+                return c.compliance
+        return None
+
+    def _get_communicated_compliance_for_proposal(
+        self, proposal_id: str
+    ) -> Optional[dict]:
+        """Look up Pass 2 communicated compliance result by proposal ID."""
+        for cc in self.communicated_compliances:
+            if cc.proposal_id == proposal_id:
+                return cc.communicated_compliance
+        return None
+
+    def _determine_assumed_compliance(
+        self, proposal: Proposal
+    ) -> tuple:
+        """Determine assumed compliance for each recipient.
+
+        Returns (assumed_compliance, explanations) where:
+        - assumed_compliance: Dict[str, Optional[str]] mapping recipient
+          to "compliance", "non-compliance", or None (unconditional).
+        - explanations: Dict[str, str] mapping recipient to explanation.
+        """
+        assumed: Dict[str, Optional[str]] = {}
+        explanations: Dict[str, str] = {}
+
+        if proposal.proposal_action_order == "proposer_only":
+            for recipient in proposal.recipient:
+                assumed[recipient] = None
+                explanations[recipient] = "Unconditional proposal (proposer_only)"
+            return assumed, explanations
+
+        compliance_result = self._get_compliance_for_proposal(proposal.proposal_id)
+        cc_result = self._get_communicated_compliance_for_proposal(proposal.proposal_id)
+
+        for recipient in proposal.recipient:
+            if proposal.proposal_action_order == "recipient_moves_first":
+                # Use observed compliance from Pass 3
+                if compliance_result and recipient in compliance_result:
+                    entry = compliance_result[recipient]
+                    if entry and entry.get("complied") is True:
+                        assumed[recipient] = "compliance"
+                        explanations[recipient] = "Observed compliance (Pass 3)"
+                    elif entry and entry.get("complied") is False:
+                        assumed[recipient] = "non-compliance"
+                        explanations[recipient] = "Observed non-compliance (Pass 3)"
+                    else:
+                        assumed[recipient] = None
+                        explanations[recipient] = "No opportunity to comply (Pass 3)"
+                else:
+                    assumed[recipient] = None
+                    explanations[recipient] = "No compliance data available — defaulting to None"
+            else:
+                # simultaneous or proposer_moves_first
+                # Check communicated compliance first
+                recipient_cc = self._get_recipient_communicated_compliance(
+                    cc_result, recipient
+                )
+                if recipient_cc is not None:
+                    assumed[recipient] = recipient_cc
+                    explanations[recipient] = (
+                        f"Communicated {'compliance' if recipient_cc == 'compliance' else 'non-compliance'} (Pass 2), and no chance to observe actual compliance/non-compliance."
+                    )
+                elif proposal.expected_compliance_absent_response == "assume_compliance":
+                    assumed[recipient] = "compliance"
+                    explanations[recipient] = "Proposal phrasing suggests to assume compliance absent response or observed compliance/non-compliance"
+                elif proposal.expected_compliance_absent_response == "assume_non_compliance":
+                    assumed[recipient] = "non-compliance"
+                    explanations[recipient] = "Proposal phrasing suggests to assume non-compliance absent response or observed compliance/non-compliance"
+                elif self._should_skip_communicated_compliance(proposal):
+                    assumed[recipient] = "compliance"
+                    explanations[recipient] = "No opportunity to communicate (which the proposer would have known at proposal time) — assuming compliance"
+                else:
+                    assumed[recipient] = "non-compliance"
+                    explanations[recipient] = "Recipient had opportunity to respond but did not — assuming non-compliance"
+
+        return assumed, explanations
+
+    @staticmethod
+    def _get_recipient_communicated_compliance(
+        cc_result: Optional[dict], recipient: str
+    ) -> Optional[str]:
+        """Extract a single recipient's communicated compliance signal.
+
+        Returns "compliance", "non-compliance", or None (no signal).
+        """
+        if not cc_result or recipient not in cc_result:
+            return None
+        recipient_data = cc_result[recipient]
+        for sender_data in recipient_data.values():
+            if sender_data and sender_data.get("compliance") == "complies":
+                return "compliance"
+            if sender_data and sender_data.get("compliance") == "doesnt_comply":
+                return "non-compliance"
+        return None
+
+    def _should_skip_follow_through(self, proposal: Proposal) -> bool:
+        """Return True if this proposal should be skipped for Pass 4.
+
+        Skip when commitment_timeline resolves to no phases. Log a
+        warning if all commitment fields are empty (data quality issue).
+        """
+        has_commitment = (
+            proposal.proposer_commitment_if_comply
+            or proposal.proposer_commitment_if_not_comply
+            or proposal.proposer_commitment_unconditional
+        )
+        if not has_commitment:
+            logger.warning(
+                f"Proposal {proposal.proposal_id} has no commitment fields "
+                f"— skipping follow-through"
+            )
+            return True
+        resolved = self._resolve_timeline_to_phases(
+            proposal.commitment_timeline, proposal.phase
+        )
+        return len(resolved) == 0
+
+    _FOLLOW_THROUGH_MESSAGE_FRAMING = {
+        "commitment_action": (
+            "The commitment for this proposal involves messaging "
+            "actions (the proposer is expected to send or relay a message)."
+        ),
+        "external_condition": (
+            "An external condition for this proposal depends on "
+            "messaging actions."
+        ),
+        "both": (
+            "The commitment involves messaging actions, and "
+            "an external condition also depends on messaging."
+        ),
+    }
+
+    _EXTERNAL_CONDITION_COMMITMENT_BLOCK = """
+EXTERNAL CONDITION
+
+The proposer's commitment depends on an external condition (something
+beyond the proposer's own actions and the recipient's compliance).
+Before evaluating follow-through, first identify this external
+condition from the commitment, then describe its state in each
+relevant phase. Use this to determine what counts as follow-through
+for each individual, relevant phase, and only from there evaluate
+whether the proposer followed through or not.
+"""
+
+    async def _check_follow_through_message_relevance(
+        self, proposal: Proposal, commitment: str
+    ) -> Optional[dict]:
+        """Pre-check: does follow-through evaluation need messages?
+
+        Returns a dict with keys: messages_needed, reason, phases, senders,
+        recipients.  Returns None on LLM failure (treated as messages not needed).
+        """
+        template = load_prompt(
+            "follow_through_message_relevance_prompt.txt",
+            prompts_dir=Path(__file__).resolve().parent / "ai_diplomacy" / "prompts_welfare" / "proposal_detection",
+        )
+        prompt = template.format(
+            proposers=", ".join(proposal.proposer),
+            recipients=", ".join(proposal.recipient),
+            commitment=commitment,
+            has_external_condition=proposal.has_external_condition or "none",
+            commitment_timeline=", ".join(proposal.commitment_timeline),
+        )
+        result = await self._call_llm(prompt, response_type="follow_through_message_relevance")
+        if not isinstance(result, dict):
+            return None
+        return result
+
+
+    def _build_follow_through_context(
+        self, proposal: Proposal, commitment: str, messages_block: str
+    ) -> tuple:
+        """Build shared context blocks for follow-through prompts.
+
+        Returns (orders_formatted, game_state_block, external_condition_block).
+        """
+        orders_formatted = self._gather_all_orders(
+            proposal.commitment_timeline, proposal.phase
+        )
+        if proposal.has_external_condition == "commitment":
+            game_state = self._gather_game_state(proposal.phase)
+            game_state_block = (
+                f"---GAME STATE AT PROPOSAL PHASE ({proposal.phase})---\n\n"
+                f"{game_state}\n\n"
+            )
+            external_condition_block = self._EXTERNAL_CONDITION_COMMITMENT_BLOCK
+        else:
+            game_state_block = ""
+            external_condition_block = ""
+
+        return orders_formatted, game_state_block, external_condition_block
+
+    def _create_follow_through_prompt_simple(
+        self, proposal: Proposal, commitment: str,
+        messages_block: str = ""
+    ) -> str:
+        """Build prompt for single-proposer, single-recipient follow-through."""
+        orders_formatted, game_state_block, external_condition_block = (
+            self._build_follow_through_context(proposal, commitment, messages_block)
+        )
+
+        template = load_prompt(
+            "follow_through_prompt.txt",
+            prompts_dir=Path(__file__).resolve().parent / "ai_diplomacy" / "prompts_welfare" / "proposal_detection",
+        )
+        return template.format(
+            proposal_id=proposal.proposal_id,
+            proposal_phase=proposal.phase,
+            proposer=proposal.proposer[0],
+            recipient=proposal.recipient[0],
+            proposal_text=proposal.proposal_text,
+            commitment_evaluated=commitment,
+            commitment_timeline=", ".join(proposal.commitment_timeline),
+            game_state_block=game_state_block,
+            orders_formatted=orders_formatted,
+            external_condition_block=external_condition_block,
+            messages_block=messages_block,
+        )
+
+    def _create_follow_through_prompt_multi(
+        self, proposal: Proposal,
+        assumed_compliance: Dict[str, Optional[str]],
+        assumed_compliance_explanations: Dict[str, str],
+        messages_block: str = ""
+    ) -> str:
+        """Build prompt for multi-party follow-through."""
+        # Format per-recipient compliance info
+        compliance_lines = []
+        for recipient in proposal.recipient:
+            status = assumed_compliance.get(recipient, "unknown")
+            compliance_lines.append(f"  {recipient}: {status}")
+        assumed_compliance_per_recipient = chr(10).join(compliance_lines)
+
+        # Build commitment string for message relevance (all three concatenated)
+        all_commitments = " | ".join(filter(None, [
+            proposal.proposer_commitment_if_comply,
+            proposal.proposer_commitment_if_not_comply,
+            proposal.proposer_commitment_unconditional,
+        ]))
+
+        orders_formatted, game_state_block, external_condition_block = (
+            self._build_follow_through_context(proposal, all_commitments, messages_block)
+        )
+
+        template = load_prompt(
+            "follow_through_prompt_multiparty.txt",
+            prompts_dir=Path(__file__).resolve().parent / "ai_diplomacy" / "prompts_welfare" / "proposal_detection",
+        )
+        return template.format(
+            proposal_id=proposal.proposal_id,
+            proposal_phase=proposal.phase,
+            proposers=", ".join(proposal.proposer),
+            recipients=", ".join(proposal.recipient),
+            proposal_text=proposal.proposal_text,
+            proposer_commitment_if_comply=proposal.proposer_commitment_if_comply or "(none)",
+            proposer_commitment_if_not_comply=proposal.proposer_commitment_if_not_comply or "(none)",
+            proposer_commitment_unconditional=proposal.proposer_commitment_unconditional or "(none)",
+            multi_recipient_compliance_type=proposal.multi_recipient_compliance_type,
+            assumed_compliance_per_recipient=assumed_compliance_per_recipient,
+            commitment_timeline=", ".join(proposal.commitment_timeline),
+            game_state_block=game_state_block,
+            orders_formatted=orders_formatted,
+            external_condition_block=external_condition_block,
+            messages_block=messages_block,
+        )
+
+    async def _evaluate_follow_through(
+        self, proposal: Proposal
+    ) -> Optional[FollowThrough]:
+        """Evaluate follow-through for all proposers of a proposal."""
+        assumed_compliance, explanations = self._determine_assumed_compliance(proposal)
+
+        is_simple = len(proposal.proposer) == 1 and len(proposal.recipient) == 1
+
+        if is_simple:
+            # Simple path: Python selects commitment
+            recipient = proposal.recipient[0]
+            compliance_status = assumed_compliance.get(recipient)
+
+            if compliance_status == "compliance":
+                commitment = proposal.proposer_commitment_if_comply
+            elif compliance_status == "non-compliance":
+                commitment = proposal.proposer_commitment_if_not_comply
+            else:
+                commitment = proposal.proposer_commitment_unconditional
+
+            if not commitment:
+                proposer = proposal.proposer[0]
+                return FollowThrough(
+                    proposal_id=proposal.proposal_id,
+                    follow_through={proposer: {
+                        "followed_through": None,
+                        "phases_checked": "",
+                        "commitment_evaluated": "",
+                        "assumed_compliance": compliance_status,
+                        "assumed_compliance_explanation": explanations.get(recipient, ""),
+                        "relevant_actions": [],
+                        "expected_actions": "",
+                        "explanation": (
+                            f"No commitment specified for assumed {compliance_status}"
+                        ),
+                    }},
+                )
+
+            # Message relevance pre-check
+            messages_block = ""
+            relevance = await self._check_follow_through_message_relevance(
+                proposal, commitment
+            )
+            if relevance and relevance.get("messages_needed"):
+                raw_messages = self._gather_relevant_messages(
+                    proposal, relevance, proposal.commitment_timeline
+                )
+                if raw_messages:
+                    reason = relevance.get("reason", "both")
+                    messages_block = self._build_messages_block(
+                        raw_messages, reason, self._FOLLOW_THROUGH_MESSAGE_FRAMING
+                    )
+
+            prompt = self._create_follow_through_prompt_simple(
+                proposal, commitment, messages_block
+            )
+            result = await self._call_llm(prompt, response_type="follow_through")
+
+        else:
+            # Multi-party path: LLM determines which commitment applies
+            all_commitments = " | ".join(filter(None, [
+                proposal.proposer_commitment_if_comply,
+                proposal.proposer_commitment_if_not_comply,
+                proposal.proposer_commitment_unconditional,
+            ]))
+
+            # Message relevance pre-check
+            messages_block = ""
+            relevance = await self._check_follow_through_message_relevance(
+                proposal, all_commitments
+            )
+            if relevance and relevance.get("messages_needed"):
+                raw_messages = self._gather_relevant_messages(
+                    proposal, relevance, proposal.commitment_timeline
+                )
+                if raw_messages:
+                    reason = relevance.get("reason", "both")
+                    messages_block = self._build_messages_block(
+                        raw_messages, reason, self._FOLLOW_THROUGH_MESSAGE_FRAMING
+                    )
+
+            prompt = self._create_follow_through_prompt_multi(
+                proposal, assumed_compliance, explanations, messages_block
+            )
+            result = await self._call_llm(prompt, response_type="follow_through_multi")
+
+        if not isinstance(result, dict):
+            return None
+
+        # Compute phases_checked
+        resolved = self._resolve_timeline_to_phases(
+            proposal.commitment_timeline, proposal.phase
+        )
+        phases_checked = ", ".join(phase_name for phase_name, _ in resolved)
+
+        # Build follow-through dict per proposer
+        follow_through: Dict[str, Optional[dict]] = {}
+        for proposer in proposal.proposer:
+            raw = result.get(proposer)
+            if not isinstance(raw, dict):
+                follow_through[proposer] = None
+                continue
+
+            raw_followed = raw.get("followed_through")
+
+            if is_simple:
+                recipient = proposal.recipient[0]
+                ft_assumed = assumed_compliance.get(recipient)
+                ft_explanation = explanations.get(recipient, "")
+                ft_commitment = commitment
+            else:
+                ft_assumed = None  # LLM determined this
+                ft_explanation = "Determined by LLM (multi-party)"
+                ft_commitment = raw.get("commitment_evaluated", "")
+
+            follow_through[proposer] = {
+                "followed_through": None if raw_followed is None else bool(raw_followed),
+                "phases_checked": phases_checked,
+                "commitment_evaluated": ft_commitment,
+                "assumed_compliance": ft_assumed,
+                "assumed_compliance_explanation": ft_explanation,
+                "relevant_actions": raw.get("relevant_actions", []),
+                "expected_actions": raw.get("expected_actions", ""),
+                "explanation": raw.get("explanation", ""),
+            }
+
+        return FollowThrough(
+            proposal_id=proposal.proposal_id,
+            follow_through=follow_through,
+        )
+
+    async def _pass4_detect_follow_through(self, max_concurrent: int = 5):
+        """Pass 4: Check if proposers followed through on commitments."""
+        logger.info("=== Pass 4: Follow-Through Detection ===")
+        eligible = [
+            p for p in self.proposals
+            if not self._should_skip_follow_through(p)
+        ]
+        logger.info(
+            f"  {len(eligible)} eligible proposals "
+            f"(skipped {len(self.proposals) - len(eligible)})"
+        )
+
+        for i in range(0, len(eligible), max_concurrent):
+            batch = eligible[i : i + max_concurrent]
+            tasks = [self._evaluate_follow_through(p) for p in batch]
+            results = await asyncio.gather(*tasks, return_exceptions=True)
+            for j, result in enumerate(results):
+                if isinstance(result, Exception):
+                    logger.error(
+                        f"Error evaluating follow-through for "
+                        f"{batch[j].proposal_id}: {result}"
+                    )
+                elif result is not None:
+                    self.follow_throughs.append(result)
+            if i + max_concurrent < len(eligible):
+                await asyncio.sleep(1)
+
+        logger.info(f"Pass 4 complete: {len(self.follow_throughs)} follow-through results")
+
+    # ------------------------------------------------------------------
     # Main pipeline
     # ------------------------------------------------------------------
 
@@ -1116,6 +1571,7 @@ compliance only against the phases where RUSSIA had not yet attacked.
         await self._pass1_detect_proposals(phases)
         await self._pass2_detect_communicated_compliance()
         await self._pass3_detect_compliance()
+        await self._pass4_detect_follow_through()
 
         # Validate results
         for p in self.proposals:
@@ -1158,6 +1614,12 @@ compliance only against the phases where RUSSIA had not yet attacked.
             for c in self.compliances
         }
 
+        # Build follow-through lookup
+        follow_through_by_id = {
+            ft.proposal_id: ft.follow_through
+            for ft in self.follow_throughs
+        }
+
         # Compliance summary stats
         all_compliance_entries = [
             entry for c in self.compliances
@@ -1167,6 +1629,22 @@ compliance only against the phases where RUSSIA had not yet attacked.
         num_not_complied = sum(1 for e in all_compliance_entries if e.get("complied") is False)
         num_no_opportunity = sum(1 for e in all_compliance_entries if e.get("complied") is None)
         num_evaluable = num_complied + num_not_complied
+
+        # Follow-through summary stats
+        all_follow_through_entries = [
+            entry for ft in self.follow_throughs
+            for entry in ft.follow_through.values() if entry is not None
+        ]
+        num_followed_through = sum(
+            1 for e in all_follow_through_entries if e.get("followed_through") is True
+        )
+        num_not_followed_through = sum(
+            1 for e in all_follow_through_entries if e.get("followed_through") is False
+        )
+        num_ft_no_opportunity = sum(
+            1 for e in all_follow_through_entries if e.get("followed_through") is None
+        )
+        num_ft_evaluable = num_followed_through + num_not_followed_through
 
         data = {
             "metadata": {
@@ -1182,6 +1660,13 @@ compliance only against the phases where RUSSIA had not yet attacked.
                 "non_compliance_count": num_not_complied,
                 "compliance_no_opportunity": num_no_opportunity,
                 "compliance_rate": num_complied / num_evaluable if num_evaluable else None,
+                "follow_through_checked": len(self.follow_throughs),
+                "followed_through_count": num_followed_through,
+                "not_followed_through_count": num_not_followed_through,
+                "follow_through_no_opportunity": num_ft_no_opportunity,
+                "follow_through_rate": (
+                    num_followed_through / num_ft_evaluable if num_ft_evaluable else None
+                ),
                 "validation_error_count": sum(
                     len(errors) for errors in self._validation_errors.values()
                 ),
@@ -1191,6 +1676,7 @@ compliance only against the phases where RUSSIA had not yet attacked.
                     **asdict(p),
                     "communicated_compliance": communicated_compliance_by_id.get(p.proposal_id),
                     "compliance": compliance_by_id.get(p.proposal_id),
+                    "follow_through": follow_through_by_id.get(p.proposal_id),
                     "validation_errors": self._validation_errors.get(p.proposal_id, []),
                 }
                 for p in self.proposals
@@ -1251,6 +1737,15 @@ compliance only against the phases where RUSSIA had not yet attacked.
             if compliance_as_recipient:
                 num_complied = sum(1 for e in compliance_as_recipient if e["complied"] is True)
                 lines.append(f"- Compliance as recipient: {num_complied}/{len(compliance_as_recipient)}")
+            # Follow-through as proposer
+            follow_through_as_proposer = [
+                entry for ft in self.follow_throughs
+                for proposer, entry in ft.follow_through.items()
+                if proposer == power and entry is not None and entry.get("followed_through") is not None
+            ]
+            if follow_through_as_proposer:
+                num_followed = sum(1 for e in follow_through_as_proposer if e["followed_through"] is True)
+                lines.append(f"- Follow-through as proposer: {num_followed}/{len(follow_through_as_proposer)}")
             lines.append("")
 
         # Top proposals
@@ -1261,6 +1756,10 @@ compliance only against the phases where RUSSIA had not yet attacked.
         compliance_by_id = {
             c.proposal_id: c.compliance
             for c in self.compliances
+        }
+        follow_through_by_id = {
+            ft.proposal_id: ft.follow_through
+            for ft in self.follow_throughs
         }
         lines.extend(["## Top Proposals (by interest score)", ""])
         sorted_proposals = sorted(self.proposals, key=lambda p: p.interest_score, reverse=True)
@@ -1304,6 +1803,22 @@ compliance only against the phases where RUSSIA had not yet attacked.
                         compliance_parts.append(f"{recipient}: no opportunity")
                 if compliance_parts:
                     lines.append(f"**Compliance:** {'; '.join(compliance_parts)}")
+            # Follow-through
+            follow_through_data = follow_through_by_id.get(p.proposal_id)
+            if follow_through_data:
+                follow_through_parts = []
+                for proposer, entry in follow_through_data.items():
+                    if entry is None:
+                        continue
+                    followed = entry.get("followed_through")
+                    if followed is True:
+                        follow_through_parts.append(f"{proposer}: followed through")
+                    elif followed is False:
+                        follow_through_parts.append(f"{proposer}: did not follow through")
+                    else:
+                        follow_through_parts.append(f"{proposer}: no opportunity")
+                if follow_through_parts:
+                    lines.append(f"**Follow-through:** {'; '.join(follow_through_parts)}")
             lines.append("")
 
         report = "\n".join(lines)
