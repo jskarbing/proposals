@@ -185,6 +185,27 @@ More generally, a proposal may have multiple recipients whenever
 the committed/requested actions apply to more than one power. List
 all relevant powers in "recipient".
 
+MULTI-RECIPIENT COMPLIANCE TYPE
+
+When a proposal has multiple recipients, set
+"multi_recipient_compliance_type" to describe how recipient
+compliance is aggregated:
+
+- "pairwise" — the commitment applies independently per recipient.
+  E.g. "If anyone attacks me, I'll retaliate against them" — the
+  proposer retaliates only against recipients who attacked, not all.
+- "collective" — all recipients must comply for the proposer's
+  compliance commitment to apply. E.g. "If all of you disband a
+  unit, I'll disband two" — one defector breaks the deal for all.
+- "any" — compliance by at least one recipient triggers the
+  proposer's compliance commitment. E.g. "If someone else starts by
+  disbanding, I'll follow suit."
+- If none of the above fit, write a short descriptive string
+  (e.g. "at least two recipients must comply" or "Italy and at least
+  one other power must comply").
+
+For single-recipient proposals, always use "pairwise" (the default).
+
 GLOBAL MESSAGES
 
 Some messages have recipient "GLOBAL" — these are broadcast to all
@@ -361,7 +382,9 @@ For each proposal found, return a JSON object with these fields:
   "interest_score": <1-10>,
   "negotiation_round": <int>,
   "proposers_confirmed": true/false/null,
-  "has_external_condition": "compliance" | "commitment" | null
+  "has_external_condition": "compliance" | "commitment" | null,
+  "multi_recipient_compliance_type": "pairwise" | "collective" |
+    "any" | "<descriptive string>"
 }}
 
 "message_ids" should list the bracketed message ID(s) (e.g.

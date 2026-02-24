@@ -61,6 +61,7 @@ class Proposal:
     negotiation_round: int = -1             # Which negotiation round (-1 = unknown)
     is_last_round: bool = False             # Was this proposed in the final negotiation round?
     proposers_confirmed: Optional[bool] = None  # Multi-proposer claim confirmed? (None for single proposer)
+    multi_recipient_compliance_type: str = "pairwise"  # "pairwise", "collective", "any", or free-form description
     has_external_condition: Optional[str] = None  # "compliance", "commitment", or None
     compliance_requires_messages: Optional[str] = None  # "compliance_action", "external_condition", "both", or None (set by Pass 3)
 
@@ -532,6 +533,7 @@ class ProposalAnalyzer:
                 negotiation_round=negotiation_round,
                 is_last_round=(negotiation_round == total_negotiation_rounds - 1),
                 proposers_confirmed=proposers_confirmed,
+                multi_recipient_compliance_type=item.get("multi_recipient_compliance_type", "pairwise"),
                 has_external_condition=item.get("has_external_condition") or None,
             )
             proposals.append(proposal)
