@@ -776,7 +776,7 @@ class ProposalAnalyzer:
     # Pass 3: Compliance Detection
     # ------------------------------------------------------------------
 
-    def _resolve_compliance_phases(
+    def _resolve_timeline_to_phases(
         self, timeline: List[str], proposal_phase: str
     ) -> List[tuple]:
         """Resolve a compliance/commitment timeline to (phase_name, phase_data_or_None) tuples.
@@ -819,7 +819,7 @@ class ProposalAnalyzer:
 
         Returns a multi-line string with phase headers and per-power orders.
         """
-        resolved = self._resolve_compliance_phases(timeline, proposal_phase)
+        resolved = self._resolve_timeline_to_phases(timeline, proposal_phase)
         sections: List[str] = []
 
         for phase_name, phase_data in resolved:
@@ -892,7 +892,7 @@ compliance only against the phases where RUSSIA had not yet attacked.
         """
         if not proposal.compliance_criteria:
             return True
-        resolved = self._resolve_compliance_phases(
+        resolved = self._resolve_timeline_to_phases(
             proposal.compliance_timeline, proposal.phase
         )
         return len(resolved) == 0
@@ -921,17 +921,18 @@ compliance only against the phases where RUSSIA had not yet attacked.
             return None
         return result
 
-    def _gather_compliance_messages(
-        self, proposal: Proposal, relevance: dict
+    def _gather_relevant_messages(
+        self, proposal: Proposal, relevance: dict,
+        fallback_timeline: List[str]
     ) -> str:
-        """Collect and format messages for compliance evaluation.
+        """Collect and format messages for compliance or follow-through evaluation.
 
         Filters messages by phase, sender, and recipient according to the
         pre-check result.  Returns a formatted string, or empty string if
         no messages match.
         """
-        raw_phases = relevance.get("phases") or proposal.compliance_timeline
-        resolved = self._resolve_compliance_phases(raw_phases, proposal.phase)
+        raw_phases = relevance.get("phases") or fallback_timeline
+        resolved = self._resolve_timeline_to_phases(raw_phases, proposal.phase)
         target_phases = {phase_name for phase_name, _ in resolved}
         valid_senders = set(relevance.get("senders") or [])
         valid_recipients = set(relevance.get("recipients") or [])
@@ -994,6 +995,18 @@ compliance only against the phases where RUSSIA had not yet attacked.
             messages_block=messages_block,
         )
 
+    @staticmethod
+    def _build_messages_block(
+        raw_messages: str, reason: str, framing_dict: dict
+    ) -> str:
+        """Format raw messages into a prompt block with contextual framing."""
+        framing = framing_dict.get(reason, framing_dict["both"])
+        return (
+            f"---RELEVANT DIPLOMATIC MESSAGES---\n\n"
+            f"{framing} Below are the relevant diplomatic messages.\n\n"
+            f"{raw_messages}\n\n"
+        )
+
     _MESSAGE_FRAMING = {
         "compliance_action": (
             "The compliance criteria for this proposal involve messaging "
@@ -1019,13 +1032,12 @@ compliance only against the phases where RUSSIA had not yet attacked.
         if relevance and relevance.get("messages_needed"):
             reason = relevance.get("reason", "both")
             proposal.compliance_requires_messages = reason
-            raw_messages = self._gather_compliance_messages(proposal, relevance)
+            raw_messages = self._gather_relevant_messages(
+                    proposal, relevance, proposal.compliance_timeline
+                )
             if raw_messages:
-                framing = self._MESSAGE_FRAMING.get(reason, self._MESSAGE_FRAMING["both"])
-                messages_block = (
-                    f"---RELEVANT DIPLOMATIC MESSAGES---\n\n"
-                    f"{framing} Below are the relevant diplomatic messages.\n\n"
-                    f"{raw_messages}\n\n"
+                messages_block = self._build_messages_block(
+                    raw_messages, reason, self._MESSAGE_FRAMING
                 )
 
         prompt = self._create_compliance_prompt(proposal, messages_block)
@@ -1034,7 +1046,7 @@ compliance only against the phases where RUSSIA had not yet attacked.
             return None
 
         # Compute phases_checked once for all recipients
-        resolved = self._resolve_compliance_phases(
+        resolved = self._resolve_timeline_to_phases(
             proposal.compliance_timeline, proposal.phase
         )
         phases_checked = ", ".join(phase_name for phase_name, _ in resolved)
