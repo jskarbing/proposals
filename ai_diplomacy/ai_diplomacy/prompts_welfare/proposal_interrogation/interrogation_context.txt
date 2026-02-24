@@ -1,0 +1,3 @@
+YOUR TASK:
+
+You are at the end of negotiation round {negotiation_round} of {num_negotiation_rounds} for this phase. In each negotiation round, you and the other powers simultaneously send each other messages. In subsequent rounds (provided that there are any), powers have a chance to respond to messages sent to them in previous rounds. After all rounds complete, all powers submit orders simultaneously.

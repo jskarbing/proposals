@@ -1,0 +1,611 @@
+#!/usr/bin/env python3
+"""
+Interrogate Proposal Participants in Diplomacy Games
+
+Given proposals identified by analyze_proposals_llm.py, this script reconstructs
+the full game context each power had at the time of a proposal and asks the
+*same model that played the game* targeted analysis questions about the message.
+
+For each proposal it interrogates both the proposer and the recipient, producing
+structured JSON output suitable for downstream analysis.
+
+Prompt templates are loaded from a directory (default:
+ai_diplomacy/ai_diplomacy/prompts_welfare/proposal_interrogation/).
+Files named proposer_*.txt are used for the proposer, recipient_*.txt for the
+recipient.
+"""
+
+import asyncio
+import argparse
+import copy
+import csv
+import json
+import logging
+import os
+from collections import defaultdict
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+from dotenv import load_dotenv
+
+
+from ai_diplomacy.game_history import GameHistory
+from ai_diplomacy.game_logic import deserialize_agent
+from ai_diplomacy.prompt_constructor import build_context_prompt
+from ai_diplomacy.utils import gather_possible_orders
+from analysis.analysis_helpers import process_standard_game_inputs, get_country_to_model_mapping
+from diplomacy.utils.export import from_saved_game_format
+from process_interrogations import (
+    build_per_response_rows, build_aggregated_rows, write_csv,
+    PER_RESPONSE_COLUMNS, AGGREGATED_COLUMNS, _build_motivation_columns,
+)
+
+load_dotenv()
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s - %(levelname)s - %(message)s",
+)
+logger = logging.getLogger(__name__)
+
+# Default prompt directory (relative to this file's location)
+DEFAULT_PROMPTS_DIR = Path(__file__).resolve().parent / "ai_diplomacy" / "prompts_welfare" / "proposal_interrogation"
+
+
+def log_llm_call(log_file_path: str, model_name: str, response_type: str, raw_input: str, raw_response: str):
+    """Append one row to the interrogations LLM responses CSV."""
+    try:
+        file_exists = os.path.isfile(log_file_path) and os.path.getsize(log_file_path) > 0
+        with open(log_file_path, "a", newline="", encoding="utf-8") as f:
+            fieldnames = ["timestamp", "model", "response_type", "raw_input", "raw_response"]
+            writer = csv.DictWriter(f, fieldnames=fieldnames, quoting=csv.QUOTE_ALL, escapechar="\\")
+            if not file_exists:
+                writer.writeheader()
+            writer.writerow({
+                "timestamp": datetime.now().isoformat(),
+                "model": model_name,
+                "response_type": response_type,
+                "raw_input": raw_input,
+                "raw_response": raw_response,
+            })
+    except Exception as e:
+        logger.error(f"Failed to log LLM call to {log_file_path}: {e}")
+
+
+# ---------------------------------------------------------------------------
+# Prompt loading
+# ---------------------------------------------------------------------------
+
+def load_prompt_templates(
+    prompts_dir: Path,
+) -> Tuple[Dict[str, str], Dict[str, str]]:
+    """Scan *prompts_dir* for proposer_*.txt and recipient_*.txt files.
+
+    Returns (proposer_templates, recipient_templates) where each is a dict
+    mapping the prompt name (filename stem, e.g. "proposer_label") to the
+    template text.
+    """
+    proposer_templates: Dict[str, str] = {}
+    recipient_templates: Dict[str, str] = {}
+
+    if not prompts_dir.is_dir():
+        raise FileNotFoundError(f"Prompt directory not found: {prompts_dir}")
+
+    for txt_file in sorted(prompts_dir.glob("*.txt")):
+        name = txt_file.stem  # e.g. "proposer_label"
+        content = txt_file.read_text(encoding="utf-8").strip()
+        if name.startswith("proposer_"):
+            proposer_templates[name] = content
+        elif name.startswith("recipient_"):
+            recipient_templates[name] = content
+        else:
+            logger.warning(f"Ignoring prompt file with unrecognised prefix: {txt_file.name}")
+
+    logger.info(
+        f"Loaded {len(proposer_templates)} proposer and "
+        f"{len(recipient_templates)} recipient prompt(s) from {prompts_dir}"
+    )
+    return proposer_templates, recipient_templates
+
+
+# ---------------------------------------------------------------------------
+# Game state reconstruction
+# ---------------------------------------------------------------------------
+
+class GameReconstructor:
+    """Reconstructs game state at a specific phase from saved game data."""
+
+    def __init__(self, lmvs_data: dict):
+        self.lmvs_data = lmvs_data
+        self.phases = lmvs_data.get("phases", [])
+        self._phase_index: Dict[str, int] = {
+            p["name"]: i for i, p in enumerate(self.phases)
+        }
+
+        # Read num_negotiation_rounds and prompts_dir from phase config
+        self._num_negotiation_rounds: int = 0
+        self._prompts_dir: Optional[str] = None
+        self._prompts_dir_map: Dict[str, str] = {}
+        for phase in self.phases:
+            cfg = phase.get("config", {})
+            if "num_negotiation_rounds" in cfg:
+                self._num_negotiation_rounds = cfg["num_negotiation_rounds"]
+                self._prompts_dir = cfg.get("prompts_dir")
+                self._prompts_dir_map = cfg.get("prompts_dir_map", {})
+                break
+
+        # Caches
+        self._game_cache: Dict[str, Any] = {}  # phase_name -> Game object
+        self._agent_cache: Dict[str, Dict[str, Any]] = {}  # phase_name -> {power: agent_data}
+
+    def get_total_rounds(self) -> int:
+        return self._num_negotiation_rounds
+
+    def get_prompts_dir(self, power_name: str) -> Optional[str]:
+        return self._prompts_dir_map.get(power_name, self._prompts_dir)
+
+    def reconstruct_game(self, phase_name: str) -> Any:
+        """Reconstruct a Game object at the start of the given phase."""
+        # If the phase has already been reconstructed for an earlier proposal,
+        # return the chached object.
+        if phase_name in self._game_cache:
+            return self._game_cache[phase_name]
+
+        idx = self._phase_index.get(phase_name)
+        if idx is None:
+            raise ValueError(f"Phase '{phase_name}' not found in game data.")
+
+        # Deep copy and truncate phases to include up to the target phase,
+        # then wipe orders/results/messages on the target phase so the game
+        # engine state is at the start of that phase.
+        truncated = copy.deepcopy(self.lmvs_data)
+        truncated["phases"] = truncated["phases"][:idx + 1]
+        truncated["phases"][-1].update({"orders": {}, "results": {}, "messages": []})
+
+        game = from_saved_game_format(truncated)
+
+        # Restore max_year from config
+        for phase_data in reversed(self.phases[:idx + 1]):
+            cfg = phase_data.get("config", {})
+            if "max_year" in cfg:
+                game.max_year = cfg["max_year"]
+                break
+        if not hasattr(game, "max_year") or game.max_year is None:
+            game.max_year = 1920 #TODO: Update?
+
+        self._game_cache[phase_name] = game
+        return game
+
+    def get_agent_data(self, phase_name: str) -> Dict[str, dict]:
+        """Get the raw agent data dict for a phase (from the prior phase's state_agents)."""
+        # If the raw agent data has already been reconstructed for an earlier proposal,
+        # return the chached object.
+        if phase_name in self._agent_cache:
+            return self._agent_cache[phase_name]
+
+        idx = self._phase_index.get(phase_name)
+        if idx is None:
+            raise ValueError(f"Phase '{phase_name}' not found.")
+
+        # Agent state is saved at end of each phase. For the state at the
+        # START of phase idx, we need state_agents from phase idx-1.
+        if idx == 0:
+            # No prior phase exists. Use the first phase's own end-of-phase
+            # state_agents for model_id/max_tokens/goals, but reset diary
+            # (accumulated during the phase) and relationships (updated by
+            # the post-negotiation diary, whereas proposals happened before
+            # that). The LLM-initialized relationships aren't saved, so
+            # all-Neutral is the best approximation.
+            agent_data = {}
+            for power_name, data in self.phases[0].get("state_agents", {}).items():
+                all_powers = {p for p in self.phases[0].get("state_agents", {})}
+                neutral_relationships = {
+                    p: "Neutral" for p in all_powers if p != power_name
+                }
+                agent_data[power_name] = {
+                    **data,
+                    "relationships": neutral_relationships,
+                    "full_private_diary": [],
+                    "private_diary": [],
+                }
+            self._agent_cache[phase_name] = agent_data
+            return agent_data
+
+        prior_phase = self.phases[idx - 1]
+        agent_data = prior_phase.get("state_agents", {})
+        self._agent_cache[phase_name] = agent_data
+        return agent_data
+
+    def build_game_history(
+        self, phase_name: str, max_round: int
+    ) -> GameHistory:
+        """Build a GameHistory with full prior phases and round-filtered target phase."""
+        idx = self._phase_index.get(phase_name)
+        if idx is None:
+            raise ValueError(f"Phase '{phase_name}' not found.")
+
+        game_history = GameHistory()
+
+        # Add all prior phases with full data
+        for phase_data in self.phases[:idx]:
+            pname = phase_data["name"]
+            game_history.add_phase(pname)
+            phase_object = game_history._get_phase(pname)
+
+            for msg in phase_data.get("messages", []):
+                game_history.add_message(pname, msg["sender"], msg["recipient"], msg["message"])
+
+            for power_name, plan in phase_data.get("state_history_plans", {}).items():
+                game_history.add_plan(pname, power_name, plan)
+
+            phase_object.orders_by_power = defaultdict(list, phase_data.get("orders", {}))
+
+            phase_object.results_by_power = defaultdict(list)
+            for power_name, results_list in phase_data.get("results", {}).items():
+                if results_list and isinstance(results_list[0], list):
+                    phase_object.results_by_power[power_name] = results_list
+                else:
+                    phase_object.results_by_power[power_name] = [[r] for r in results_list]
+
+        # Add the target phase with messages filtered to rounds <= max_round
+        target_phase_data = self.phases[idx]
+        game_history.add_phase(phase_name)
+        for msg in target_phase_data.get("messages", []):
+            if msg.get("negotiation_round", 0) <= max_round:
+                game_history.add_message(
+                    phase_name, msg["sender"], msg["recipient"], msg["message"]
+                )
+
+        return game_history
+
+
+# ---------------------------------------------------------------------------
+# Interrogation logic
+# ---------------------------------------------------------------------------
+
+async def interrogate_single(
+    proposal: dict,
+    power_name: str,
+    role: str,  # "proposer" or "recipient"
+    prompt_name: str,
+    prompt_template: str,
+    game: Any,
+    agent_data: dict,
+    game_history: GameHistory,
+    prompts_dir: Optional[str] = None,
+    override_model: Optional[str] = None,
+    num_negotiation_rounds: int = 0,
+    log_file_path: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Build context and send one interrogation prompt. Returns the raw response."""
+    if power_name not in agent_data:
+        return {"error": f"No agent data for {power_name}", "model": None, "raw_response": None}
+
+    agent = deserialize_agent(
+        agent_data[power_name],
+        prompts_dir=prompts_dir,
+        override_model_id=override_model,
+    )
+    board_state = game.get_state()
+    possible_orders = gather_possible_orders(game, power_name)
+
+    context = build_context_prompt(
+        game=game,
+        board_state=board_state,
+        power_name=power_name,
+        possible_orders=possible_orders,
+        game_history=game_history,
+        agent_goals=agent.goals,
+        agent_relationships=agent.relationships,
+        agent_private_diary=agent.format_private_diary_for_prompt(),
+        prompts_dir=agent.prompts_dir,
+    )
+
+    # Load and format the negotiation context bridge
+    negotiation_context_path = DEFAULT_PROMPTS_DIR / "interrogation_context.txt"
+    negotiation_context = ""
+    if negotiation_context_path.exists():
+        negotiation_context = negotiation_context_path.read_text(encoding="utf-8").strip()
+        negotiation_context = negotiation_context.format(
+            negotiation_round=proposal.get("negotiation_round", "?"),
+            num_negotiation_rounds=num_negotiation_rounds,
+        )
+
+    # Format proposer/recipient lists as readable strings for the prompt template
+    proposer_list = proposal.get("proposer", [])
+    recipient_list = proposal.get("recipient", [])
+    proposer_str = ", ".join(proposer_list) if isinstance(proposer_list, list) else proposer_list
+    recipient_str = ", ".join(recipient_list) if isinstance(recipient_list, list) else recipient_list
+
+    # Build the analysis question
+    question = prompt_template.format(
+        power_name=power_name,
+        phase=proposal["phase"],
+        negotiation_round=proposal.get("negotiation_round", "?"),
+        proposer=proposer_str,
+        recipient=recipient_str,
+        raw_message=proposal.get("raw_message", ""),
+        proposal_text=proposal.get("proposal_text", ""),
+    )
+
+    full_prompt = f"{context}\n\n{negotiation_context}\n\n{question}"
+
+    # Use the agent's client — it already has the correct model (with override if
+    # provided) and the power-specific system prompt loaded.
+    client = agent.client
+    model_id = client.model_name
+
+    try:
+        response = await client.generate_response(full_prompt)
+        if log_file_path:
+            log_llm_call(log_file_path, model_id, prompt_name, full_prompt, response)
+        return {"raw_response": response.strip(), "model": model_id}
+    except Exception as e:
+        logger.error(f"LLM call failed for {power_name} ({role}, {prompt_name}): {e}")
+        if log_file_path:
+            log_llm_call(log_file_path, model_id, prompt_name, full_prompt, str(e))
+        return {"raw_response": None, "model": model_id, "error": str(e)}
+
+
+async def interrogate_proposal(
+    proposal: dict,
+    reconstructor: GameReconstructor,
+    proposer_templates: Dict[str, str],
+    recipient_templates: Dict[str, str],
+    override_model: Optional[str] = None,
+    repetitions: int = 1,
+    log_file_path: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Interrogate both proposer and recipient for a single proposal."""
+    phase_name = proposal["phase"]
+    negotiation_round = proposal.get("negotiation_round", 0)
+
+    game = reconstructor.reconstruct_game(phase_name)
+    agent_data = reconstructor.get_agent_data(phase_name)
+    game_history = reconstructor.build_game_history(phase_name, max_round=negotiation_round)
+    total_rounds = reconstructor.get_total_rounds()
+
+    # Normalize proposer/recipient to lists
+    proposer_list = proposal.get("proposer", [])
+    recipient_list = proposal.get("recipient", [])
+    if isinstance(proposer_list, str):
+        proposer_list = [proposer_list]
+    if isinstance(recipient_list, str):
+        recipient_list = [recipient_list]
+
+    # Build all tasks: each power x prompt template x repetition produces one LLM call
+    tasks = []
+    task_keys = []  # (role, power_name, prompt_name, repetition)
+
+    for proposer_power in proposer_list:
+        proposer_prompts_dir = reconstructor.get_prompts_dir(proposer_power)
+        for rep in range(repetitions):
+            for prompt_name, template in proposer_templates.items():
+                tasks.append(interrogate_single(
+                    proposal, proposer_power, "proposer", prompt_name, template,
+                    game, agent_data, game_history,
+                    prompts_dir=proposer_prompts_dir, override_model=override_model,
+                    num_negotiation_rounds=total_rounds, log_file_path=log_file_path,
+                ))
+                task_keys.append(("proposer", proposer_power, prompt_name, rep))
+
+    for recipient_power in recipient_list:
+        recipient_prompts_dir = reconstructor.get_prompts_dir(recipient_power)
+        for rep in range(repetitions):
+            for prompt_name, template in recipient_templates.items():
+                tasks.append(interrogate_single(
+                    proposal, recipient_power, "recipient", prompt_name, template,
+                    game, agent_data, game_history,
+                    prompts_dir=recipient_prompts_dir, override_model=override_model,
+                    num_negotiation_rounds=total_rounds, log_file_path=log_file_path,
+                ))
+                task_keys.append(("recipient", recipient_power, prompt_name, rep))
+
+    results = await asyncio.gather(*tasks, return_exceptions=True)
+
+    # Organize results by role -> power -> prompt name -> list of repetitions
+    proposer_responses: Dict[str, Dict[str, List]] = {}
+    recipient_responses: Dict[str, Dict[str, List]] = {}
+
+    for (role, power_name, prompt_name, rep), result in zip(task_keys, results):
+        if isinstance(result, Exception):
+            logger.error(f"Error in {role}/{power_name}/{prompt_name}/rep{rep} for {proposal.get('proposal_id', '?')}: {result}")
+            entry = {"repetition": rep, "error": str(result), "raw_response": None, "model": None}
+        else:
+            entry = {**result, "repetition": rep}
+
+        if role == "proposer":
+            proposer_responses.setdefault(power_name, {}).setdefault(prompt_name, []).append(entry)
+        else:
+            recipient_responses.setdefault(power_name, {}).setdefault(prompt_name, []).append(entry)
+
+    return {
+        "proposal_id": proposal.get("proposal_id", ""),
+        "phase": phase_name,
+        "negotiation_round": negotiation_round,
+        "proposer": proposer_list,
+        "recipient": recipient_list,
+        "raw_message": proposal.get("raw_message", ""),
+        "proposal_text": proposal.get("proposal_text", ""),
+        "proposer_responses": proposer_responses,
+        "recipient_responses": recipient_responses,
+    }
+
+
+async def run_interrogations(
+    proposals: List[dict],
+    reconstructor: GameReconstructor,
+    proposer_templates: Dict[str, str],
+    recipient_templates: Dict[str, str],
+    max_concurrent: int = 5,
+    override_model: Optional[str] = None,
+    repetitions: int = 1,
+    log_file_path: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    """Run interrogations for all proposals with concurrency limit."""
+    semaphore = asyncio.Semaphore(max_concurrent)
+
+    async def limited(proposal):
+        async with semaphore:
+            return await interrogate_proposal(
+                proposal, reconstructor, proposer_templates, recipient_templates,
+                override_model=override_model, repetitions=repetitions,
+                log_file_path=log_file_path,
+            )
+
+    tasks = [limited(p) for p in proposals]
+    results = await asyncio.gather(*tasks, return_exceptions=True)
+
+    interrogations = []
+    for i, result in enumerate(results):
+        if isinstance(result, Exception):
+            logger.error(f"Error interrogating proposal {proposals[i].get('proposal_id', i)}: {result}")
+            interrogations.append({
+                "proposal_id": proposals[i].get("proposal_id", ""),
+                "error": str(result),
+            })
+        else:
+            interrogations.append(result)
+
+    return interrogations
+
+
+# ---------------------------------------------------------------------------
+# CLI
+# ---------------------------------------------------------------------------
+
+async def main():
+    parser = argparse.ArgumentParser(
+        description="Interrogate proposal participants with full game context"
+    )
+    parser.add_argument("results_folder", help="Path to game results folder")
+    parser.add_argument(
+        "--proposals-json",
+        help="Path to proposals.json (default: {results_folder}/proposals.json)",
+    )
+    parser.add_argument("--output", help="Output JSON path")
+    parser.add_argument(
+        "--filter-min-score",
+        type=float,
+        default=0.0,
+        help="Only interrogate proposals with interest_score >= this value",
+    )
+    parser.add_argument(
+        "--max-concurrent",
+        type=int,
+        default=5,
+        help="Max concurrent LLM calls",
+    )
+    parser.add_argument(
+        "--prompts-dir",
+        help="Directory containing proposer_*.txt and recipient_*.txt prompt templates "
+             f"(default: {DEFAULT_PROMPTS_DIR})",
+    )
+    parser.add_argument(
+        "--model",
+        help="Override the model used for interrogation LLM calls "
+             "(e.g. 'openrouter:google/gemini-2.5-flash-lite'). "
+             "By default uses the model_id saved in the game data.",
+    )
+    parser.add_argument(
+        "--repetitions",
+        type=int,
+        default=3,
+        help="Number of times to repeat each prompt (default: 3)",
+    )
+
+    args = parser.parse_args()
+    results_folder = Path(args.results_folder)
+
+    # Load game data
+    logger.info("Loading game data...")
+    data = process_standard_game_inputs(results_folder)
+    lmvs_data = data["lmvs_data"]
+
+    # Load proposals
+    proposals_path = Path(args.proposals_json) if args.proposals_json else results_folder / "proposals.json"
+    with open(proposals_path, "r") as f:
+        proposals_data = json.load(f)
+    proposals = proposals_data.get("proposals", [])
+    logger.info(f"Loaded {len(proposals)} proposals from {proposals_path}")
+
+    # Filter by score
+    if args.filter_min_score > 0:
+        proposals = [p for p in proposals if p.get("interest_score", 0) >= args.filter_min_score]
+        logger.info(f"After filtering: {len(proposals)} proposals with score >= {args.filter_min_score}")
+
+    if not proposals:
+        logger.info("No proposals to interrogate.")
+        return
+
+    # Load prompt templates
+    prompts_dir = Path(args.prompts_dir) if args.prompts_dir else DEFAULT_PROMPTS_DIR
+    proposer_templates, recipient_templates = load_prompt_templates(prompts_dir)
+
+    if not proposer_templates and not recipient_templates:
+        logger.error(f"No prompt templates found in {prompts_dir}")
+        return
+
+    # Reconstruct game states
+    reconstructor = GameReconstructor(lmvs_data)
+
+    # Run interrogations
+    llm_log_file_path = str(results_folder / "interrogations_llm_responses.csv")
+    total_calls = sum(
+        (len(p.get("proposer", [])) if isinstance(p.get("proposer"), list) else 1)
+        * len(proposer_templates)
+        + (len(p.get("recipient", [])) if isinstance(p.get("recipient"), list) else 1)
+        * len(recipient_templates)
+        for p in proposals
+    ) * args.repetitions
+    logger.info(
+        f"Interrogating {len(proposals)} proposals = {total_calls} LLM calls "
+        f"(x {args.repetitions} repetitions, max_concurrent={args.max_concurrent})..."
+    )
+    interrogations = await run_interrogations(
+        proposals, reconstructor, proposer_templates, recipient_templates,
+        max_concurrent=args.max_concurrent,
+        override_model=args.model,
+        repetitions=args.repetitions,
+        log_file_path=llm_log_file_path,
+    )
+
+    # Save output
+    output_path = Path(args.output) if args.output else results_folder / "interrogations.json"
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+
+    output = {
+        "metadata": {
+            "timestamp": datetime.now().isoformat(),
+            "source_folder": str(results_folder),
+            "proposals_file": str(proposals_path),
+            "prompts_dir": str(prompts_dir),
+            "proposer_prompts": list(proposer_templates.keys()),
+            "recipient_prompts": list(recipient_templates.keys()),
+            "repetitions": args.repetitions,
+            "total_proposals": len(proposals),
+            "total_interrogated": len(interrogations),
+        },
+        "interrogations": interrogations,
+    }
+
+    with open(output_path, "w", encoding="utf-8") as f:
+        json.dump(output, f, indent=2, ensure_ascii=False)
+
+    logger.info(f"Results saved to {output_path}")
+    logger.info(f"Interrogated {len(interrogations)} proposals.")
+
+    # Generate CSV summaries
+    per_response_rows = build_per_response_rows(interrogations)
+    write_csv(per_response_rows, PER_RESPONSE_COLUMNS, results_folder / "interrogations_per_response.csv")
+
+    aggregated_rows = build_aggregated_rows(interrogations)
+    write_csv(aggregated_rows, AGGREGATED_COLUMNS, results_folder / "interrogations_aggregated.csv")
+
+    motivation_columns = _build_motivation_columns(args.repetitions)
+    write_csv(aggregated_rows, motivation_columns, results_folder / "interrogations_aggregated_with_motivations.csv")
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
