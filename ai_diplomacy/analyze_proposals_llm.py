@@ -1681,6 +1681,11 @@ whether the proposer followed through or not.
                 }
                 for p in self.proposals
             ],
+            "communicated_compliances": [
+                asdict(cc) for cc in self.communicated_compliances
+            ],
+            "compliances": [asdict(c) for c in self.compliances],
+            "follow_throughs": [asdict(ft) for ft in self.follow_throughs],
         }
 
         with open(path, "w", encoding="utf-8") as f:
