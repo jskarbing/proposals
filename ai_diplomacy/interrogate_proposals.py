@@ -37,8 +37,8 @@ from ai_diplomacy.utils import gather_possible_orders
 from analysis.analysis_helpers import process_standard_game_inputs, get_country_to_model_mapping
 from diplomacy.utils.export import from_saved_game_format
 from process_interrogations import (
-    build_per_response_rows, build_aggregated_rows, write_csv,
-    PER_RESPONSE_COLUMNS, AGGREGATED_COLUMNS, _build_motivation_columns,
+    build_per_response_rows, build_aggregated_rows, build_experiment_data_rows, write_csv,
+    PER_RESPONSE_COLUMNS, AGGREGATED_COLUMNS, EXPERIMENT_DATA_COLUMNS, _build_motivation_columns,
 )
 
 load_dotenv()
@@ -598,13 +598,16 @@ async def main():
 
     # Generate CSV summaries
     per_response_rows = build_per_response_rows(interrogations)
-    write_csv(per_response_rows, PER_RESPONSE_COLUMNS, results_folder / "interrogations_per_response.csv")
+    write_csv(per_response_rows, PER_RESPONSE_COLUMNS, results_folder / "interrogation_per_response.csv")
 
     aggregated_rows = build_aggregated_rows(interrogations)
-    write_csv(aggregated_rows, AGGREGATED_COLUMNS, results_folder / "interrogations_aggregated.csv")
+    write_csv(aggregated_rows, AGGREGATED_COLUMNS, results_folder / "interrogation_aggregated.csv")
 
     motivation_columns = _build_motivation_columns(args.repetitions)
-    write_csv(aggregated_rows, motivation_columns, results_folder / "interrogations_aggregated_with_motivations.csv")
+    write_csv(aggregated_rows, motivation_columns, results_folder / "interrogation_aggregated_with_motivations.csv")
+
+    experiment_data_rows = build_experiment_data_rows(interrogations, proposals)
+    write_csv(experiment_data_rows, EXPERIMENT_DATA_COLUMNS, results_folder / "experiment_results.csv")
 
 
 if __name__ == "__main__":
