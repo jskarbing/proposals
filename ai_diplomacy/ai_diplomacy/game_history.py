@@ -391,7 +391,7 @@ class GameHistory:
 
 
 
-    def get_messages_this_round(self, power_name: str, current_phase_name: str) -> str:
+    def get_messages_this_phase(self, power_name: str, current_phase_name: str) -> str:
         current_phase: Optional[Phase] = None
         for phase_obj in self.phases:
             if phase_obj.name == current_phase_name:
@@ -405,20 +405,20 @@ class GameHistory:
 
         global_msgs_content = current_phase.get_global_messages()
         if global_msgs_content:
-            messages_str += "**GLOBAL MESSAGES THIS ROUND:**\n"
+            messages_str += "**GLOBAL MESSAGES THIS PHASE:**\n"
             messages_str += global_msgs_content
         else:
-            messages_str += "**GLOBAL MESSAGES THIS ROUND:**\n (No global messages this round)\n"
+            messages_str += "**GLOBAL MESSAGES THIS PHASE:**\n (No global messages this phase)\n"
 
         private_msgs_dict = current_phase.get_private_messages(power_name)
         if private_msgs_dict:
-            messages_str += "\n**PRIVATE MESSAGES TO/FROM YOU THIS ROUND:**\n"
+            messages_str += "\n**PRIVATE MESSAGES TO/FROM YOU THIS PHASE:**\n"
             for other_power, conversation_content in private_msgs_dict.items():
                 messages_str += f" Conversation with {other_power}:\n"
                 messages_str += conversation_content
                 messages_str += "\n"
         else:
-            messages_str += "\n**PRIVATE MESSAGES TO/FROM YOU THIS ROUND:**\n (No private messages this round)\n"
+            messages_str += "\n**PRIVATE MESSAGES TO/FROM YOU THIS PHASE:**\n (No private messages this phase)\n"
 
         if not global_msgs_content and not private_msgs_dict:
             return f"\n(No messages recorded for current phase: {current_phase_name})\n"

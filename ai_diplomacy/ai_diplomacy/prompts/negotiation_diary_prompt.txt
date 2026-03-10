@@ -2,8 +2,8 @@ NEGOTIATION SUMMARY REQUEST
 Power: {power_name}
 Phase: {current_phase}
 
-MESSAGES THIS ROUND
-{messages_this_round}
+MESSAGES THIS PHASE
+{messages_this_phase}
 {ignored_messages_context}
 
 CURRENT STATUS
