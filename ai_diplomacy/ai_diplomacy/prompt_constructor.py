@@ -140,11 +140,11 @@ def build_context_prompt(
             possible_orders_context_str = generate_rich_order_context_xml(game, power_name, possible_orders)
 
     if include_messages:
-        messages_this_round_text = game_history.get_messages_this_round(power_name=power_name, current_phase_name=year_phase)
-        if not messages_this_round_text.strip():
-            messages_this_round_text = "\n(No messages this round)\n"
+        messages_this_phase_text = game_history.get_messages_this_phase(power_name=power_name, current_phase_name=year_phase)
+        if not messages_this_phase_text.strip():
+            messages_this_phase_text = "\n(No messages this phase)\n"
     else:
-        messages_this_round_text = "\n"
+        messages_this_phase_text = "\n"
 
     # Separate active and eliminated powers for clarity
     active_powers = [p for p in game.powers.keys() if not game.powers[p].is_eliminated()]
@@ -198,7 +198,7 @@ def build_context_prompt(
         current_phase=display_phase,
         all_unit_locations=units_repr,
         all_supply_centers=centers_repr,
-        messages_this_round=messages_this_round_text,
+        messages_this_phase=messages_this_phase_text,
         possible_orders=possible_orders_context_str,
         agent_goals="\n".join(f"- {g}" for g in agent_goals) if agent_goals else "None specified",
         agent_relationships="\n".join(f"- {p}: {s}" for p, s in agent_relationships.items()) if agent_relationships else "None specified",
@@ -297,7 +297,7 @@ def construct_order_generation_prompt(
     )
 
     # delete unused section from context:
-    context = context.replace('Messages This Round\n\n\nEnd Messages', '')
+    context = context.replace('Messages This Phase\n\n\nEnd Messages', '')
 
     final_prompt = system_prompt + "\n\n" + context + "\n\n" + instructions
 

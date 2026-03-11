@@ -313,11 +313,15 @@ def get_adjacent_territory_details(
         else:  # SHUT etc.
             adj_loc_type_display = adj_loc_type
 
-        line = f"  {adj_loc_short} ({adj_loc_type_display})"
+        is_sc = adj_loc_short in game_map.scs
+        line = f"  {adj_loc_short} ({adj_loc_type_display}){' (SC)' if is_sc else ''}"
 
-        sc_controller = get_sc_controller(game_map, board_state, adj_loc_short)
-        if sc_controller:
-            line += f" SC Control: {sc_controller}"
+        if is_sc:
+            sc_controller = get_sc_controller(game_map, board_state, adj_loc_short)
+            if sc_controller:
+                line += f" SC Control: {sc_controller}"
+            else:
+                line += f" SC Control: Neutral"
 
         unit_in_adj_loc = get_unit_at_location(board_state, adj_loc_short)
         if unit_in_adj_loc:
@@ -428,17 +432,17 @@ def generate_rich_order_context_xml(game: Any, power_name: str, possible_orders_
             current_unit_lines.append("      Nearest units (not ours): None found")
         current_unit_lines.append("    </NearestEnemyUnits>")
 
-        # Nearest supply centers (not controlled by us) section
+        # Nearest non-adjacent supply centers (not controlled by us) section
         uncontrolled_scs_info = get_nearest_uncontrolled_scs(game_map, board_state, graph, power_name, unit_loc_full, unit_type_long, n=3)
         current_unit_lines.append("    <NearestUncontrolledSupplyCenters>")
         if uncontrolled_scs_info:
-            current_unit_lines.append("      Nearest supply centers (not controlled by us):")
+            current_unit_lines.append("      Nearest non-adjacent supply centers (not controlled by us):")
             for sc_str, dist, sc_path_short in uncontrolled_scs_info:
                 current_unit_lines.append(
                     f"        {sc_str}, dist={dist}, path=[{unit_loc_full}→{('→'.join(sc_path_short[1:])) if len(sc_path_short) > 1 else sc_path_short[0]}]"
                 )
         else:
-            current_unit_lines.append("      Nearest supply centers (not controlled by us): None found")
+            current_unit_lines.append("      Nearest non-adjacent supply centers (not controlled by us): None found")
         current_unit_lines.append("    </NearestUncontrolledSupplyCenters>")
 
         # Adjacent territories details section
@@ -622,11 +626,15 @@ def _adjacent_territory_lines(
     for adj in adjacents:
         typ_display = _province_type_display(game_map, adj)
 
-        base_parts = [f"{indent1}{adj} ({typ_display})"]
+        is_sc = adj in game_map.scs
+        base_parts = [f"{indent1}{adj} ({typ_display}){' (SC)' if is_sc else ''}"]
 
-        sc_ctrl = get_sc_controller(game_map, board_state, adj)
-        if sc_ctrl:
-            base_parts.append(f"SC Control: {sc_ctrl}")
+        if is_sc:
+            sc_ctrl = get_sc_controller(game_map, board_state, adj)
+            if sc_ctrl:
+                base_parts.append(f"SC Control: {sc_ctrl}")
+            else:
+                base_parts.append(f"SC Control: Neutral")
 
         unit_here = None
         for full in game_map.loc_coasts.get(adj, [adj]):
@@ -695,7 +703,7 @@ def _generate_rich_order_context_movement(
         block.append(f"{ind}Units present: {unit_full_str}")
 
         # ----- Adjacent territories -----
-        block.append("# Adjacent territories:")
+        block.append("# Adjacent territories (supply centers indicated with (SC)):")
         block.extend(_adjacent_territory_lines(graph, game_map, board_state, unit_loc_full, mover_descr, power_name))
 
         # ----- Nearest enemy units -----
@@ -714,7 +722,7 @@ def _generate_rich_order_context_movement(
             block.append(f"{ind}{u}, path [{path_disp}]")
 
         # ----- Nearest uncontrolled SCs -----
-        block.append("# Nearest supply centers (not controlled by us):")
+        block.append("# Nearest non-adjacent supply centers (not controlled by us):")
         scs = get_nearest_uncontrolled_scs(
             game_map,
             board_state,
