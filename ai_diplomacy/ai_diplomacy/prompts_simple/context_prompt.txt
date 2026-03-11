@@ -21,7 +21,7 @@ Current Goals:
 Unit Locations:
 {all_unit_locations}
 
-Supply Centers Held:
+Supply Centers (SCs) Held:
 {all_supply_centers}
 
 Possible Orders For {current_phase}

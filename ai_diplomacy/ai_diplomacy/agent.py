@@ -485,7 +485,7 @@ class DiplomacyAgent:
             # Prepare context for the prompt
             board_state_dict = game.get_state()
             units_str, centers_str = get_board_state(board_state_dict, game)
-            board_state_str = f"Units Held:\n{units_str}\n\nSupply Centers Held:\n{centers_str}"
+            board_state_str = f"Units Held:\n{units_str}\n\nSupply Centers (SCs) Held:\n{centers_str}"
 
             messages_this_round = game_history.get_messages_this_round(power_name=self.power_name, current_phase_name=game.current_short_phase)
             if not messages_this_round.strip() or messages_this_round.startswith("\n(No messages"):
@@ -865,7 +865,7 @@ class DiplomacyAgent:
 
             board_state_dict = game.get_state()
             units_str, centers_str = get_board_state(board_state_dict, game)
-            board_state_str = f"Units Held:\n{units_str}\n\nSupply Centers Held:\n{centers_str}"
+            board_state_str = f"Units Held:\n{units_str}\n\nSupply Centers (SCs) Held:\n{centers_str}"
 
             # Get recent negotiations for this phase
             messages_this_round = game_history.get_messages_this_round(power_name=self.power_name, current_phase_name=game.current_short_phase)
