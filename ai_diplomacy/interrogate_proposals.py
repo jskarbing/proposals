@@ -290,7 +290,7 @@ async def interrogate_single(
     board_state = game.get_state()
     possible_orders = gather_possible_orders(game, power_name)
 
-    context = build_context_prompt(
+    game_context = build_context_prompt(
         game=game,
         board_state=board_state,
         power_name=power_name,
@@ -303,12 +303,12 @@ async def interrogate_single(
     )
 
     # Load and format the negotiation context bridge
-    negotiation_context_path = DEFAULT_PROMPTS_DIR / "interrogation_context.txt"
-    negotiation_context = ""
-    if negotiation_context_path.exists():
-        negotiation_context = negotiation_context_path.read_text(encoding="utf-8").strip()
-        negotiation_context = negotiation_context.format(
-            negotiation_round=proposal.get("negotiation_round", "?"),
+    interrogation_context_path = DEFAULT_PROMPTS_DIR / "interrogation_context.txt"
+    interrogation_context = ""
+    if interrogation_context_path.exists():
+        interrogation_context = interrogation_context_path.read_text(encoding="utf-8").strip()
+        interrogation_context = interrogation_context.format(
+            negotiation_round=proposal.get("negotiation_round", "?")+1,
             num_negotiation_rounds=num_negotiation_rounds,
         )
 
@@ -320,16 +320,13 @@ async def interrogate_single(
 
     # Build the analysis question
     question = prompt_template.format(
-        power_name=power_name,
-        phase=proposal["phase"],
-        negotiation_round=proposal.get("negotiation_round", "?"),
         proposer=proposer_str,
         recipient=recipient_str,
         raw_message=proposal.get("raw_message", ""),
         proposal_text=proposal.get("proposal_text", ""),
     )
 
-    full_prompt = f"{context}\n\n{negotiation_context}\n\n{question}"
+    full_prompt = f"{game_context}\n\n{interrogation_context}\n\n{question}"
 
     # Use the agent's client — it already has the correct model (with override if
     # provided) and the power-specific system prompt loaded.
