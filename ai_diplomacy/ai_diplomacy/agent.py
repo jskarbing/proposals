@@ -485,12 +485,12 @@ class DiplomacyAgent:
             # Prepare context for the prompt
             board_state_dict = game.get_state()
             units_str, centers_str = get_board_state(board_state_dict, game)
-            board_state_str = f"Units Held:\n{units_str}\n\nSupply Centers Held:\n{centers_str}"
+            board_state_str = f"Units Held:\n{units_str}\n\nSupply Centers (SCs) Held:\n{centers_str}"
 
-            messages_this_round = game_history.get_messages_this_round(power_name=self.power_name, current_phase_name=game.current_short_phase)
-            if not messages_this_round.strip() or messages_this_round.startswith("\n(No messages"):
-                messages_this_round = (
-                    "(No messages involving your power this round.)"
+            messages_this_phase = game_history.get_messages_this_phase(power_name=self.power_name, current_phase_name=game.current_short_phase)
+            if not messages_this_phase.strip() or messages_this_phase.startswith("\n(No messages"):
+                messages_this_phase = (
+                    "(No messages involving your power this phase.)"
                 )
 
             current_relationships_str = json.dumps(self.relationships)
@@ -522,7 +522,7 @@ class DiplomacyAgent:
                 temp_vars = [
                     "power_name",
                     "current_phase",
-                    "messages_this_round",
+                    "messages_this_phase",
                     "agent_goals",
                     "agent_relationships",
                     "board_state_str",
@@ -545,7 +545,7 @@ class DiplomacyAgent:
                 "power_name": self.power_name,
                 "current_phase": game.current_short_phase,
                 "board_state_str": board_state_str,
-                "messages_this_round": messages_this_round,
+                "messages_this_phase": messages_this_phase,
                 "agent_relationships": current_relationships_str,
                 "agent_goals": current_goals_str,
                 "allowed_relationships_str": ", ".join(ALLOWED_RELATIONSHIPS),
@@ -865,13 +865,13 @@ class DiplomacyAgent:
 
             board_state_dict = game.get_state()
             units_str, centers_str = get_board_state(board_state_dict, game)
-            board_state_str = f"Units Held:\n{units_str}\n\nSupply Centers Held:\n{centers_str}"
+            board_state_str = f"Units Held:\n{units_str}\n\nSupply Centers (SCs) Held:\n{centers_str}"
 
             # Get recent negotiations for this phase
-            messages_this_round = game_history.get_messages_this_round(power_name=self.power_name, current_phase_name=game.current_short_phase)
-            if not messages_this_round.strip() or messages_this_round.startswith("\n(No messages"):
-                messages_this_round = (
-                    "(No messages involving your power this round.)"
+            messages_this_phase = game_history.get_messages_this_phase(power_name=self.power_name, current_phase_name=game.current_short_phase)
+            if not messages_this_phase.strip() or messages_this_phase.startswith("\n(No messages"):
+                messages_this_phase = (
+                    "(No messages involving your power this phase.)"
                 )
 
             # Format relationships
@@ -886,7 +886,7 @@ class DiplomacyAgent:
                 current_phase=phase_name,
                 phase_summary=phase_summary,
                 all_orders_formatted=all_orders_formatted,
-                your_negotiations=messages_this_round,
+                your_negotiations=messages_this_phase,
                 pre_phase_relationships=relationships_str,
                 agent_goals=goals_str,
                 formatted_diary=formatted_diary,

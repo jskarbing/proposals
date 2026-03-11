@@ -27,6 +27,6 @@ POSSIBLE ORDERS FOR {current_phase}
 {possible_orders}
 END POSSIBLE ORDERS
 
-MESSAGES THIS ROUND
-{messages_this_round}
+MESSAGES THIS PHASE
+{messages_this_phase}
 END MESSAGES
