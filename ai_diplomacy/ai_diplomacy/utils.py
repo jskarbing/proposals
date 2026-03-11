@@ -353,6 +353,8 @@ def log_llm_response(
     raw_input_prompt: str,  # Added new parameter for the raw input
     raw_response: str,
     success: str,  # Changed from bool to str
+    negotiation_round: Optional[int] = None,
+    response_id: Optional[str] = None,
 ):
     """Appends a raw LLM response to a CSV log file."""
     try:
@@ -366,7 +368,7 @@ def log_llm_response(
 
         with open(log_file_path, "a", newline="", encoding="utf-8") as csvfile:
             # Added "raw_input" and "timestamp" to fieldnames
-            fieldnames = ["timestamp", "model", "power", "phase", "response_type", "raw_input", "raw_response", "success"]
+            fieldnames = ["timestamp", "model", "power", "phase", "response_type", "raw_input", "raw_response", "success", "negotiation_round", "response_id"]
             writer = csv.DictWriter(
                 csvfile,
                 fieldnames=fieldnames,
@@ -387,6 +389,8 @@ def log_llm_response(
                     "raw_input": raw_input_prompt,  # Added raw_input to the row
                     "raw_response": raw_response,
                     "success": success,
+                    "negotiation_round": negotiation_round if negotiation_round is not None else "",
+                    "response_id": response_id if response_id else "",
                 }
             )
     except Exception as e:
@@ -596,6 +600,8 @@ async def log_llm_response_async(
     raw_input_prompt: str,  
     raw_response: str,
     success: str,  
+    negotiation_round: Optional[int] = None,
+    response_id: Optional[str] = None,
 ):
     """Async version of log_llm_response that runs in a thread pool."""
     await asyncio.to_thread(
@@ -607,7 +613,9 @@ async def log_llm_response_async(
         response_type,
         raw_input_prompt,
         raw_response,
-        success
+        success,
+        negotiation_round,
+        response_id,
     )
 
 

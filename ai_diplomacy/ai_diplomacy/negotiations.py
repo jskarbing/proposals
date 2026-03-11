@@ -86,7 +86,7 @@ async def conduct_negotiations(
                     agent_goals=agent.goals,
                     agent_relationships=agent.relationships,
                     agent_private_diary_str=agent.format_private_diary_for_prompt(),
-                    negotiation_round=round_index + 1,
+                    negotiation_round=round_index,
                     num_negotiation_rounds=max_rounds,
                 )
             )

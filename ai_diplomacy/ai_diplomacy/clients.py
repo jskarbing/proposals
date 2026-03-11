@@ -56,6 +56,7 @@ class BaseModelClient:
         # Load a default initially, can be overwritten by set_system_prompt
         self.system_prompt = load_prompt("system_prompt.txt", prompts_dir=self.prompts_dir)
         self.max_tokens = 16000  # default unless overridden
+        self.last_response_id: Optional[str] = None  # Set by generate_response() in clients that return response IDs
 
     def set_system_prompt(self, content: str):
         """Allows updating the system prompt after initialization."""
@@ -489,7 +490,7 @@ class BaseModelClient:
 
         # Fill negotiation round placeholders if present in the template
         if negotiation_round is not None and "{negotiation_round}" in instructions:
-            instructions = instructions.replace("{negotiation_round}", str(negotiation_round))
+            instructions = instructions.replace("{negotiation_round}", str(negotiation_round + 1))
         if num_negotiation_rounds is not None and "{num_negotiation_rounds}" in instructions:
             instructions = instructions.replace("{num_negotiation_rounds}", str(num_negotiation_rounds))
 
@@ -703,6 +704,8 @@ class BaseModelClient:
                     raw_input_prompt=raw_input_prompt,
                     raw_response=raw_response,
                     success=success_status,
+                    negotiation_round=negotiation_round,
+                    response_id=getattr(self, 'last_response_id', None),
                 )
             return messages_to_return
 
@@ -1087,6 +1090,7 @@ class OpenAIResponsesClient(BaseModelClient):
             await self._session.close()
 
     async def generate_response(self, prompt: str, temperature: float = 0.0, inject_random_seed: bool = True) -> str:
+        self.last_response_id = None
         try:
             # The Responses API uses a different format than chat completions
             # Combine system prompt and user prompt into a single input
@@ -1123,6 +1127,7 @@ class OpenAIResponsesClient(BaseModelClient):
             async with session.post(self.base_url, json=payload, headers=headers) as response:
                 response.raise_for_status()  # Will raise for non-2xx responses
                 response_data = await response.json()
+                self.last_response_id = response_data.get("id")
 
                 # Extract the text from the nested response structure
                 try:
