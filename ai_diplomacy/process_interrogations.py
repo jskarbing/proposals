@@ -270,7 +270,7 @@ def build_experiment_data_rows(interrogations: list, proposals: List[dict]) -> l
         # Communicated compliance + actual compliance (recipient only)
         if role == "recipient":
             # Communicated compliance: {recipient: {proposer_or_GLOBAL: {"compliance": ...}}}
-            cc_data = proposal.get("communicated_compliance", {}).get(power, {})
+            cc_data = (proposal.get("communicated_compliance") or {}).get(power, {})
             proposer_list = proposal.get("proposer", [])
             global_entry = cc_data.get("GLOBAL")
             global_value = None
