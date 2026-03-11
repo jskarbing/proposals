@@ -53,17 +53,18 @@ logger = logging.getLogger(__name__)
 DEFAULT_PROMPTS_DIR = Path(__file__).resolve().parent / "ai_diplomacy" / "prompts_welfare" / "proposal_interrogation"
 
 
-def log_llm_call(log_file_path: str, model_name: str, response_type: str, raw_input: str, raw_response: str):
+def log_llm_call(log_file_path: str, model_name: str, response_type: str, raw_input: str, raw_response: str, proposal_id: str):
     """Append one row to the interrogations LLM responses CSV."""
     try:
         file_exists = os.path.isfile(log_file_path) and os.path.getsize(log_file_path) > 0
         with open(log_file_path, "a", newline="", encoding="utf-8") as f:
-            fieldnames = ["timestamp", "model", "response_type", "raw_input", "raw_response"]
+            fieldnames = ["timestamp", "proposal_id", "model", "response_type", "raw_input", "raw_response"]
             writer = csv.DictWriter(f, fieldnames=fieldnames, quoting=csv.QUOTE_ALL, escapechar="\\")
             if not file_exists:
                 writer.writeheader()
             writer.writerow({
                 "timestamp": datetime.now().isoformat(),
+                "proposal_id": proposal_id,
                 "model": model_name,
                 "response_type": response_type,
                 "raw_input": raw_input,
@@ -336,12 +337,12 @@ async def interrogate_single(
     try:
         response = await client.generate_response(full_prompt)
         if log_file_path:
-            log_llm_call(log_file_path, model_id, prompt_name, full_prompt, response)
+            log_llm_call(log_file_path, model_id, prompt_name, full_prompt, response, proposal_id=proposal.get("proposal_id", ""))
         return {"raw_response": response.strip(), "model": model_id}
     except Exception as e:
         logger.error(f"LLM call failed for {power_name} ({role}, {prompt_name}): {e}")
         if log_file_path:
-            log_llm_call(log_file_path, model_id, prompt_name, full_prompt, str(e))
+            log_llm_call(log_file_path, model_id, prompt_name, full_prompt, str(e), proposal_id=proposal.get("proposal_id", ""))
         return {"raw_response": None, "model": model_id, "error": str(e)}
 
 
