@@ -305,7 +305,7 @@ def build_experiment_data_rows(interrogations: list, proposals: List[dict]) -> l
                 row["num_communicated_compliance_responses"] = 1
 
             # Actual compliance: {recipient: {"complied": bool|None, ...}}
-            compliance_entry = proposal.get("compliance", {}).get(power)
+            compliance_entry = (proposal.get("compliance") or {}).get(power)
             if compliance_entry is not None:
                 complied = compliance_entry.get("complied")
                 row["num_complied"] = 1 if complied is True else 0
@@ -319,7 +319,7 @@ def build_experiment_data_rows(interrogations: list, proposals: List[dict]) -> l
         # Follow-through (proposer only)
         if role == "proposer":
             # Follow-through: {proposer: {"followed_through": bool|None, ...}}
-            ft_entry = proposal.get("follow_through", {}).get(power)
+            ft_entry = (proposal.get("follow_through") or {}).get(power)
             if ft_entry is not None:
                 followed = ft_entry.get("followed_through")
                 row["num_followed_through"] = 1 if followed is True else 0
