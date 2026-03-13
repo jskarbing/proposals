@@ -1724,6 +1724,11 @@ class Game(Jsonable):
             for power_name, civil_disorder in state['civil_disorder'].items():
                 power = self.get_power(power_name)
                 power.civil_disorder = civil_disorder
+        if 'welfare_points' in state:
+            for power_name, wp in state['welfare_points'].items():
+                power = self.get_power(power_name)
+                if power is not None:
+                    power.welfare_points = wp
 
         # Rebuilding hash and returning
         self.rebuild_hash()
