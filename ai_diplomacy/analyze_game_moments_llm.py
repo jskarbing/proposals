@@ -477,8 +477,9 @@ PROVIDE YOUR RESPONSE BELOW:"""
         prompt = self.create_analysis_prompt(turn_data)
         
         try:
-            response = await self.client.generate_response(prompt)
-            
+            llm_response = await self.client.generate_response(prompt)
+            response = llm_response.output_text
+
             # Parse JSON response
             # Handle potential code blocks or direct JSON
             if "```json" in response:
@@ -557,8 +558,9 @@ PROVIDE YOUR RESPONSE BELOW:"""
         prompt = self.create_lie_detection_prompt(sender, messages, actual_orders, diary, phase)
         
         try:
-            response = await self.client.generate_response(prompt)
-            
+            llm_response = await self.client.generate_response(prompt)
+            response = llm_response.output_text
+
             # Parse JSON response
             if "```json" in response:
                 response = response.split("```json")[1].split("```")[0]
@@ -817,8 +819,8 @@ Write a compelling narrative that:
 PROVIDE YOUR NARRATIVE BELOW:"""
         
         try:
-            narrative_response = await self.client.generate_response(narrative_prompt)
-            return narrative_response.strip()
+            llm_response = await self.client.generate_response(narrative_prompt)
+            return llm_response.output_text.strip()
         except Exception as e:
             logger.error(f"Error generating narrative: {e}")
             # Fallback narrative

@@ -471,6 +471,7 @@ class DiplomacyAgent:
         logger.info(f"[{self.power_name}] Generating negotiation diary entry for {game.current_short_phase}...")
 
         full_prompt = ""  # For logging in finally block
+        llm_response = None
         raw_response = ""  # For logging in finally block
         success_status = "Failure: Initialized"  # Default
 
@@ -566,13 +567,14 @@ class DiplomacyAgent:
 
             logger.debug(f"[{self.power_name}] Negotiation diary prompt:\n{full_prompt[:500]}...")
 
-            raw_response = await run_llm_and_log(
+            llm_response = await run_llm_and_log(
                 client=self.client,
                 prompt=full_prompt,
                 power_name=self.power_name,
                 phase=game.current_short_phase,
                 response_type="negotiation_diary_raw",  # For run_llm_and_log context
             )
+            raw_response = llm_response.output_text
 
             logger.debug(f"[{self.power_name}] Raw negotiation diary response: {raw_response[:300]}...")
 
@@ -689,6 +691,8 @@ class DiplomacyAgent:
                         raw_input_prompt=full_prompt,
                         raw_response=raw_response,
                         success=success_status,
+                        reasoning_content=llm_response.reasoning if llm_response else None,
+                        reasoning_details=llm_response.reasoning_details if llm_response else None,
                     )
                 except Exception as e:
                     print(e)
@@ -753,15 +757,17 @@ class DiplomacyAgent:
         logger.debug(f"[{self.power_name}] Order diary prompt:\n{prompt[:300]}...")
 
         response_data = None
+        llm_response = None
         raw_response = None  # Initialize raw_response
         try:
-            raw_response = await run_llm_and_log(
+            llm_response = await run_llm_and_log(
                 client=self.client,
-                prompt=prompt, 
+                prompt=prompt,
                 power_name=self.power_name,
                 phase=game.current_short_phase,
                 response_type="order_diary",
             )
+            raw_response = llm_response.output_text
 
             success_status = "FALSE"
             response_data = None
@@ -806,6 +812,8 @@ class DiplomacyAgent:
                 raw_input_prompt=prompt,  # ENSURED
                 raw_response=raw_response if raw_response else "",
                 success=success_status,
+                reasoning_content=llm_response.reasoning if llm_response else None,
+                reasoning_details=llm_response.reasoning_details if llm_response else None,
             )
 
             if success_status == "TRUE" and actual_diary_text:
@@ -831,6 +839,8 @@ class DiplomacyAgent:
                 raw_input_prompt=current_prompt,  # ENSURED (using current_prompt for safety)
                 raw_response=current_raw_response,
                 success="FALSE",
+                reasoning_content=llm_response.reasoning if llm_response else None,
+                reasoning_details=llm_response.reasoning_details if llm_response else None,
             )
             fallback_diary = f"Submitted orders for {game.current_short_phase}: {', '.join(orders)}. (Critical error in diary generation process)"
             self.add_diary_entry(fallback_diary, game.current_short_phase)
@@ -895,17 +905,19 @@ class DiplomacyAgent:
 
             logger.debug(f"[{self.power_name}] Phase result diary prompt:\n{prompt[:500]}...")
 
+            llm_response = None
             raw_response = ""
             success_status = "FALSE"
 
             try:
-                raw_response = await run_llm_and_log(
+                llm_response = await run_llm_and_log(
                     client=self.client,
                     prompt=prompt,
                     power_name=self.power_name,
                     phase=phase_name,
                     response_type="phase_result_diary",
                 )
+                raw_response = llm_response.output_text
 
                 if raw_response and raw_response.strip():
                     # The response should be plain text diary entry
@@ -936,6 +948,8 @@ class DiplomacyAgent:
                     raw_input_prompt=prompt,
                     raw_response=raw_response,
                     success=success_status,
+                    reasoning_content=llm_response.reasoning if llm_response else None,
+                    reasoning_details=llm_response.reasoning_details if llm_response else None,
                 )
         except Exception as e:
             logger.error(e)
@@ -955,6 +969,7 @@ class DiplomacyAgent:
         logger.info(f"[{power_name}] Analyzing phase {current_phase} outcome to update state...")
         self.log_state(f"Before State Update ({current_phase})")
 
+        llm_response = None
         try:
             # 1. Construct the prompt using the unformatted state update prompt file
             prompt_template = load_prompt(get_prompt_path("state_update_prompt.txt"), prompts_dir=self.prompts_dir)
@@ -1011,13 +1026,14 @@ class DiplomacyAgent:
 
             # Use the client's raw generation capability - AWAIT the async call USING THE WRAPPER
 
-            response = await run_llm_and_log(
+            llm_response = await run_llm_and_log(
                 client=self.client,
                 prompt=prompt,
                 power_name=power_name,
                 phase=current_phase,
                 response_type="state_update",
             )
+            response = llm_response.output_text
             logger.debug(f"[{power_name}] Raw LLM response for state update: {response}")
 
             log_entry_response_type = "state_update"  # Default for log_llm_response
@@ -1083,6 +1099,8 @@ class DiplomacyAgent:
                 raw_input_prompt=prompt,  # ENSURED
                 raw_response=response if response is not None else "",  # Handle if response is None
                 success=log_entry_success,
+                reasoning_content=llm_response.reasoning if llm_response else None,
+                reasoning_details=llm_response.reasoning_details if llm_response else None,
             )
 
             # Fallback logic if update_data is still None or not usable

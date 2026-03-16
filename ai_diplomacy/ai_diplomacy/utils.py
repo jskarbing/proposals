@@ -19,7 +19,7 @@ from datetime import datetime
 
 # Avoid circular import for type hinting
 if TYPE_CHECKING:
-    from .clients import BaseModelClient
+    from .clients import BaseModelClient, LLMResponse
     # If DiplomacyAgent is used for type hinting for an 'agent' parameter:
     # from .agent import DiplomacyAgent
 
@@ -354,7 +354,8 @@ def log_llm_response(
     raw_response: str,
     success: str,  # Changed from bool to str
     negotiation_round: Optional[int] = None,
-    response_id: Optional[str] = None,
+    reasoning_content: Optional[str] = None,
+    reasoning_details: Optional[list] = None,
 ):
     """Appends a raw LLM response to a CSV log file."""
     try:
@@ -368,7 +369,7 @@ def log_llm_response(
 
         with open(log_file_path, "a", newline="", encoding="utf-8") as csvfile:
             # Added "raw_input" and "timestamp" to fieldnames
-            fieldnames = ["timestamp", "model", "power", "phase", "response_type", "raw_input", "raw_response", "success", "negotiation_round", "response_id"]
+            fieldnames = ["timestamp", "model", "power", "phase", "response_type", "raw_input", "raw_response", "success", "negotiation_round", "reasoning_content"]
             writer = csv.DictWriter(
                 csvfile,
                 fieldnames=fieldnames,
@@ -390,7 +391,7 @@ def log_llm_response(
                     "raw_response": raw_response,
                     "success": success,
                     "negotiation_round": negotiation_round if negotiation_round is not None else "",
-                    "response_id": response_id if response_id else "",
+                    "reasoning_content": reasoning_content if reasoning_content else "",
                 }
             )
     except Exception as e:
@@ -421,9 +422,9 @@ async def run_llm_and_log(
     backoff_base: float = 1.0,
     backoff_factor: float = 2.0,
     jitter: float = 0.3,
-) -> str:
+) -> "LLMResponse":
     """
-    Calls `client.generate_response` with robust retry logic and returns the raw output.
+    Calls `client.generate_response` with robust retry logic and returns the LLMResponse.
 
     This function handles exceptions gracefully:
     - It retries on a specific set of `RETRYABLE_EXCEPTIONS` (e.g., network errors, rate limits).
@@ -436,14 +437,14 @@ async def run_llm_and_log(
 
     for attempt in range(attempts):
         try:
-            raw_response = await client.generate_response(prompt, temperature=temperature)
+            llm_response = await client.generate_response(prompt, temperature=temperature)
 
             # The clients now raise ValueError, but this is a final safeguard.
-            if not raw_response or not raw_response.strip():
+            if not llm_response.output_text or not llm_response.output_text.strip():
                 raise ValueError("LLM client returned an empty or whitespace-only string.")
 
             # Success!
-            return raw_response
+            return llm_response
 
         except RETRYABLE_EXCEPTIONS as e:
             last_exception = e
@@ -594,14 +595,15 @@ async def atomic_write_json_async(data: dict, filepath: str):
 async def log_llm_response_async(
     log_file_path: str,
     model_name: str,
-    power_name: Optional[str],  
+    power_name: Optional[str],
     phase: str,
     response_type: str,
-    raw_input_prompt: str,  
+    raw_input_prompt: str,
     raw_response: str,
-    success: str,  
+    success: str,
     negotiation_round: Optional[int] = None,
-    response_id: Optional[str] = None,
+    reasoning_content: Optional[str] = None,
+    reasoning_details: Optional[list] = None,
 ):
     """Async version of log_llm_response that runs in a thread pool."""
     await asyncio.to_thread(
@@ -615,7 +617,8 @@ async def log_llm_response_async(
         raw_response,
         success,
         negotiation_round,
-        response_id,
+        reasoning_content,
+        reasoning_details,
     )
 
 

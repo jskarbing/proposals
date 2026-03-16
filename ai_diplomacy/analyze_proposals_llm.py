@@ -270,7 +270,8 @@ class ProposalAnalyzer:
         """Call LLM, parse JSON response, log the interaction, return parsed object or None."""
         raw_response = None
         try:
-            raw_response = await self.client.generate_response(prompt)
+            llm_response = await self.client.generate_response(prompt)
+            raw_response = llm_response.output_text
             # Strip reasoning before PARSABLE OUTPUT marker (if present)
             text = raw_response.strip()
             if "PARSABLE OUTPUT:" in text:

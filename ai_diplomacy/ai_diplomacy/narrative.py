@@ -54,13 +54,13 @@ async def _call_model_async(statistical_summary: str, phase_key: str) -> str:
         user = f"PHASE {phase_key}\n\nSTATISTICAL SUMMARY:\n{statistical_summary}\n\nNow narrate this phase for spectators."
 
         # Use the client's generate_response method
-        response = await narrative_client.generate_response(
+        llm_response = await narrative_client.generate_response(
             prompt=user,
             temperature=0.7,  # Some creativity for narrative
             inject_random_seed=False,  # No need for random seed in narratives
         )
 
-        return response.strip() if response else "(Narrative generation failed - empty response)"
+        return llm_response.output_text.strip() if llm_response.output_text else "(Narrative generation failed - empty response)"
 
     except Exception as e:  # Broad – we only log and degrade gracefully
         if config.ALLOW_NARATION_FAILURE:
