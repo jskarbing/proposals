@@ -191,7 +191,6 @@ class ProposalAnalyzer:
 
         # LLM client
         self.client = load_model_client(self.model_name)
-        self.client.max_tokens = 4000                                   #TODO: Change
         logger.info(f"Initialized with model: {self.model_name}")
 
     # ------------------------------------------------------------------
