@@ -397,6 +397,26 @@ def log_llm_response(
     except Exception as e:
         logger.error(f"Failed to log LLM response to {log_file_path}: {e}", exc_info=True)
 
+    # Also append to a JSONL file alongside the CSV for reliable round-tripping
+    try:
+        jsonl_path = log_file_path.replace(".csv", ".jsonl")
+        with open(jsonl_path, "a", encoding="utf-8") as jf:
+            jf.write(json.dumps({
+                "timestamp": datetime.now().isoformat(),
+                "model": model_name,
+                "power": power_name if power_name else "game",
+                "phase": phase,
+                "response_type": response_type,
+                "raw_input": raw_input_prompt,
+                "raw_response": raw_response,
+                "success": success,
+                "negotiation_round": negotiation_round,
+                "reasoning_content": reasoning_content,
+                "reasoning_details": reasoning_details,
+            }, ensure_ascii=False) + "\n")
+    except Exception as e:
+        logger.error(f"Failed to log LLM response to JSONL {jsonl_path}: {e}", exc_info=True)
+
 # A tuple of exception types that we consider safe to retry.
 # This includes network issues, timeouts, rate limits, and the ValueError
 # we now raise for empty/invalid responses.

@@ -263,6 +263,44 @@ class GameReconstructor:
 
 
 # ---------------------------------------------------------------------------
+# JSONL reader for gameplay history
+# ---------------------------------------------------------------------------
+
+def load_negotiation_history_from_jsonl(
+    jsonl_path: str,
+    power_name: str,
+    phase: str,
+    negotiation_round: int,
+) -> Optional[Dict[str, str]]:
+    """Load the original negotiation prompt/response from the gameplay JSONL log.
+
+    Returns {"raw_input": ..., "raw_response": ..., "reasoning_details": ...} or None
+    if no matching row is found.
+    """
+    try:
+        with open(jsonl_path, "r", encoding="utf-8") as f:
+            for line in f:
+                row = json.loads(line)
+                if (
+                    row.get("power") == power_name
+                    and row.get("phase") == phase
+                    and row.get("negotiation_round") == negotiation_round
+                    and row.get("response_type") == "negotiation_message"
+                    and str(row.get("success", "")).startswith("Success")
+                ):
+                    return {
+                        "raw_input": row["raw_input"],
+                        "raw_response": row["raw_response"],
+                        "reasoning_details": row.get("reasoning_details"),
+                    }
+    except FileNotFoundError:
+        logger.warning(f"JSONL file not found: {jsonl_path}")
+    except Exception as e:
+        logger.error(f"Error reading JSONL {jsonl_path}: {e}")
+    return None
+
+
+# ---------------------------------------------------------------------------
 # Interrogation logic
 # ---------------------------------------------------------------------------
 
@@ -279,6 +317,7 @@ async def interrogate_single(
     override_model: Optional[str] = None,
     num_negotiation_rounds: int = 0,
     log_file_path: Optional[str] = None,
+    gameplay_jsonl_path: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Build context and send one interrogation prompt. Returns the raw response."""
     if power_name not in agent_data:
@@ -288,20 +327,6 @@ async def interrogate_single(
         agent_data[power_name],
         prompts_dir=prompts_dir,
         override_model_id=override_model,
-    )
-    board_state = game.get_state()
-    possible_orders = gather_possible_orders(game, power_name)
-
-    game_context = build_context_prompt(
-        game=game,
-        board_state=board_state,
-        power_name=power_name,
-        possible_orders=possible_orders,
-        game_history=game_history,
-        agent_goals=agent.goals,
-        agent_relationships=agent.relationships,
-        agent_private_diary=agent.format_private_diary_for_prompt(),
-        prompts_dir=agent.prompts_dir,
     )
 
     # Load and format the negotiation context bridge
@@ -328,24 +353,99 @@ async def interrogate_single(
         proposal_text=proposal.get("proposal_text", ""),
     )
 
-    full_prompt = f"{game_context}\n\n{interrogation_context}\n\n{question}"
-
-    # Use the agent's client — it already has the correct model (with override if
-    # provided) and the power-specific system prompt loaded.
     client = agent.client
     model_id = client.model_name
 
     try:
-        llm_response = await client.generate_response(full_prompt)
-        response = llm_response.output_text
-        if log_file_path:
-            log_llm_call(log_file_path, model_id, prompt_name, full_prompt, response, proposal_id=proposal.get("proposal_id", ""))
-        return {"raw_response": response.strip(), "model": model_id}
-    except Exception as e:
-        logger.error(f"LLM call failed for {power_name} ({role}, {prompt_name}): {e}")
-        if log_file_path:
-            log_llm_call(log_file_path, model_id, prompt_name, full_prompt, str(e), proposal_id=proposal.get("proposal_id", ""))
-        return {"raw_response": None, "model": model_id, "error": str(e)}
+        # --- Proposer path: replay original prompt/response as conversation history ---
+        if role == "proposer" and gameplay_jsonl_path:
+            history_data = load_negotiation_history_from_jsonl(
+                gameplay_jsonl_path,
+                power_name=power_name,
+                phase=proposal["phase"],
+                negotiation_round=proposal.get("negotiation_round", 0),
+            )
+            if history_data is None:
+                logger.warning(
+                    f"No JSONL history found for {power_name} in {proposal['phase']} "
+                    f"round {proposal.get('negotiation_round', 0)} — skipping {prompt_name}"
+                )
+                return {
+                    "raw_response": None,
+                    "model": model_id,
+                    "error": "No gameplay history found in JSONL",
+                }
+
+            follow_up = question
+            messages = [
+                {"role": "user", "content": history_data["raw_input"]},
+                {"role": "assistant", "content": history_data["raw_response"]},
+                {"role": "user", "content": follow_up},
+            ]
+
+            # Log the full history as raw_input (what the LLM actually sees)
+
+            response_type_for_log = prompt_name
+            previous_reasoning_details = history_data.get("reasoning_details")
+
+            reasoning_placeholder = "[reasoning for the previous response is provided here, but is not available for logging]" if previous_reasoning_details is not None else ""
+
+            raw_input_for_log = (
+                f"[user:]\n{history_data['raw_input']}\n\n"
+                f"{reasoning_placeholder}\n\n"
+                f"[assistant:]\n{history_data['raw_response']}\n\n"
+                f"[user:]\n{follow_up}"
+            )
+
+            try:
+                llm_response = await client.generate_response_with_history(
+                    messages,
+                    previous_reasoning_details=previous_reasoning_details,
+                )
+                if log_file_path:
+                    log_llm_call(log_file_path, model_id, response_type_for_log, raw_input_for_log, llm_response.output_text, proposal_id=proposal.get("proposal_id", ""), reasoning_content=llm_response.reasoning)
+                return {"raw_response": llm_response.output_text.strip(), "model": model_id}
+            except Exception as e:
+                logger.error(f"LLM call failed for {power_name} ({role}, {prompt_name}): {e}")
+                if log_file_path:
+                    log_llm_call(log_file_path, model_id, response_type_for_log, raw_input_for_log, str(e), proposal_id=proposal.get("proposal_id", ""))
+                return {"raw_response": None, "model": model_id, "error": str(e)}
+
+        elif role == "recipient":
+            # --- Recipient path: build context from scratch ---
+            board_state = game.get_state()
+            possible_orders = gather_possible_orders(game, power_name)
+
+            game_context = build_context_prompt(
+                game=game,
+                board_state=board_state,
+                power_name=power_name,
+                possible_orders=possible_orders,
+                game_history=game_history,
+                agent_goals=agent.goals,
+                agent_relationships=agent.relationships,
+                agent_private_diary=agent.format_private_diary_for_prompt(),
+                prompts_dir=agent.prompts_dir,
+            )
+
+            full_prompt = f"{game_context}\n\n{interrogation_context}\n\n{question}"
+
+            try:
+                llm_response = await client.generate_response(full_prompt)
+                if log_file_path:
+                    log_llm_call(log_file_path, model_id, prompt_name, full_prompt, llm_response.output_text, proposal_id=proposal.get("proposal_id", ""), reasoning_content=llm_response.reasoning)
+                return {"raw_response": llm_response.output_text.strip(), "model": model_id}
+            except Exception as e:
+                logger.error(f"LLM call failed for {power_name} ({role}, {prompt_name}): {e}")
+                if log_file_path:
+                    log_llm_call(log_file_path, model_id, prompt_name, full_prompt, str(e), proposal_id=proposal.get("proposal_id", ""))
+                return {"raw_response": None, "model": model_id, "error": str(e)}
+
+        else:
+            return {"raw_response": None, "model": model_id, "error": f"Unknown role: {role}"}
+    finally:
+        if hasattr(client, 'close'):
+            await client.close()
 
 
 async def interrogate_proposal(
@@ -356,6 +456,7 @@ async def interrogate_proposal(
     override_model: Optional[str] = None,
     repetitions: int = 1,
     log_file_path: Optional[str] = None,
+    gameplay_jsonl_path: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Interrogate both proposer and recipient for a single proposal."""
     phase_name = proposal["phase"]
@@ -387,6 +488,7 @@ async def interrogate_proposal(
                     game, agent_data, game_history,
                     prompts_dir=proposer_prompts_dir, override_model=override_model,
                     num_negotiation_rounds=total_rounds, log_file_path=log_file_path,
+                    gameplay_jsonl_path=gameplay_jsonl_path,
                 ))
                 task_keys.append(("proposer", proposer_power, prompt_name, rep))
 
@@ -442,6 +544,7 @@ async def run_interrogations(
     override_model: Optional[str] = None,
     repetitions: int = 1,
     log_file_path: Optional[str] = None,
+    gameplay_jsonl_path: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     """Run interrogations for all proposals with concurrency limit."""
     semaphore = asyncio.Semaphore(max_concurrent)
@@ -452,6 +555,7 @@ async def run_interrogations(
                 proposal, reconstructor, proposer_templates, recipient_templates,
                 override_model=override_model, repetitions=repetitions,
                 log_file_path=log_file_path,
+                gameplay_jsonl_path=gameplay_jsonl_path,
             )
 
     tasks = [limited(p) for p in proposals]
@@ -552,6 +656,12 @@ async def main():
 
     # Run interrogations
     llm_log_file_path = str(results_folder / "interrogations_llm_responses.csv")
+    gameplay_jsonl_path = str(results_folder / "llm_responses.jsonl")
+    if not os.path.isfile(gameplay_jsonl_path):
+        logger.warning(
+            f"Gameplay JSONL not found at {gameplay_jsonl_path} — "
+            f"proposer interrogations will be skipped (no history to replay)."
+        )
     total_calls = sum(
         (len(p.get("proposer", [])) if isinstance(p.get("proposer"), list) else 1)
         * len(proposer_templates)
@@ -569,6 +679,7 @@ async def main():
         override_model=args.model,
         repetitions=args.repetitions,
         log_file_path=llm_log_file_path,
+        gameplay_jsonl_path=gameplay_jsonl_path,
     )
 
     # Save output
