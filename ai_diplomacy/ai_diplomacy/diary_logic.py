@@ -107,18 +107,20 @@ async def run_diary_consolidation(
         full_diary_text="\n\n".join(entries_to_summarise),
     )
 
+    llm_response = None
     raw_response = ""
     success_flag = "FALSE"
     consolidation_client = None
     try:
         consolidation_client = agent.client
-        raw_response = await run_llm_and_log(
+        llm_response = await run_llm_and_log(
             client=consolidation_client,
             prompt=prompt,
             power_name=agent.power_name,
             phase=game.current_short_phase,
             response_type="diary_consolidation",
         )
+        raw_response = llm_response.output_text
 
         consolidated_text = raw_response.strip() if raw_response else ""
         if not consolidated_text:
@@ -148,4 +150,6 @@ async def run_diary_consolidation(
             raw_input_prompt=prompt,
             raw_response=raw_response,
             success=success_flag,
+            reasoning_content=llm_response.reasoning if llm_response else None,
+            reasoning_details=llm_response.reasoning_details if llm_response else None,
         )
