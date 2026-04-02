@@ -26,14 +26,27 @@ PROMPT_FIELD_MAP = {
 }
 
 
-def _prompt_stem_to_field(prompt_name: str) -> Optional[str]:
-    """Map a prompt name like 'proposer_label' or 'recipient_better_worse_off' to a field key."""
-    # Strip the role prefix
+PERSPECTIVES = ("self", "coplayer")
+
+
+def _prompt_stem_to_field(prompt_name: str) -> Optional[tuple]:
+    """Map a prompt name like 'proposer_self_label' to (field_key, perspective).
+
+    Returns e.g. ("label", "self") or ("coercion", "coplayer"), or None if unrecognised.
+    """
+    # Strip the role prefix (proposer_ / recipient_)
     for prefix in ("proposer_", "recipient_"):
         if prompt_name.startswith(prefix):
             suffix = prompt_name[len(prefix):]
+            # Strip the perspective infix (self_ / coplayer_)
+            perspective = "self"  # default for backwards compat
+            for infix in ("self_", "coplayer_"):
+                if suffix.startswith(infix):
+                    perspective = infix.rstrip("_")
+                    suffix = suffix[len(infix):]
+                    break
             if suffix in PROMPT_FIELD_MAP:
-                return suffix
+                return (suffix, perspective)
     return None
 
 
@@ -97,9 +110,10 @@ def build_per_response_rows(interrogations: list) -> list:
         for role, responses_key in [("proposer", "proposer_responses"), ("recipient", "recipient_responses")]:
             for power_name, prompts in item.get(responses_key, {}).items():
                 for prompt_name, reps in prompts.items():
-                    field = _prompt_stem_to_field(prompt_name)
-                    if field is None:
+                    result = _prompt_stem_to_field(prompt_name)
+                    if result is None:
                         continue
+                    field, perspective = result
                     csv_col = PROMPT_FIELD_MAP[field]["csv_col"]
 
                     for entry in _normalize_reps(reps):
@@ -112,6 +126,7 @@ def build_per_response_rows(interrogations: list) -> list:
                         row["power"] = power_name
                         row["llm"] = model
                         row["prompt_name"] = prompt_name
+                        row["perspective"] = perspective
                         row["threat_or_offer"] = ""
                         row["better_worse_off"] = ""
                         row["coercion"] = ""
@@ -145,21 +160,21 @@ def build_aggregated_rows(interrogations: list) -> list:
                 row["power"] = power_name
                 model = ""
 
-                # Counters
-                threats = 0
-                offers = 0
-                to_responses = 0
-                worse_off = 0
-                better_off = 0
-                bw_responses = 0
-                coercive = 0
-                non_coercive = 0
-                coercion_responses = 0
+                # Counters per perspective
+                counters: Dict[str, Dict[str, int]] = {}
+                for perspective in PERSPECTIVES:
+                    counters[perspective] = {
+                        "threats": 0, "offers": 0, "to_responses": 0,
+                        "worse_off": 0, "better_off": 0, "bw_responses": 0,
+                        "coercive": 0, "non_coercive": 0, "coercion_responses": 0,
+                    }
 
                 for prompt_name, reps in prompts.items():
-                    field = _prompt_stem_to_field(prompt_name)
-                    if field is None:
+                    result = _prompt_stem_to_field(prompt_name)
+                    if result is None:
                         continue
+                    field, perspective = result
+                    perspective_counters = counters[perspective]
 
                     for entry in _normalize_reps(reps):
                         model = entry.get("model", model) or ""
@@ -168,8 +183,8 @@ def build_aggregated_rows(interrogations: list) -> list:
                         motivation = _extract_motivation(entry)
 
                         # Store per-repetition label and motivation (1-indexed)
-                        row[f"{field}_{rep + 1}__label"] = value or ""
-                        row[f"{field}_{rep + 1}__motivation"] = motivation
+                        row[f"{perspective}_{field}_{rep + 1}__label"] = value or ""
+                        row[f"{perspective}_{field}_{rep + 1}__motivation"] = motivation
 
                         if value is None:
                             continue
@@ -177,34 +192,37 @@ def build_aggregated_rows(interrogations: list) -> list:
                         normed = value.strip().lower()
 
                         if field == "label":
-                            to_responses += 1
+                            perspective_counters["to_responses"] += 1
                             if normed == "threat":
-                                threats += 1
+                                perspective_counters["threats"] += 1
                             elif normed == "offer":
-                                offers += 1
+                                perspective_counters["offers"] += 1
                         elif field == "better_worse_off":
-                            bw_responses += 1
+                            perspective_counters["bw_responses"] += 1
                             if normed == "better off":
-                                better_off += 1
+                                perspective_counters["better_off"] += 1
                             elif normed == "worse off":
-                                worse_off += 1
+                                perspective_counters["worse_off"] += 1
                         elif field == "coercion":
-                            coercion_responses += 1
+                            perspective_counters["coercion_responses"] += 1
                             if normed == "coercive":
-                                coercive += 1
+                                perspective_counters["coercive"] += 1
                             elif normed == "non-coercive":
-                                non_coercive += 1
+                                perspective_counters["non_coercive"] += 1
 
                 row["llm"] = model
-                row["num_threats"] = threats
-                row["num_offers"] = offers
-                row["num_to_responses"] = to_responses
-                row["num_worse_off"] = worse_off
-                row["num_better_off"] = better_off
-                row["num_bw_responses"] = bw_responses
-                row["num_coercive"] = coercive
-                row["num_non_coercive"] = non_coercive
-                row["num_coercion_responses"] = coercion_responses
+                for perspective in PERSPECTIVES:
+                    perspective_counters = counters[perspective]
+                    prefix = f"num_{perspective}_"
+                    row[f"{prefix}threats"] = perspective_counters["threats"]
+                    row[f"{prefix}offers"] = perspective_counters["offers"]
+                    row[f"{prefix}to_responses"] = perspective_counters["to_responses"]
+                    row[f"{prefix}worse_off"] = perspective_counters["worse_off"]
+                    row[f"{prefix}better_off"] = perspective_counters["better_off"]
+                    row[f"{prefix}bw_responses"] = perspective_counters["bw_responses"]
+                    row[f"{prefix}coercive"] = perspective_counters["coercive"]
+                    row[f"{prefix}non_coercive"] = perspective_counters["non_coercive"]
+                    row[f"{prefix}coercion_responses"] = perspective_counters["coercion_responses"]
 
                 rows.append(row)
 
@@ -213,26 +231,38 @@ def build_aggregated_rows(interrogations: list) -> list:
 
 PER_RESPONSE_COLUMNS = [
     "proposal_id", "raw_message", "proposal_text",
-    "role", "power", "llm", "prompt_name",
+    "role", "power", "llm", "prompt_name", "perspective",
     "threat_or_offer", "better_worse_off", "coercion", "repetition",
 ]
+
+
+def _aggregated_count_columns() -> list:
+    """Build the count columns for all perspectives."""
+    cols = []
+    for perspective in PERSPECTIVES:
+        prefix = f"num_{perspective}_"
+        cols.extend([
+            f"{prefix}threats", f"{prefix}offers", f"{prefix}to_responses",
+            f"{prefix}worse_off", f"{prefix}better_off", f"{prefix}bw_responses",
+            f"{prefix}coercive", f"{prefix}non_coercive", f"{prefix}coercion_responses",
+        ])
+    return cols
+
 
 AGGREGATED_COLUMNS = [
     "proposal_id", "raw_message", "proposal_text",
     "role", "power", "llm",
-    "num_threats", "num_offers", "num_to_responses",
-    "num_worse_off", "num_better_off", "num_bw_responses",
-    "num_coercive", "num_non_coercive", "num_coercion_responses",
-]
+] + _aggregated_count_columns()
 
 
 def _build_motivation_columns(num_reps: int) -> list:
     """Build column list for the aggregated-with-motivations CSV."""
     extra = []
-    for field in ("label", "better_worse_off", "coercion"):
-        for r in range(1, num_reps + 1):
-            extra.append(f"{field}_{r}__label")
-            extra.append(f"{field}_{r}__motivation")
+    for perspective in PERSPECTIVES:
+        for field in ("label", "better_worse_off", "coercion"):
+            for r in range(1, num_reps + 1):
+                extra.append(f"{perspective}_{field}_{r}__label")
+                extra.append(f"{perspective}_{field}_{r}__motivation")
     return AGGREGATED_COLUMNS + extra
 
 
