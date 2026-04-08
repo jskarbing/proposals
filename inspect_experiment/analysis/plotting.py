@@ -663,6 +663,15 @@ def plot_predictions_vs_data(glmm, idata, data, predictor, grouping=None, save_p
     if cluster_var is None:
         cluster_var = "scenario_id"  # Fallback
 
+    # If cluster_var is a Bambi interaction term (e.g. "scenario_id:llm"),
+    # create the corresponding column in the data
+    if ":" in cluster_var and cluster_var not in data.columns:
+        interaction_parts = cluster_var.split(":")
+        if all(part in data.columns for part in interaction_parts):
+            data[cluster_var] = data[interaction_parts[0]].astype(str)
+            for part in interaction_parts[1:]:
+                data[cluster_var] = data[cluster_var] + ":" + data[part].astype(str)
+
     # Validation
     if predictor not in data.columns:
         raise ValueError(f"Predictor '{predictor}' not found in data.")
