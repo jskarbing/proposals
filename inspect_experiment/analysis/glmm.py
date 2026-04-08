@@ -127,9 +127,16 @@ def compare_glmms(glmm_dict, save_path=None, data=None):
 
             if data is not None and 'scenario_id' in data.columns:
                 scenario_ids = data['scenario_id'].iloc[problematic_idx].values
+                variation_ids = data['variation_id'].iloc[problematic_idx].values if 'variation_id' in data.columns else [None] * len(problematic_idx)
+                llms = data['llm'].iloc[problematic_idx].values if 'llm' in data.columns else [None] * len(problematic_idx)
                 print(f"  Problematic observations:")
-                for idx, sid, k in zip(problematic_idx, scenario_ids, problematic_k):
-                    print(f"    Index {idx}: scenario_id={sid}, k={k:.3f}")
+                for idx, sid, vid, llm, k in zip(problematic_idx, scenario_ids, variation_ids, llms, problematic_k):
+                    parts = [f"scenario_id={sid}"]
+                    if vid is not None:
+                        parts.append(f"variation_id={vid}")
+                    if llm is not None:
+                        parts.append(f"llm={llm}")
+                    print(f"    Index {idx}: {', '.join(parts)}, k={k:.3f}")
             else:
                 print(f"  Problematic observation indices and k values:")
                 for idx, k in zip(problematic_idx, problematic_k):
