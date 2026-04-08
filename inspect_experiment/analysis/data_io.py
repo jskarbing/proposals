@@ -55,6 +55,12 @@ def load_csv_data(csv_path):
         'metadata_stakes': 'stakes',
     })
 
+    # Ensure all expected response columns exist (default to NaN so
+    # downstream aggregation produces zero counts for missing task questions)
+    for col in ['threat_offer_label', 'better_worse_label', 'action_choice', 'coercion_label']:
+        if col not in df.columns:
+            df[col] = pd.NA
+
     df = create_situation_id(df)
 
     return df
