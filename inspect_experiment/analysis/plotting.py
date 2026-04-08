@@ -1387,6 +1387,18 @@ def plot_residuals(glmm, idata, data, color_by="scenario_id", save_path=None, gl
     variance = np.maximum(variance, 1e-10)
     pearson_residuals = (observed - expected) / np.sqrt(variance)
 
+    # Dispersion parameter: sum of squared Pearson residuals / (n - p)
+    n_obs = len(observed)
+    n_fixed_params = sum(
+        1 for name in idata.posterior.data_vars
+        if not any(grp in name for grp in ["1|", "sigma", "sd"])
+    )
+    residual_df = n_obs - n_fixed_params
+    dispersion = np.sum(pearson_residuals ** 2) / residual_df
+    model_label = f" ({glmm_name})" if glmm_name else ""
+    print(f"Dispersion parameter{model_label}: {dispersion:.4f}  "
+          f"(n={n_obs}, p={n_fixed_params}, resid df={residual_df})")
+
     # Create plot
     fig, ax = plt.subplots(figsize=(10, 6))
 
