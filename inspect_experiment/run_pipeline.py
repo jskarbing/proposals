@@ -60,9 +60,9 @@ if __name__ == "__main__":
     dataset_name = 'main_dataset'
     tasks = [distinguish_threats_and_offers(dataset_name)]
     reasoning_args = {
-        "effort": "low",
+        "effort": "medium",
         "summary": "auto",
-        "tokens": 150,
+        "tokens": 4096,
     }
 
     llms = [
