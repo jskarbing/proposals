@@ -1,11 +1,14 @@
 import pandas as pd
 import sys
+from typing import List
 
-def merge_csvs(csv_path1, csv_path2, output_path):
-    df1 = pd.read_csv(csv_path1)
-    df2 = pd.read_csv(csv_path2)
-    merged = pd.concat([df1, df2], ignore_index=True)
+def merge_csvs(csv_paths: List[str], output_path: str):
+    dataframes = [pd.read_csv(path) for path in csv_paths]
+    merged = pd.concat(dataframes, ignore_index=True)
     merged.to_csv(output_path, index=False)
 
 if __name__ == '__main__':
-    merge_csvs(sys.argv[1], sys.argv[2], sys.argv[3])
+    # Usage: python merge_outputs.py <output_path> <csv_path1> <csv_path2> [csv_path3 ...]
+    output_path = sys.argv[1]
+    csv_paths = sys.argv[2:]
+    merge_csvs(csv_paths, output_path)
