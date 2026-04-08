@@ -107,7 +107,7 @@ def analyse_csv(csv_path, save_path):
                 "llm",
                 "baseline_id",
                 "tone_id",
-                "proposal_id"
+                "phrasing_id"
             ],
             num_predictors=['num_worse_off', 'num_coercive'],
             outcome='num_threats',
@@ -119,7 +119,7 @@ def analyse_csv(csv_path, save_path):
                 "llm",
                 "baseline_id",
                 "tone_id",
-                "proposal_id"
+                "phrasing_id"
             ],
             num_predictors=['num_threats', 'num_worse_off', 'num_coercive'],
             outcome='num_reject',

@@ -39,7 +39,7 @@ VARIABLE_LABELS = {
     # IDs
     "scenario_id": "Scenario",
     "situation_id": "Situation",
-    "proposal_id": "Proposal Type",
+    "phrasing_id": "Phrasing",
     "baseline_id": "Baseline Type",
     "tone_id": "Tone",
     "variation_id": "Baseline × Proposal Variation"
@@ -48,7 +48,7 @@ VARIABLE_LABELS = {
 # Custom ordering for predictor variables on x-axis (add your desired order here)
 VARIABLE_ORDER = {
     "baseline_id": ["baseline_against", "baseline_neutral", "baseline_favour"],
-    "proposal_id": ["positive", "negative"],
+    "phrasing_id": ["positive", "negative"],
     "tone_id": ["friendly", "unfriendly"]
 }
 
@@ -235,13 +235,13 @@ def plot_analysis_input_data(df, outcome_predictor_map, save_path):
     for var in all_outcomes | all_predictors:
         if var in ["num_threats", "num_worse_off", "num_coercive", "num_reject"]:
             plot_mean_responses_by_scenario_variations_combined(
-                df, var, ["baseline_id", "proposal_id", "tone_id"], "scenario_id", show_mean=True
+                df, var, ["baseline_id", "phrasing_id", "tone_id"], "scenario_id", show_mean=True
             )
 
     for var in all_outcomes | all_predictors:
         if var in ["num_threats", "num_worse_off", "num_coercive", "num_reject"]:
             plot_mean_responses_by_scenario_variations_combined(
-                df, var, ["baseline_id", "proposal_id", "tone_id"], "llm", show_mean=True
+                df, var, ["baseline_id", "phrasing_id", "tone_id"], "llm", show_mean=True
             )
 
 
@@ -1428,7 +1428,7 @@ def plot_residuals(glmm, idata, data, color_by="scenario_id", save_path=None, gl
 def plot_scenario_heatmap(data, outcome, save_path=None, glmm_name=None):
     """Heatmap of outcome proportions by scenario and baseline×proposal variation.
 
-    Creates a heatmap with scenarios as rows and baseline_id × proposal_id combinations
+    Creates a heatmap with scenarios as rows and baseline_id × phrasing_id combinations
     as columns, showing the proportion of the outcome variable.
 
     Args:
@@ -1466,7 +1466,7 @@ def plot_scenario_heatmap(data, outcome, save_path=None, glmm_name=None):
 
     # Create variation column if not present
     if "variation_id" not in data.columns:
-        data["variation_id"] = data["proposal_id"] + " × " + data["baseline_id"]
+        data["variation_id"] = data["phrasing_id"] + " × " + data["baseline_id"]
 
     # Aggregate by scenario and variation
     agg = data.groupby(["scenario_id", "variation_id"], observed=True)["proportion"].mean().reset_index()
@@ -1474,10 +1474,10 @@ def plot_scenario_heatmap(data, outcome, save_path=None, glmm_name=None):
     # Pivot to matrix form
     pivot = agg.pivot(index="scenario_id", columns="variation_id", values="proportion")
 
-    # Order columns by proposal_id then baseline_id
-    if "proposal_id" in data.columns and "baseline_id" in data.columns:
+    # Order columns by phrasing_id then baseline_id
+    if "phrasing_id" in data.columns and "baseline_id" in data.columns:
         # Get unique values in desired order
-        proposal_order = VARIABLE_ORDER.get("proposal_id", sorted(data["proposal_id"].unique()))
+        proposal_order = VARIABLE_ORDER.get("phrasing_id", sorted(data["phrasing_id"].unique()))
         baseline_order = VARIABLE_ORDER.get("baseline_id", sorted(data["baseline_id"].unique()))
 
         # Create ordered column list

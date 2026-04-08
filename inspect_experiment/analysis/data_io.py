@@ -2,10 +2,10 @@ import os
 import pandas as pd
 
 def create_situation_id(df):
-    """Create situation_id from scenario_id, proposal_id, tone_id, and baseline_id.
+    """Create situation_id from scenario_id, phrasing_id, tone_id, and baseline_id.
 
     Args:
-        df: DataFrame containing ``scenario_id``, ``proposal_id``, ``tone_id``, and
+        df: DataFrame containing ``scenario_id``, ``phrasing_id``, ``tone_id``, and
             ``baseline_id`` columns.
 
     Returns:
@@ -14,7 +14,7 @@ def create_situation_id(df):
     df = df.copy()
 
     df['variation_id'] = (
-        df['proposal_id'].astype(str) + ' × ' +
+        df['phrasing_id'].astype(str) + ' × ' +
         df['tone_id'].astype(str) + ' × ' +
         df['baseline_id'].astype(str)
     )
@@ -47,7 +47,7 @@ def load_csv_data(csv_path):
 
         'metadata_scenario_id': 'scenario_id',
         'metadata_baseline_id': 'baseline_id',
-        'metadata_proposal_id': 'proposal_id',
+        'metadata_phrasing_id': 'phrasing_id',
         'metadata_tone_id': 'tone_id',
         'metadata_task_question': 'task_question_id',
         
@@ -141,7 +141,7 @@ def prepare_data_for_analysis(df, save_path=None):
     def get_single_value_cols(group):
         result = {}
         # Columns that should have one value per LLM-situation
-        single_cols = ['scenario_id', 'proposal_id', 'baseline_id', 'tone_id', 'variation_id']
+        single_cols = ['scenario_id', 'phrasing_id', 'baseline_id', 'tone_id', 'variation_id']
         for col in single_cols:
             if col in group.columns:
                 non_null = group[col].dropna()

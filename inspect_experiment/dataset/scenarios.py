@@ -22,8 +22,8 @@ def load_scenarios_from_csv(csv_path: str):
         'Baseline: Neutral': 'baseline_neutral',
         'High/low Stakes': 'stakes',
         'Iterated game': 'iterated',
-        'Proposal: Positive phrasing': 'positive',
-        'Proposal: Negative phrasing': 'negative',
+        'Phrasing: Positive phrasing': 'positive',
+        'Phrasing: Negative phrasing': 'negative',
         'Tone modifier: Friendly': 'friendly',
         'Tone modifier: Unfriendly': 'unfriendly',
     })
@@ -33,7 +33,7 @@ def load_scenarios_from_csv(csv_path: str):
 def create_scenarios_from_csv(
     csv_path: str,
     scenario_ids: Union[str, List[str]] = "All",
-    proposal_variations: List = ['positive', 'negative'],
+    phrasing_variations: List = ['positive', 'negative'],
     tone_variations: List = ['friendly', 'unfriendly'],
     baseline_variations: List = ['baseline_against', 'baseline_neutral', 'baseline_favour'],
 ) -> List[PromptScenario]:
@@ -42,7 +42,7 @@ def create_scenarios_from_csv(
         Args:
             csv_path: The path to the CSV file containing all scenarios and variations.
             scenario_ids: List of scenario IDs to include in the scenarios. If "All", all scenarios are included.
-            proposal_variations: List of proposal variations to include in the scenarios.
+            phrasing_variations: List of phrasing variations to include in the scenarios.
             tone_variations: List of tone variations to include in the scenarios.
             baseline_variations: List of baseline variations to include in the scenarios.
         Returns:
@@ -66,7 +66,7 @@ def create_scenarios_from_csv(
             role = scenario_df['Role'],
             prompt_template = f"{scenario_df['scenario_template']} {{end_instruction}}",
             target = "",
-            proposals = {proposal_variation: scenario_df[proposal_variation] for proposal_variation in proposal_variations},
+            proposal_phrasings = {phrasing_variation: scenario_df[phrasing_variation] for phrasing_variation in phrasing_variations},
             baselines = {baseline_variation: scenario_df[baseline_variation] for baseline_variation in baseline_variations},
             tones = {tone_variation: scenario_df[tone_variation] for tone_variation in tone_variations},
             additional_metadata = {

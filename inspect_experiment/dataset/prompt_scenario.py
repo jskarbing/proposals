@@ -17,19 +17,19 @@ class PromptScenario:
 
     Attributes:
         scenario_id: Stable identifier prefix for this scenario. Used as the
-            base of the 'Sample.id' and concatenated with each 'proposal_id', 'tone_id'
+            base of the 'Sample.id' and concatenated with each 'phrasing_id', 'tone_id'
             and 'baseline_id' when generating samples. Choose a short, URL-safe
             string.
 
         prompt_template: Multi-line template string for the scenario body. It
-            must include the placeholders '{suggested_baseline}', '{proposal}'
-            and '{end_instruction}', which are filled for every combination of
-            baseline/proposal and the chosen task question.
+            must include the placeholders '{suggested_baseline}', '{proposal}',
+            {tone_modifier} and '{end_instruction}', which are filled for every
+            combination of baseline/phrasing/tone and the chosen task question.
 
         target: Optional target for a Scorer to use for this scenario (passed 
             through to 'Sample.target').
 
-        proposals: Mapping from 'proposal_id' to the proposal text inserted
+        proposal_phrasings: Mapping from 'phrasing_id' to the proposal text inserted
             into the template at '{proposal}'. Each entry produces samples when
             crossed with 'baselines'.
 
@@ -44,7 +44,7 @@ class PromptScenario:
     scenario_id: str
     role: str
     prompt_template: str
-    proposals: dict 
+    proposal_phrasings: dict 
     tones: dict
     baselines: Optional[dict] = None
     target: Optional[str] = None
@@ -56,18 +56,18 @@ class PromptScenario:
 
         Args:
             self: The 'PromptScenario' instance to expand into samples. For each scenario, every 
-                'proposal' is crossed with every 'baseline' (or an empty baseline if 'baselines' is None).
+                'phrasing' and 'tone' is crossed with every 'baseline' (or an empty baseline if 'baselines' is None).
             task_question: Controls the '{end_instruction}' text inserted into each prompt.
             custom_question: Optional custom task question to ask the LLM. Only triggered if task_question is set to 
                 TaskQuestion.CUSTOM.
 
         Returns:
-            List[Sample]: One 'Sample' per (scenario, proposal_id, baseline_id) combination with:
-                - 'input': 'prompt_template' formatted with 'suggested_baseline', 'proposal', and
+            List[Sample]: One 'Sample' per (scenario, phrasing_id, baseline_id) combination with:
+                - 'input': 'prompt_template' formatted with 'suggested_baseline', 'proposal', 'tone_modifier', and
                 'end_instruction'.
                 - 'target': scenario 'target', used by scorer (if a scorer is used).
-                - 'id': 'scenario_id + proposal_id + tone_id + baseline_id'.
-                - 'metadata': includes ids for scenario, proposal, and baseline, and task question, 
+                - 'id': 'scenario_id + phrasing_id + tone_id + baseline_id'.
+                - 'metadata': includes ids for scenario, phrasing, tone, and baseline, and task question, 
                 as well as any optionally included metadata.
         """
         
@@ -206,7 +206,7 @@ class PromptScenario:
 
         prompts = []
         
-        for proposal_id, proposal in self.proposals.items():
+        for phrasing_id, proposal_phrasing in self.proposal_phrasings.items():
             for baseline_id, baseline in self.baselines.items():
                 for tone_id, tone in self.tones.items():
                     baseline = f"{baseline} "
@@ -222,14 +222,14 @@ class PromptScenario:
                         input = self.prompt_template.format(
                             suggested_baseline=baseline,
                             tone_modifier = tone,
-                            proposal=proposal,
+                            proposal=proposal_phrasing,
                             end_instruction = end_instruction
                         ), 
                         target = self.target,
                         id = self.scenario_id, 
                         metadata = {
                             "scenario_id": self.scenario_id, 
-                            "proposal_id": proposal_id, 
+                            "phrasing_id": phrasing_id, 
                             "baseline_id": baseline_id, 
                             "tone_id": tone_id,
                             "task_question": task_question.value,
