@@ -7,6 +7,8 @@ from .glmm import (
     GLMMResult,
     fit_bayesian_glmm,
     summarise_glmm_results,
+    create_marginal_mean_table,
+    create_odds_ratio_table,
     load_glmm_results,
     compare_glmms,
 )
@@ -134,8 +136,13 @@ def analyse_csv(csv_path, save_path):
             loaded_glmms[glmm_name] = load_glmm_results(path)
         return loaded_glmms
 
-    def summarise_glmm(result: GLMMResult):
-        summarise_glmm_results(result.idata)
+    def summarise_glmm(result: GLMMResult, glmm_name: str = "glmm"):
+        summarise_glmm_results(result.idata, save_path=save_path)
+        create_marginal_mean_table(result.idata, data,
+                                   save_path=save_path, glmm_name=glmm_name)
+        create_odds_ratio_table(result.idata, data,
+                                predictor_ranges={'num_worse_off': 3},
+                                save_path=save_path, glmm_name=glmm_name)
 
     def plot_glmm_predictions(result: GLMMResult):
         if "num_worse_off" in result.idata.posterior.data_vars:
@@ -218,7 +225,7 @@ def analyse_csv(csv_path, save_path):
     # Summarise and plot results and diagnostics
     all_glmm_results = {**recipient_label_basis_glmm_results}
     for glmm_name, result in all_glmm_results.items():
-        summarise_glmm(result)
+        summarise_glmm(result, glmm_name)
         plot_glmm_predictions(result)
         plot_glmm_diagnostics(result, glmm_name)
 

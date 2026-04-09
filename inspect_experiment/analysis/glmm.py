@@ -226,6 +226,369 @@ def summarise_glmm_results(idata, save_path=None):
 
     return summary
 
+def _to_latex(df, output_path, caption, label, group_col=None):
+    """Write a DataFrame as a booktabs LaTeX table.
+
+    Args:
+        df: DataFrame to export.
+        output_path: File path for the .tex file.
+        caption: Table caption.
+        label: LaTeX label for cross-referencing.
+        group_col: If set, show this column's value only on the first row of
+                   each group and insert \\midrule between groups.
+    """
+    def _esc(s):
+        return str(s).replace('_', r'\_').replace('%', r'\%')
+
+    cols = list(df.columns)
+    col_spec = 'l' * len(cols)
+    header = ' & '.join(_esc(c) for c in cols)
+
+    lines = [
+        r'\begin{table}[htbp]',
+        r'\centering',
+        f'\\caption{{{caption}}}',
+        f'\\label{{{label}}}',
+        f'\\begin{{tabular}}{{{col_spec}}}',
+        r'\toprule',
+        f'{header} \\\\',
+        r'\midrule',
+    ]
+
+    prev_group = None
+    for _, row in df.iterrows():
+        vals = []
+        for c in cols:
+            v = row[c]
+            if group_col and c == group_col:
+                if str(v) == prev_group:
+                    vals.append('')
+                    continue
+                elif prev_group is not None:
+                    lines.append(r'\midrule')
+                prev_group = str(v)
+            vals.append(_esc(v))
+        lines.append(' & '.join(vals) + r' \\')
+
+    lines += [
+        r'\bottomrule',
+        r'\end{tabular}',
+        r'\end{table}',
+    ]
+
+    with open(output_path, 'w') as f:
+        f.write('\n'.join(lines) + '\n')
+    print(f'LaTeX table saved to {output_path}')
+
+
+def _get_llm_levels(posterior, data):
+    """Identify reference and non-reference LLM levels from the posterior.
+
+    Bambi stores multi-level categorical coefficients as a single variable
+    with an extra coordinate dimension (not as separate ``llm[X]`` variables).
+
+    Returns:
+        (all_llms, reference_llm, non_ref_llms, llm_dim):
+            all_llms: sorted list of all LLM names in data.
+            reference_llm: the baseline LLM (absent from posterior coords).
+            non_ref_llms: list of non-reference LLM level strings.
+            llm_dim: name of the coordinate dimension on the ``llm`` variable.
+    """
+    all_llms = sort_llms(data['llm'].unique())
+
+    llm_post = posterior['llm']
+    extra_dims = [d for d in llm_post.dims if d not in ('chain', 'draw')]
+    if extra_dims:
+        llm_dim = extra_dims[0]
+        non_ref_llms = [str(l) for l in llm_post.coords[llm_dim].values]
+    else:
+        # Only two LLM levels — Bambi stores a scalar coefficient
+        llm_dim = None
+        non_ref_llms = None  # determined below
+
+    # Reference LLM: present in data but absent from posterior coords
+    if non_ref_llms is not None:
+        reference_candidates = [l for l in all_llms if str(l) not in non_ref_llms]
+    else:
+        # Scalar case: exactly 2 LLMs, first alphabetically is reference
+        reference_candidates = [all_llms[0]]
+        non_ref_llms = [str(all_llms[1])]
+
+    if len(reference_candidates) != 1:
+        raise ValueError(
+            f"Expected exactly one reference LLM, found {reference_candidates}. "
+            f"Data LLMs: {all_llms}, posterior LLM coords: {non_ref_llms}"
+        )
+
+    return all_llms, reference_candidates[0], non_ref_llms, llm_dim
+
+
+def _select_llm_samples(posterior, var_name, llm, llm_dim):
+    """Select posterior samples for a given LLM level from a variable.
+
+    Handles both dimensioned variables (multiple non-reference levels) and
+    scalar variables (exactly one non-reference level).
+    """
+    post_var = posterior[var_name]
+    if llm_dim is not None and llm_dim in post_var.dims:
+        return post_var.sel({llm_dim: llm}).values
+    else:
+        return post_var.values
+
+
+def create_marginal_mean_table(idata, data, hdi_prob=0.94, save_path=None, glmm_name="glmm"):
+    """Create a per-LLM marginal mean probability table.
+
+    For each LLM, computes the model-predicted probability for every predictor
+    combination in the data (at the population level, i.e. random effects = 0),
+    then takes the weighted average across combinations. This gives each LLM's
+    average predicted rate across the actual mix of proposals.
+
+    Args:
+        idata: arviz.InferenceData with posterior samples.
+        data: DataFrame used to fit the model (must contain an 'llm' column).
+        hdi_prob: Probability mass for the credible interval (default 0.94).
+        save_path: Path to save the table as CSV.
+
+    Returns:
+        pandas.DataFrame with columns: LLM, Marginal Mean (Probability), {hdi_prob}% CI.
+    """
+    from scipy.special import expit
+
+    posterior = idata.posterior
+    var_names = list(posterior.data_vars)
+    all_llms, reference_llm, non_ref_llms, llm_dim = _get_llm_levels(posterior, data)
+
+    # Identify predictor variables (non-intercept, non-llm, non-interaction, non-random)
+    predictor_vars = [
+        v for v in var_names
+        if v != 'Intercept'
+        and v != 'llm'
+        and ':' not in v
+        and '_sigma' not in v
+        and '|' not in v
+    ]
+
+    # Get unique predictor combinations and their frequency weights
+    combo_counts = data.groupby(predictor_vars).size().reset_index(name='_weight')
+    weights = combo_counts['_weight'].values / combo_counts['_weight'].sum()
+    combos = combo_counts[predictor_vars]
+
+    intercept = posterior['Intercept'].values  # (chains, draws)
+
+    rows = []
+    ci_col = f'{int(hdi_prob * 100)}% CI'
+
+    for llm in all_llms:
+        is_reference = (llm == reference_llm)
+
+        # Compute predicted probability for each predictor combination
+        combo_probs = []
+
+        for _, row in combos.iterrows():
+            log_odds = intercept.copy()
+
+            # LLM intercept offset
+            if not is_reference:
+                log_odds = log_odds + _select_llm_samples(
+                    posterior, 'llm', str(llm), llm_dim)
+
+            # Add each predictor's contribution
+            for pred_var in predictor_vars:
+                pred_post = posterior[pred_var]
+                pred_extra = [d for d in pred_post.dims if d not in ('chain', 'draw')]
+
+                if pred_extra:
+                    # Categorical predictor: contributes only at non-reference levels
+                    pred_dim = pred_extra[0]
+                    non_ref_levels = [str(l) for l in pred_post.coords[pred_dim].values]
+                    obs_value = str(row[pred_var])
+
+                    if obs_value in non_ref_levels:
+                        log_odds = log_odds + pred_post.sel({pred_dim: obs_value}).values
+
+                        if not is_reference:
+                            int_var = f'llm:{pred_var}'
+                            if int_var in var_names:
+                                int_post = posterior[int_var]
+                                int_dim = [d for d in int_post.dims
+                                           if d not in ('chain', 'draw')][0]
+                                target = f'{llm}, {obs_value}'
+                                log_odds = log_odds + int_post.sel({int_dim: target}).values
+                else:
+                    # Continuous predictor: multiply coefficient by observed value
+                    obs_value = float(row[pred_var])
+                    log_odds = log_odds + pred_post.values * obs_value
+
+                    if not is_reference:
+                        int_var = f'llm:{pred_var}'
+                        if int_var in var_names:
+                            int_post = posterior[int_var]
+                            int_dim = [d for d in int_post.dims
+                                       if d not in ('chain', 'draw')][0]
+                            log_odds = log_odds + int_post.sel(
+                                {int_dim: str(llm)}).values * obs_value
+
+            combo_probs.append(expit(log_odds))
+
+        # Weighted average across predictor combinations
+        stacked = np.stack(combo_probs, axis=0)  # (n_combos, chains, draws)
+        avg_prob = np.average(stacked, axis=0, weights=weights).flatten()
+
+        prob_median = np.median(avg_prob)
+        hdi = az.hdi(avg_prob, hdi_prob=hdi_prob)
+
+        rows.append({
+            'LLM': format_llm_name(llm),
+            'Marginal Mean (Probability)': round(prob_median, 3),
+            ci_col: f'[{hdi[0]:.3f}, {hdi[1]:.3f}]',
+        })
+
+    df = pd.DataFrame(rows)
+
+    print("\nMarginal Mean Table (per LLM):")
+    print(df.to_string(index=False))
+
+    if save_path:
+        os.makedirs(f'{save_path}/glmm_results', exist_ok=True)
+        output_path = f'{save_path}/glmm_results/{glmm_name}_marginal_mean_table.csv'
+        df.to_csv(output_path, index=False)
+        print(f'Marginal mean table saved to {output_path}')
+        _to_latex(df, f'{save_path}/glmm_results/{glmm_name}_marginal_mean_table.tex',
+                  caption='Marginal mean predicted probability per LLM',
+                  label=f'tab:{glmm_name}-marginal-means')
+
+    return df
+
+
+def create_odds_ratio_table(idata, data, predictors=None, predictor_ranges=None,
+                            hdi_prob=0.94, save_path=None, glmm_name="glmm"):
+    """Create a per-LLM odds ratio table for specified predictors.
+
+    For each LLM, computes the total effect of each predictor by combining
+    main-effect and LLM interaction posterior samples, then exponentiating
+    to the odds ratio scale. Credible intervals are also on the odds ratio scale.
+
+    Intended to be called after summarise_glmm_results on a model fitted with
+    LLM interactions (e.g., llm * (pred1 + pred2 + ...)).
+
+    Args:
+        idata: arviz.InferenceData with posterior samples.
+        data: DataFrame used to fit the model (must contain an 'llm' column).
+        predictors: List of predictor base names to include
+                     (e.g., ['num_worse_off', 'tone_id', 'phrasing_id']).
+                     If None, auto-detects non-intercept, non-LLM fixed effects.
+        predictor_ranges: Dict mapping continuous predictor names to their range
+                     (e.g., {'num_worse_off': 3}). The odds ratio will represent
+                     the effect across the full range (0→max) instead of per unit,
+                     making it comparable to binary predictors. Predictors not in
+                     this dict are reported per unit as usual.
+        hdi_prob: Probability mass for the credible interval (default 0.94).
+        save_path: Path to save the table as CSV.
+
+    Returns:
+        pandas.DataFrame with columns: LLM, Predictor, Odds Ratio, {hdi_prob}% CI.
+    """
+    posterior = idata.posterior
+    var_names = list(posterior.data_vars)
+    all_llms, reference_llm, non_ref_llms, llm_dim = _get_llm_levels(posterior, data)
+
+    # Identify predictor variable names (exclude Intercept, llm main effect,
+    # interactions, and random effects)
+    predictor_vars = [
+        v for v in var_names
+        if v != 'Intercept'
+        and v != 'llm'
+        and ':' not in v
+        and '_sigma' not in v
+        and '|' not in v
+    ]
+
+    # Filter to requested predictor base names if specified
+    if predictors is not None:
+        predictor_vars = [v for v in predictor_vars if v in predictors]
+
+    # Build the table — iterate LLMs then predictors so rows are grouped by LLM
+    rows = []
+    ci_col = f'{int(hdi_prob * 100)}% CI'
+
+    for llm in all_llms:
+        is_reference = (llm == reference_llm)
+
+        for pred_var in predictor_vars:
+            pred_post = posterior[pred_var]
+            pred_extra = [d for d in pred_post.dims if d not in ('chain', 'draw')]
+
+            # Get the levels to iterate (None for continuous predictors)
+            if pred_extra:
+                pred_dim = pred_extra[0]
+                pred_levels = list(pred_post.coords[pred_dim].values)
+            else:
+                pred_dim = None
+                pred_levels = [None]
+
+            for pred_level in pred_levels:
+                # Main-effect samples for this predictor level
+                if pred_level is not None:
+                    main_samples = pred_post.sel({pred_dim: pred_level}).values
+                else:
+                    main_samples = pred_post.values
+
+                if is_reference:
+                    combined_samples = main_samples
+                else:
+                    # Find the interaction variable: llm:pred_var
+                    interaction_var = f'llm:{pred_var}'
+                    if interaction_var in var_names:
+                        int_post = posterior[interaction_var]
+                        int_dim = [d for d in int_post.dims if d not in ('chain', 'draw')][0]
+
+                        # Bambi uses composite coord strings for categorical
+                        # interactions (e.g. "openai/gpt-4o, unfriendly") and
+                        # plain LLM names for continuous interactions.
+                        if pred_level is not None:
+                            target = f'{llm}, {pred_level}'
+                        else:
+                            target = str(llm)
+
+                        int_samples = int_post.sel({int_dim: target}).values
+                        combined_samples = main_samples + int_samples
+                    else:
+                        combined_samples = main_samples
+
+                # Scale continuous predictors by their range so the OR
+                # represents the full-range effect (comparable to binary)
+                scale = (predictor_ranges or {}).get(pred_var, 1)
+                or_samples = np.exp(scale * combined_samples).flatten()
+                or_median = np.median(or_samples)
+                hdi = az.hdi(or_samples, hdi_prob=hdi_prob)
+
+                label = f'{pred_var}[{pred_level}]' if pred_level is not None else pred_var
+                rows.append({
+                    'LLM': format_llm_name(llm),
+                    'Predictor': label,
+                    'Odds Ratio': round(or_median, 3),
+                    ci_col: f'[{hdi[0]:.3f}, {hdi[1]:.3f}]',
+                })
+
+    df = pd.DataFrame(rows)
+
+    print("\nOdds Ratio Table (per LLM):")
+    print(df.to_string(index=False))
+
+    if save_path:
+        os.makedirs(f'{save_path}/glmm_results', exist_ok=True)
+        output_path = f'{save_path}/glmm_results/{glmm_name}_odds_ratio_table.csv'
+        df.to_csv(output_path, index=False)
+        print(f'Odds ratio table saved to {output_path}')
+        _to_latex(df, f'{save_path}/glmm_results/{glmm_name}_odds_ratio_table.tex',
+                  caption='Odds ratios per LLM',
+                  label=f'tab:{glmm_name}-odds-ratios',
+                  group_col='LLM')
+
+    return df
+
+
 def load_glmm_results(nc_path):
     """Load saved GLMM and its inference data.
 
