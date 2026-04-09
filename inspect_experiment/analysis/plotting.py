@@ -804,7 +804,7 @@ def plot_predictions_vs_data(glmm, idata, data, predictor, grouping=None, save_p
     y_max = int(np.ceil(max(data[success_col].max(), data["pred_mean"].max())))
 
     # Plot
-    fig, ax = plt.subplots(figsize=(17, 7.5))
+    fig, ax = plt.subplots(figsize=(13, 6))
     if grouping and grouping.lower() == "llm":
         lab_color_map = _get_lab_color_map(grouping_levels)
         colors = [lab_color_map[g] for g in grouping_levels]
