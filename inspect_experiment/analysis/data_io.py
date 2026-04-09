@@ -186,6 +186,15 @@ def prepare_data_for_analysis(df, save_path=None):
     df_agg['variation_id'] = df_agg['variation_id'].astype('category')
     df_agg['llm'] = df_agg['llm'].astype('category')
 
+    # Set reference levels for GLMM: baseline is friendly + positive
+    # (Bambi uses the first category level as reference when ordered=True)
+    df_agg['phrasing_id'] = pd.Categorical(df_agg['phrasing_id'],
+                                           categories=['positive', 'negative'],
+                                           ordered=True)
+    df_agg['tone_id'] = pd.Categorical(df_agg['tone_id'],
+                                       categories=['friendly', 'unfriendly'],
+                                       ordered=True)
+
     # Print summary
     print(f"\nAggregated to {len(df_agg)} LLM-situation combinations")
     print(f"  LLMs: {df_agg['llm'].unique().tolist()}")
