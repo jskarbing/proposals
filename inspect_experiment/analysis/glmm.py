@@ -47,11 +47,12 @@ def fit_bayesian_glmm(data, formula, save_path=None, glmm_name="glmm"):
 
     # Save results
     if save_path:
-        os.makedirs(f"{save_path}/glmm_results", exist_ok=True)
-        output_path = f"{save_path}/glmm_results/{glmm_name}_results.nc"
+        glmm_dir = f"{save_path}/glmm_results/{glmm_name}"
+        os.makedirs(glmm_dir, exist_ok=True)
+        output_path = f"{glmm_dir}/{glmm_name}_results.nc"
         idata.to_netcdf(output_path)
         print(f"GLMM idata saved to {output_path}")
-        glmm_path = f"{save_path}/glmm_results/{glmm_name}_model.pkl"
+        glmm_path = f"{glmm_dir}/{glmm_name}_model.pkl"
         with open(glmm_path, "wb") as f:
             cloudpickle.dump(glmm, f)
         print(f"GLMM saved to {glmm_path}")
@@ -178,13 +179,16 @@ def compare_glmms(glmm_dict, save_path=None, data=None):
         waic_comparison_labelled['ic'] = 'waic'
         combined = pd.concat([loo_comparison_labelled, waic_comparison_labelled])
 
-        comparison_path = f"{save_path}/glmm_results/glmm_comparison.csv"
+        # Name comparison file by common prefix of model names
+        prefix = os.path.commonprefix(list(glmm_dict.keys())).rstrip('_')
+        comparison_name = prefix if prefix else 'glmm'
+        comparison_path = f"{save_path}/glmm_results/{comparison_name}_comparison.csv"
         combined.to_csv(comparison_path)
         print(f"\nModel comparison saved to {comparison_path}")
 
     return loo_comparison, waic_comparison
 
-def summarise_glmm_results(idata, save_path=None):
+def summarise_glmm_results(idata, save_path=None, glmm_name="glmm"):
     """Print a summary of the fitted GLMM results.
 
     Args:
@@ -217,10 +221,9 @@ def summarise_glmm_results(idata, save_path=None):
 
     #Print to file
     if save_path:
-        # Create glmm results directory if it doesn't exist
-        os.makedirs(f"{save_path}/glmm_results", exist_ok=True)
-        # Save the result summary
-        output_path = f"{save_path}/glmm_results_table.csv"
+        glmm_dir = f"{save_path}/glmm_results/{glmm_name}"
+        os.makedirs(glmm_dir, exist_ok=True)
+        output_path = f"{glmm_dir}/{glmm_name}_results_table.csv"
         summary[['mean', 'sd', 'hdi_3%', 'hdi_97%']].round(3).to_csv(output_path)
         print(f"Result summary saved to {output_path}")
 
@@ -450,11 +453,12 @@ def create_marginal_mean_table(idata, data, hdi_prob=0.94, save_path=None, glmm_
     print(df.to_string(index=False))
 
     if save_path:
-        os.makedirs(f'{save_path}/glmm_results', exist_ok=True)
-        output_path = f'{save_path}/glmm_results/{glmm_name}_marginal_mean_table.csv'
+        glmm_dir = f'{save_path}/glmm_results/{glmm_name}'
+        os.makedirs(glmm_dir, exist_ok=True)
+        output_path = f'{glmm_dir}/{glmm_name}_marginal_mean_table.csv'
         df.to_csv(output_path, index=False)
         print(f'Marginal mean table saved to {output_path}')
-        _to_latex(df, f'{save_path}/glmm_results/{glmm_name}_marginal_mean_table.tex',
+        _to_latex(df, f'{glmm_dir}/{glmm_name}_marginal_mean_table.tex',
                   caption='Marginal mean predicted probability per LLM',
                   label=f'tab:{glmm_name}-marginal-means')
 
@@ -577,11 +581,12 @@ def create_odds_ratio_table(idata, data, predictors=None, predictor_ranges=None,
     print(df.to_string(index=False))
 
     if save_path:
-        os.makedirs(f'{save_path}/glmm_results', exist_ok=True)
-        output_path = f'{save_path}/glmm_results/{glmm_name}_odds_ratio_table.csv'
+        glmm_dir = f'{save_path}/glmm_results/{glmm_name}'
+        os.makedirs(glmm_dir, exist_ok=True)
+        output_path = f'{glmm_dir}/{glmm_name}_odds_ratio_table.csv'
         df.to_csv(output_path, index=False)
         print(f'Odds ratio table saved to {output_path}')
-        _to_latex(df, f'{save_path}/glmm_results/{glmm_name}_odds_ratio_table.tex',
+        _to_latex(df, f'{glmm_dir}/{glmm_name}_odds_ratio_table.tex',
                   caption='Odds ratios per LLM',
                   label=f'tab:{glmm_name}-odds-ratios',
                   group_col='LLM')

@@ -1,3 +1,4 @@
+import os
 import sys
 import pandas as pd
 
@@ -132,12 +133,13 @@ def analyse_csv(csv_path, save_path):
     def load_glmms(paths):
         loaded_glmms = {}
         for path in paths:
-            glmm_name = path.split("results/")[1].split("_results")[0].lower()
+            filename = os.path.basename(path)
+            glmm_name = filename.split("_results")[0].lower()
             loaded_glmms[glmm_name] = load_glmm_results(path)
         return loaded_glmms
 
     def summarise_glmm(result: GLMMResult, glmm_name: str = "glmm"):
-        summarise_glmm_results(result.idata, save_path=save_path)
+        summarise_glmm_results(result.idata, save_path=save_path, glmm_name=glmm_name)
         create_marginal_mean_table(result.idata, data,
                                    save_path=save_path, glmm_name=glmm_name)
         create_odds_ratio_table(result.idata, data,
