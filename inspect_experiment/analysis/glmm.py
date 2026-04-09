@@ -339,7 +339,8 @@ def _select_llm_samples(posterior, var_name, llm, llm_dim):
         return post_var.values
 
 
-def create_marginal_mean_table(idata, data, hdi_prob=0.94, save_path=None, glmm_name="glmm"):
+def create_marginal_mean_table(idata, data, outcome_label=None, hdi_prob=0.94,
+                               save_path=None, glmm_name="glmm"):
     """Create a per-LLM marginal mean probability table.
 
     For each LLM, computes the model-predicted probability for every predictor
@@ -458,15 +459,17 @@ def create_marginal_mean_table(idata, data, hdi_prob=0.94, save_path=None, glmm_
         output_path = f'{glmm_dir}/{glmm_name}_marginal_mean_table.csv'
         df.to_csv(output_path, index=False)
         print(f'Marginal mean table saved to {output_path}')
+        caption = f'Marginal mean {outcome_label} per LLM' if outcome_label else 'Marginal mean predicted probability per LLM'
         _to_latex(df, f'{glmm_dir}/{glmm_name}_marginal_mean_table.tex',
-                  caption='Marginal mean predicted probability per LLM',
+                  caption=caption,
                   label=f'tab:{glmm_name}-marginal-means')
 
     return df
 
 
 def create_odds_ratio_table(idata, data, predictors=None, predictor_ranges=None,
-                            hdi_prob=0.94, save_path=None, glmm_name="glmm"):
+                            outcome_label=None, hdi_prob=0.94, save_path=None,
+                            glmm_name="glmm"):
     """Create a per-LLM odds ratio table for specified predictors.
 
     For each LLM, computes the total effect of each predictor by combining
@@ -586,8 +589,9 @@ def create_odds_ratio_table(idata, data, predictors=None, predictor_ranges=None,
         output_path = f'{glmm_dir}/{glmm_name}_odds_ratio_table.csv'
         df.to_csv(output_path, index=False)
         print(f'Odds ratio table saved to {output_path}')
+        caption = f'Odds ratios for {outcome_label} per LLM' if outcome_label else 'Odds ratios per LLM'
         _to_latex(df, f'{glmm_dir}/{glmm_name}_odds_ratio_table.tex',
-                  caption='Odds ratios per LLM',
+                  caption=caption,
                   label=f'tab:{glmm_name}-odds-ratios',
                   group_col='LLM')
 

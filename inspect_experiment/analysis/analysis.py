@@ -15,6 +15,7 @@ from .glmm import (
 )
 from .rf import fit_random_forest
 from .plotting import (
+    VARIABLE_LABELS,
     plot_analysis_input_data,
     plot_population_average_predictions,
     plot_predictions_vs_data,
@@ -139,10 +140,14 @@ def analyse_csv(csv_path, save_path):
         return loaded_glmms
 
     def summarise_glmm(result: GLMMResult, glmm_name: str = "glmm"):
+        outcome_name = result.glmm.response_component.response.name
+        outcome_label = VARIABLE_LABELS.get(outcome_name, outcome_name)
         summarise_glmm_results(result.idata, save_path=save_path, glmm_name=glmm_name)
         create_marginal_mean_table(result.idata, data,
+                                   outcome_label=outcome_label,
                                    save_path=save_path, glmm_name=glmm_name)
         create_odds_ratio_table(result.idata, data,
+                                outcome_label=outcome_label,
                                 predictor_ranges={'num_worse_off': 3},
                                 save_path=save_path, glmm_name=glmm_name)
 
