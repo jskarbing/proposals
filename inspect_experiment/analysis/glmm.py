@@ -6,6 +6,8 @@ import bambi as bmb
 import arviz as az
 import numpy as np
 
+from ..utils import format_llm_name, sort_llms
+
 
 @dataclass
 class GLMMResult:

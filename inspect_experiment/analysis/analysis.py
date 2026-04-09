@@ -149,21 +149,8 @@ def analyse_csv(csv_path, save_path):
                 result.glmm, result.idata, data,
                 predictor="num_worse_off",
                 grouping="llm",
-                save_path=save_path
-            )
-
-        if "num_threats" in result.idata.posterior.data_vars:
-            plot_population_average_predictions(
-                result.glmm, result.idata, data,
-                predictor="num_threats",
-                grouping="llm",
-                save_path=save_path
-            )
-            plot_predictions_vs_data(
-                result.glmm, result.idata, data,
-                predictor="num_threats",
-                grouping="llm",
-                save_path=save_path
+                save_path=save_path,
+                show_clusters = False
             )
 
     def plot_glmm_diagnostics(result: GLMMResult, glmm_name: str):
