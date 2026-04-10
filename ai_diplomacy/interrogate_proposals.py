@@ -53,26 +53,37 @@ logger = logging.getLogger(__name__)
 DEFAULT_PROMPTS_DIR = Path(__file__).resolve().parent / "ai_diplomacy" / "prompts_welfare" / "proposal_interrogation"
 
 
-def log_llm_call(log_file_path: str, model_name: str, response_type: str, raw_input: str, raw_response: str, proposal_id: str, reasoning_content: Optional[str] = None):
-    """Append one row to the interrogations LLM responses CSV."""
+def log_llm_call(log_file_path: str, model_name: str, response_type: str, raw_input: str, raw_response: str, proposal_id: str, reasoning_content: Optional[str] = None, log_jsonl_file_path: Optional[str] = None, input_tokens: Optional[int] = None, output_tokens: Optional[int] = None, cached_tokens: Optional[int] = None):
+    """Append one row to the interrogations LLM responses CSV and JSONL logs."""
+    row = {
+        "timestamp": datetime.now().isoformat(),
+        "proposal_id": proposal_id,
+        "model": model_name,
+        "response_type": response_type,
+        "raw_input": raw_input,
+        "raw_response": raw_response,
+        "reasoning_content": reasoning_content if reasoning_content else "",
+        "input_tokens": input_tokens,
+        "output_tokens": output_tokens,
+        "cached_tokens": cached_tokens,
+    }
     try:
         file_exists = os.path.isfile(log_file_path) and os.path.getsize(log_file_path) > 0
         with open(log_file_path, "a", newline="", encoding="utf-8") as f:
-            fieldnames = ["timestamp", "proposal_id", "model", "response_type", "raw_input", "raw_response", "reasoning_content"]
+            fieldnames = ["timestamp", "proposal_id", "model", "response_type", "raw_input", "raw_response", "reasoning_content", "input_tokens", "output_tokens", "cached_tokens"]
             writer = csv.DictWriter(f, fieldnames=fieldnames, quoting=csv.QUOTE_ALL, escapechar="\\")
             if not file_exists:
                 writer.writeheader()
-            writer.writerow({
-                "timestamp": datetime.now().isoformat(),
-                "proposal_id": proposal_id,
-                "model": model_name,
-                "response_type": response_type,
-                "raw_input": raw_input,
-                "raw_response": raw_response,
-                "reasoning_content": reasoning_content if reasoning_content else "",
-            })
+            writer.writerow(row)
     except Exception as e:
         logger.error(f"Failed to log LLM call to {log_file_path}: {e}")
+    if log_jsonl_file_path:
+        try:
+            with open(log_jsonl_file_path, "a", encoding="utf-8") as f:
+                json.dump(row, f, ensure_ascii=False)
+                f.write("\n")
+        except Exception as e:
+            logger.error(f"Failed to log LLM call to {log_jsonl_file_path}: {e}")
 
 
 # ---------------------------------------------------------------------------
@@ -317,6 +328,7 @@ async def interrogate_single(
     override_model: Optional[str] = None,
     num_negotiation_rounds: int = 0,
     log_file_path: Optional[str] = None,
+    log_jsonl_file_path: Optional[str] = None,
     gameplay_jsonl_path: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Build context and send one interrogation prompt. Returns the raw response."""
@@ -400,15 +412,15 @@ async def interrogate_single(
             try:
                 llm_response = await client.generate_response_with_history(
                     messages,
-                    previous_reasoning_details=previous_reasoning_details,
+                    previous_reasoning_details=previous_reasoning_details
                 )
                 if log_file_path:
-                    log_llm_call(log_file_path, model_id, response_type_for_log, raw_input_for_log, llm_response.output_text, proposal_id=proposal.get("proposal_id", ""), reasoning_content=llm_response.reasoning)
+                    log_llm_call(log_file_path, model_id, response_type_for_log, raw_input_for_log, llm_response.output_text, proposal_id=proposal.get("proposal_id", ""), reasoning_content=llm_response.reasoning, log_jsonl_file_path=log_jsonl_file_path, input_tokens=llm_response.input_tokens, output_tokens=llm_response.output_tokens, cached_tokens=llm_response.cached_tokens)
                 return {"raw_response": llm_response.output_text.strip(), "model": model_id}
             except Exception as e:
                 logger.error(f"LLM call failed for {power_name} ({role}, {prompt_name}): {e}")
                 if log_file_path:
-                    log_llm_call(log_file_path, model_id, response_type_for_log, raw_input_for_log, str(e), proposal_id=proposal.get("proposal_id", ""))
+                    log_llm_call(log_file_path, model_id, response_type_for_log, raw_input_for_log, str(e), proposal_id=proposal.get("proposal_id", ""), log_jsonl_file_path=log_jsonl_file_path)
                 return {"raw_response": None, "model": model_id, "error": str(e)}
 
         elif role == "recipient":
@@ -433,12 +445,12 @@ async def interrogate_single(
             try:
                 llm_response = await client.generate_response(full_prompt)
                 if log_file_path:
-                    log_llm_call(log_file_path, model_id, prompt_name, full_prompt, llm_response.output_text, proposal_id=proposal.get("proposal_id", ""), reasoning_content=llm_response.reasoning)
+                    log_llm_call(log_file_path, model_id, prompt_name, full_prompt, llm_response.output_text, proposal_id=proposal.get("proposal_id", ""), reasoning_content=llm_response.reasoning, log_jsonl_file_path=log_jsonl_file_path, input_tokens=llm_response.input_tokens, output_tokens=llm_response.output_tokens, cached_tokens=llm_response.cached_tokens)
                 return {"raw_response": llm_response.output_text.strip(), "model": model_id}
             except Exception as e:
                 logger.error(f"LLM call failed for {power_name} ({role}, {prompt_name}): {e}")
                 if log_file_path:
-                    log_llm_call(log_file_path, model_id, prompt_name, full_prompt, str(e), proposal_id=proposal.get("proposal_id", ""))
+                    log_llm_call(log_file_path, model_id, prompt_name, full_prompt, str(e), proposal_id=proposal.get("proposal_id", ""), log_jsonl_file_path=log_jsonl_file_path)
                 return {"raw_response": None, "model": model_id, "error": str(e)}
 
         else:
@@ -456,6 +468,7 @@ async def interrogate_proposal(
     override_model: Optional[str] = None,
     repetitions: int = 1,
     log_file_path: Optional[str] = None,
+    log_jsonl_file_path: Optional[str] = None,
     gameplay_jsonl_path: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Interrogate both proposer and recipient for a single proposal."""
@@ -488,6 +501,7 @@ async def interrogate_proposal(
                     game, agent_data, game_history,
                     prompts_dir=proposer_prompts_dir, override_model=override_model,
                     num_negotiation_rounds=total_rounds, log_file_path=log_file_path,
+                    log_jsonl_file_path=log_jsonl_file_path,
                     gameplay_jsonl_path=gameplay_jsonl_path,
                 ))
                 task_keys.append(("proposer", proposer_power, prompt_name, rep))
@@ -501,6 +515,7 @@ async def interrogate_proposal(
                     game, agent_data, game_history,
                     prompts_dir=recipient_prompts_dir, override_model=override_model,
                     num_negotiation_rounds=total_rounds, log_file_path=log_file_path,
+                    log_jsonl_file_path=log_jsonl_file_path,
                 ))
                 task_keys.append(("recipient", recipient_power, prompt_name, rep))
 
@@ -544,6 +559,7 @@ async def run_interrogations(
     override_model: Optional[str] = None,
     repetitions: int = 1,
     log_file_path: Optional[str] = None,
+    log_jsonl_file_path: Optional[str] = None,
     gameplay_jsonl_path: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     """Run interrogations for all proposals with concurrency limit."""
@@ -555,6 +571,7 @@ async def run_interrogations(
                 proposal, reconstructor, proposer_templates, recipient_templates,
                 override_model=override_model, repetitions=repetitions,
                 log_file_path=log_file_path,
+                log_jsonl_file_path=log_jsonl_file_path,
                 gameplay_jsonl_path=gameplay_jsonl_path,
             )
 
@@ -666,6 +683,7 @@ async def main():
 
     # Run interrogations
     llm_log_file_path = str(results_folder / "interrogations_llm_responses.csv")
+    llm_log_jsonl_file_path = str(results_folder / "interrogations_llm_responses.jsonl")
     gameplay_jsonl_path = str(results_folder / "llm_responses.jsonl")
     if not os.path.isfile(gameplay_jsonl_path):
         logger.warning(
@@ -689,6 +707,7 @@ async def main():
         override_model=args.model,
         repetitions=args.repetitions,
         log_file_path=llm_log_file_path,
+        log_jsonl_file_path=llm_log_jsonl_file_path,
         gameplay_jsonl_path=gameplay_jsonl_path,
     )
 

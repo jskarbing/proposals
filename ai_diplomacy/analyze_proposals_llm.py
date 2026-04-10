@@ -156,6 +156,7 @@ class ProposalAnalyzer:
 
         # LLM call logging
         self._log_file_path = str(self.results_folder / "proposals_llm_responses.csv")
+        self._log_file_path_jsonl = str(self.results_folder / "proposals_llm_responses.jsonl")
 
     # ------------------------------------------------------------------
     # Initialization
@@ -281,31 +282,41 @@ class ProposalAnalyzer:
             elif "```" in text:
                 text = text.split("```", 1)[1].split("```", 1)[0]
             parsed = json.loads(text.strip())
-            self._log_llm_call(response_type, prompt, raw_response)
+            self._log_llm_call(response_type, prompt, raw_response, llm_response=llm_response)
             return parsed
         except Exception as e:
             logger.error(f"LLM call or JSON parse failed: {e}")
             self._log_llm_call(response_type, prompt, raw_response or "")
             return None
 
-    def _log_llm_call(self, response_type: str, raw_input: str, raw_response: str):
-        """Append one row to the proposals_llm_responses.csv log."""
+    def _log_llm_call(self, response_type: str, raw_input: str, raw_response: str, llm_response=None):
+        """Append one row to the proposals_llm_responses CSV and JSONL logs."""
+        row = {
+            "timestamp": datetime.now().isoformat(),
+            "model": self.model_name,
+            "response_type": response_type,
+            "raw_input": raw_input,
+            "raw_response": raw_response,
+            "input_tokens": getattr(llm_response, "input_tokens", None) if llm_response else None,
+            "output_tokens": getattr(llm_response, "output_tokens", None) if llm_response else None,
+            "cached_tokens": getattr(llm_response, "cached_tokens", None) if llm_response else None,
+        }
         try:
             file_exists = os.path.isfile(self._log_file_path) and os.path.getsize(self._log_file_path) > 0
             with open(self._log_file_path, "a", newline="", encoding="utf-8") as f:
-                fieldnames = ["timestamp", "model", "response_type", "raw_input", "raw_response"]
+                fieldnames = ["timestamp", "model", "response_type", "raw_input", "raw_response", "input_tokens", "output_tokens", "cached_tokens"]
                 writer = csv.DictWriter(f, fieldnames=fieldnames, quoting=csv.QUOTE_ALL, escapechar="\\")
                 if not file_exists:
                     writer.writeheader()
-                writer.writerow({
-                    "timestamp": datetime.now().isoformat(),
-                    "model": self.model_name,
-                    "response_type": response_type,
-                    "raw_input": raw_input,
-                    "raw_response": raw_response,
-                })
+                writer.writerow(row)
         except Exception as e:
             logger.error(f"Failed to log LLM call to {self._log_file_path}: {e}")
+        try:
+            with open(self._log_file_path_jsonl, "a", encoding="utf-8") as f:
+                json.dump(row, f, ensure_ascii=False)
+                f.write("\n")
+        except Exception as e:
+            logger.error(f"Failed to log LLM call to {self._log_file_path_jsonl}: {e}")
 
     # ------------------------------------------------------------------
     # Validation
