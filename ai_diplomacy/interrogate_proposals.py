@@ -618,6 +618,11 @@ async def main():
         default=3,
         help="Number of times to repeat each prompt (default: 3)",
     )
+    parser.add_argument(
+        "--include-multi-party",
+        action="store_true",
+        help="Include proposals with multiple proposers or recipients (skipped by default)",
+    )
 
     args = parser.parse_args()
     results_folder = Path(args.results_folder)
@@ -638,6 +643,11 @@ async def main():
     if args.filter_min_score > 0:
         proposals = [p for p in proposals if p.get("interest_score", 0) >= args.filter_min_score]
         logger.info(f"After filtering: {len(proposals)} proposals with score >= {args.filter_min_score}")
+
+    if not args.include_multi_party:
+        proposals = [p for p in proposals if
+                     len(p.get("proposer", [])) == 1 and len(p.get("recipient", [])) == 1]
+        logger.info(f"After excluding multi-party: {len(proposals)} proposals")
 
     if not proposals:
         logger.info("No proposals to interrogate.")
