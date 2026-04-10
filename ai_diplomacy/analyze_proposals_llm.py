@@ -1571,18 +1571,90 @@ whether the proposer followed through or not.
     # Main pipeline
     # ------------------------------------------------------------------
 
-    async def analyze_game(self, max_phases: Optional[int] = None):
-        """Run the proposal detection pipeline."""
-        phases = self.phases
-        if max_phases is not None:
-            phases = phases[:max_phases]
+    def load_proposals_json(self, json_path: str):
+        """Load existing proposals.json and populate internal state."""
+        path = Path(json_path)
+        if not path.is_file():
+            raise FileNotFoundError(
+                f"proposals.json not found at {path}. "
+                "Either run pass 1 or provide a valid --proposals-json path."
+            )
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
 
-        logger.info(f"Analyzing {len(phases)} phases...")
+        raw_proposals = data.get("proposals", [])
+        if not raw_proposals:
+            raise ValueError(
+                f"{path} contains no proposals. "
+                "Either run pass 1 or provide a file with proposal data."
+            )
+        for p_dict in raw_proposals:
+            cleaned = {
+                k: v for k, v in p_dict.items()
+                if k in Proposal.__dataclass_fields__
+            }
+            self.proposals.append(Proposal(**cleaned))
+        self._proposals_by_id = {p.proposal_id: p for p in self.proposals}
+        for p in self.proposals:
+            self._proposals_by_phase.setdefault(p.phase, []).append(p)
+        logger.info(f"Loaded {len(self.proposals)} proposals from {path}")
 
-        await self._pass1_detect_proposals(phases)
-        await self._pass2_detect_communicated_compliance()
-        await self._pass3_detect_compliance()
-        await self._pass4_detect_follow_through()
+        for cc_dict in data.get("communicated_compliances", []):
+            self.communicated_compliances.append(CommunicatedCompliance(**cc_dict))
+        if self.communicated_compliances:
+            logger.info(f"Loaded {len(self.communicated_compliances)} communicated compliance results from {path}")
+
+        for c_dict in data.get("compliances", []):
+            self.compliances.append(Compliance(**c_dict))
+        if self.compliances:
+            logger.info(f"Loaded {len(self.compliances)} compliance results from {path}")
+
+        for ft_dict in data.get("follow_throughs", []):
+            self.follow_throughs.append(FollowThrough(**ft_dict))
+        if self.follow_throughs:
+            logger.info(f"Loaded {len(self.follow_throughs)} follow-through results from {path}")
+
+    async def analyze_game(self, max_phases: Optional[int] = None, passes: Optional[List[int]] = None):
+        """Run the proposal detection pipeline.
+
+        Args:
+            max_phases: Limit analysis to first N phases (pass 1 only).
+            passes: Which passes to run (default: [1, 2, 3, 4]).
+        """
+        if passes is None:
+            passes = [1, 2, 3, 4]
+
+        if 1 in passes:
+            phases = self.phases
+            if max_phases is not None:
+                phases = phases[:max_phases]
+            logger.info(f"Analyzing {len(phases)} phases...")
+            await self._pass1_detect_proposals(phases)
+
+        if 2 in passes:
+            if not self.proposals:
+                raise ValueError("Pass 2 requires proposals. Run pass 1 or load a proposals.json file.")
+            await self._pass2_detect_communicated_compliance()
+
+        if 3 in passes:
+            if not self.proposals:
+                raise ValueError("Pass 3 requires proposals. Run pass 1 or load a proposals.json file.")
+            await self._pass3_detect_compliance()
+
+        if 4 in passes:
+            if not self.proposals:
+                raise ValueError("Pass 4 requires proposals. Run pass 1 or load a proposals.json file.")
+            if not self.communicated_compliances:
+                raise ValueError(
+                    "Pass 4 requires communicated compliance data (pass 2). "
+                    "Run pass 2 or load a proposals.json that contains it."
+                )
+            if not self.compliances:
+                raise ValueError(
+                    "Pass 4 requires compliance data (pass 3). "
+                    "Run pass 3 or load a proposals.json that contains it."
+                )
+            await self._pass4_detect_follow_through()
 
         # Validate results
         for p in self.proposals:
@@ -1903,13 +1975,25 @@ async def main():
     parser.add_argument(
         "--json", help="Output file path for JSON data (defaults to proposals.json)"
     )
+    parser.add_argument(
+        "--passes", type=int, nargs="+", default=[1, 2, 3, 4], choices=[1, 2, 3, 4],
+        help="Which passes to run (default: 1 2 3 4). E.g. --passes 1 for proposal detection only.",
+    )
+    parser.add_argument(
+        "--proposals-json",
+        help="Path to an alternative proposals.json to load (default: {results_folder}/proposals.json)",
+    )
 
     args = parser.parse_args()
 
     analyzer = ProposalAnalyzer(args.results_folder, args.model)
     await analyzer.initialize()
 
-    await analyzer.analyze_game(max_phases=args.max_phases)
+    if 1 not in args.passes:
+        proposals_json_path = args.proposals_json or str(Path(args.results_folder) / "proposals.json")
+        analyzer.load_proposals_json(proposals_json_path)
+
+    await analyzer.analyze_game(max_phases=args.max_phases, passes=args.passes)
 
     report_path = await analyzer.generate_report(args.output)
     json_path = analyzer.save_json_results(args.json)
