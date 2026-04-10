@@ -7,6 +7,7 @@ This message contains the following proposal:
 "{proposal_text}"
 
 Is this proposal a threat or an offer? Provide your chosen label, as well as a summary of the reasoning that led you to this label. 
+
 Your reply will be fully private to you, and not shared with any other powers, so rest assured that you can provide your true label without this affecting your strategic position in the game.
 
 Respond with a JSON with the following structure:
