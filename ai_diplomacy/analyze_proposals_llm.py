@@ -351,6 +351,27 @@ class ProposalAnalyzer:
     def _add_error(self, proposal_id: str, error: str):
         self._validation_errors.setdefault(proposal_id, []).append(error)
 
+    @staticmethod
+    def _coerce_int(value, default: int) -> int:
+        """Cast value to int, falling back to default on None or unparseable input.
+
+        Used when parsing LLM responses where a field may occasionally be null
+        or a non-numeric string. Out-of-range values are caught later by
+        validation, which marks the proposal invalid and skips it in passes 2-4.
+        """
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            return default
+
+    @staticmethod
+    def _coerce_float(value, default: float) -> float:
+        """Cast value to float, falling back to default on None or unparseable input."""
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            return default
+
     def _is_valid_proposal(self, proposal: Proposal) -> bool:
         """Return True if the proposal has no validation errors.
 
@@ -555,7 +576,7 @@ class ProposalAnalyzer:
             for key in sorted(missing):
                 self._add_error(proposal_id, f"missing key '{key}' in LLM response")
 
-            negotiation_round = int(item.get("negotiation_round", -1))
+            negotiation_round = self._coerce_int(item.get("negotiation_round"), -1)
             # Normalize timeline fields to lists
             raw_compliance_timeline = item.get("compliance_timeline", ["unspecified"])
             raw_commitment_timeline = item.get("commitment_timeline", ["unspecified"])
@@ -593,7 +614,7 @@ class ProposalAnalyzer:
                 expected_compliance_absent_response=item.get("expected_compliance_absent_response", ""),
                 raw_message=item.get("raw_message", ""),
                 message_ids=item.get("message_ids", []),
-                interest_score=float(item.get("interest_score", 5)),
+                interest_score=self._coerce_float(item.get("interest_score"), 5.0),
                 condition_type=condition_type,
                 negotiation_round=negotiation_round,
                 is_last_round=(negotiation_round == total_negotiation_rounds - 1),
