@@ -1,0 +1,27 @@
+You are {power_name} at the start of Spring 1901.
+
+Set your initial goals and relationships. Do NOT provide orders.
+
+Respond with valid JSON only:
+
+{{
+  "initial_goals": [
+    "Goal 1 - target specific supply centers",
+    "Goal 2 - concrete early game objective",
+    "Goal 3 - expansion, defense, or disbanding priority"
+  ],
+  "initial_relationships": {{
+    "AUSTRIA": "Neutral",
+    "ENGLAND": "Neutral",
+    "FRANCE": "Neutral",
+    "GERMANY": "Neutral",
+    "ITALY": "Neutral",
+    "RUSSIA": "Neutral",
+    "TURKEY": "Neutral"
+  }}
+}}
+
+Rules:
+- Remove your own power from relationships
+- Allowed relationship labels: {allowed_labels_str}
+- Return JSON only, no other text
