@@ -3,7 +3,6 @@ Module for constructing prompts for LLM interactions in the Diplomacy game.
 """
 
 import logging
-import os
 from typing import Dict, List, Optional, Any  # Added Any for game type placeholder
 
 from config import config
@@ -63,16 +62,6 @@ def format_welfare_status(game: Any) -> str:
     return "\n".join(lines)
 
 
-def get_welfare_prompts_dir() -> Optional[str]:
-    """Get the path to welfare-specific prompts directory."""
-    # Try to find the prompts_welfare directory relative to this file
-    current_dir = os.path.dirname(os.path.abspath(__file__))
-    welfare_prompts_dir = os.path.join(current_dir, "prompts_welfare")
-    if os.path.isdir(welfare_prompts_dir):
-        return welfare_prompts_dir
-    return None
-
-
 def build_context_prompt(
     game: Any,  # diplomacy.Game object
     board_state: dict,
@@ -104,13 +93,7 @@ def build_context_prompt(
     Returns:
         A string containing the formatted context.
     """
-    # Use welfare-specific prompts if in welfare mode
     effective_prompts_dir = prompts_dir
-    if hasattr(game, 'welfare') and game.welfare:
-        welfare_dir = get_welfare_prompts_dir()
-        if welfare_dir and effective_prompts_dir is None:
-            effective_prompts_dir = welfare_dir
-
     context_template = load_prompt("context_prompt.txt", prompts_dir=effective_prompts_dir)
 
     # === Agent State Debug Logging ===
@@ -237,15 +220,8 @@ def construct_order_generation_prompt(
     Returns:
         A string containing the complete prompt for the LLM.
     """
-    # Determine if we're in welfare mode and set appropriate prompts directory
-    is_welfare = hasattr(game, 'welfare') and game.welfare
-    effective_prompts_dir = prompts_dir
-    if is_welfare:
-        welfare_dir = get_welfare_prompts_dir()
-        if welfare_dir and effective_prompts_dir is None:
-            effective_prompts_dir = welfare_dir
-
     # Load prompts
+    effective_prompts_dir = prompts_dir
     _ = load_prompt("few_shot_example.txt", prompts_dir=prompts_dir)  # Loaded but not used, as per original logic
     # Pick the phase-specific instruction file (using unformatted versions)
     phase_code = board_state["phase"][-1]  # 'M' (movement), 'R', or 'A' / 'B'
