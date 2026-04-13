@@ -159,7 +159,13 @@ class GameReconstructor:
                 self._prompts_dir_map = cfg.get("prompts_dir_map", {})
                 break
 
-        # Caches
+        # Caches. Read-only contract: callers must not mutate the returned
+        # Game or agent_data objects, since concurrent interrogations on the
+        # same phase receive the same instance. In particular, deserialize_agent
+        # binds agent.full_private_diary / private_diary by reference to the
+        # lists inside agent_data, so appending to an agent's diary during
+        # interrogation would corrupt the cache. If mutation is ever needed,
+        # deepcopy on retrieval.
         self._game_cache: Dict[str, Any] = {}  # phase_name -> Game object
         self._agent_cache: Dict[str, Dict[str, Any]] = {}  # phase_name -> {power: agent_data}
 
