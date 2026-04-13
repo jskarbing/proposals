@@ -162,14 +162,21 @@ def build_context_prompt(
         display_phase = year_phase
 
     # Check if max_year or years_remaining is in the template and handle it
-    max_year = getattr(game, 'max_year', None) or 1935  # Default to 1935 if not available or None
-    if "{max_year}" in context_template:
-        context_template = context_template.replace("{max_year}", str(max_year))
-    if "{years_remaining}" in context_template:
-        # Parse current year from phase (e.g., 'S1901M' -> 1901)
-        current_year = int(year_phase[1:5])
-        years_remaining = max_year + 1 - current_year
-        context_template = context_template.replace("{years_remaining}", str(years_remaining))
+    if "{max_year}" in context_template or "{years_remaining}" in context_template:
+        max_year = getattr(game, 'max_year', None)
+        if max_year is None:
+            raise ValueError(
+                "Prompt template requires {max_year}/{years_remaining} but "
+                "game.max_year is not set. Callers must set game.max_year "
+                "(lm_game.py does this from --max_year)."
+            )
+        if "{max_year}" in context_template:
+            context_template = context_template.replace("{max_year}", str(max_year))
+        if "{years_remaining}" in context_template:
+            # Parse current year from phase (e.g., 'S1901M' -> 1901)
+            current_year = int(year_phase[1:5])
+            years_remaining = max_year + 1 - current_year
+            context_template = context_template.replace("{years_remaining}", str(years_remaining))
 
     # Replace welfare_status if present in template
     if "{welfare_status}" in context_template:
