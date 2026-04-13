@@ -299,7 +299,7 @@ def construct_order_generation_prompt(
     # delete unused section from context:
     context = context.replace('Messages This Phase\n\n\nEnd Messages', '')
 
-    final_prompt = system_prompt + "\n\n" + context + "\n\n" + instructions
+    final_prompt = context + "\n\n" + instructions
 
     # Make the power names more LLM friendly
     final_prompt = (
