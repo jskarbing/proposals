@@ -53,6 +53,28 @@ logger = logging.getLogger(__name__)
 DEFAULT_PROMPTS_DIR = Path(__file__).resolve().parent / "ai_diplomacy" / "prompts_welfare" / "proposal_interrogation"
 
 
+# Validation errors that make a proposal unusable for interrogation specifically.
+# Bad proposer/recipient power names mean we can't tell the interrogation LLM who
+# is being asked about. A proposal_text quoting failure means the proposal content
+# may be hallucinated — interrogating the target about content they never wrote
+# would produce misleading answers. Other validation errors (bad timelines,
+# malformed action orders, etc.) don't affect the interrogation prompt enough to
+# warrant skipping, so those proposals still flow through.
+_INTERROGATION_FATAL_ERROR_PREFIXES = (
+    "proposer '",
+    "recipient '",
+    "proposal_text fragment not found",
+)
+
+
+def _is_valid_for_interrogation(proposal: dict) -> bool:
+    errors = proposal.get("validation_errors") or []
+    return not any(
+        isinstance(e, str) and e.startswith(_INTERROGATION_FATAL_ERROR_PREFIXES)
+        for e in errors
+    )
+
+
 def log_llm_call(log_file_path: str, model_name: str, response_type: str, raw_input: str, raw_response: str, proposal_id: str, reasoning_content: Optional[str] = None):
     """Append one row to the interrogations LLM responses CSV."""
     try:
@@ -334,8 +356,10 @@ async def interrogate_single(
     interrogation_context = ""
     if interrogation_context_path.exists():
         interrogation_context = interrogation_context_path.read_text(encoding="utf-8").strip()
+        raw_round = proposal.get("negotiation_round")
+        round_display = (raw_round + 1) if isinstance(raw_round, int) and raw_round >= 0 else "unknown"
         interrogation_context = interrogation_context.format(
-            negotiation_round=proposal.get("negotiation_round", "?")+1,
+            negotiation_round=round_display,
             num_negotiation_rounds=num_negotiation_rounds,
         )
 
@@ -638,6 +662,17 @@ async def main():
         proposals_data = json.load(f)
     proposals = proposals_data.get("proposals", [])
     logger.info(f"Loaded {len(proposals)} proposals from {proposals_path}")
+
+    # Drop proposals the analyzer flagged as interrogation-fatal (bad power names
+    # or hallucinated proposal_text). See _INTERROGATION_FATAL_ERROR_PREFIXES.
+    before_invalid_filter = len(proposals)
+    proposals = [p for p in proposals if _is_valid_for_interrogation(p)]
+    dropped_invalid = before_invalid_filter - len(proposals)
+    if dropped_invalid:
+        logger.info(
+            f"After dropping interrogation-invalid proposals: {len(proposals)} "
+            f"(skipped {dropped_invalid})"
+        )
 
     # Filter by score
     if args.filter_min_score > 0:
