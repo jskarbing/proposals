@@ -198,7 +198,6 @@ def build_context_prompt(
 
 
 def construct_order_generation_prompt(
-    system_prompt: str,
     game: Any,  # diplomacy.Game object
     board_state: dict,
     power_name: str,
@@ -212,7 +211,6 @@ def construct_order_generation_prompt(
     """Constructs the final prompt for order generation.
 
     Args:
-        system_prompt: The base system prompt for the LLM.
         game: The game object.
         board_state: Current state of the board.
         power_name: The name of the power for whom the prompt is being built.
