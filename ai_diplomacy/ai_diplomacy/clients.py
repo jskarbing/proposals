@@ -439,6 +439,8 @@ class BaseModelClient:
         agent_goals: Optional[List[str]] = None,
         agent_relationships: Optional[Dict[str, str]] = None,
         agent_private_diary_str: Optional[str] = None,  # Added
+        negotiation_round: Optional[int] = None,
+        num_negotiation_rounds: Optional[int] = None,
     ) -> str:
         # MINIMAL CHANGE: Just change to load unformatted version conditionally
         # Check if country-specific prompts are enabled
@@ -483,6 +485,12 @@ class BaseModelClient:
                 unanswered_messages += f"\nFrom {msg['sender']} in {msg['phase']}: {msg['content']}\n"
         else:
             unanswered_messages += "\nNo urgent messages requiring direct responses.\n"
+
+        # Fill negotiation round placeholders if present in the template
+        if negotiation_round is not None and "{negotiation_round}" in instructions:
+            instructions = instructions.replace("{negotiation_round}", str(negotiation_round))
+        if num_negotiation_rounds is not None and "{num_negotiation_rounds}" in instructions:
+            instructions = instructions.replace("{num_negotiation_rounds}", str(num_negotiation_rounds))
 
         final_prompt = context + unanswered_messages + "\n\n" + instructions
         final_prompt = (
@@ -546,6 +554,8 @@ class BaseModelClient:
         agent_goals: Optional[List[str]] = None,
         agent_relationships: Optional[Dict[str, str]] = None,
         agent_private_diary_str: Optional[str] = None,
+        negotiation_round: Optional[int] = None,
+        num_negotiation_rounds: Optional[int] = None,
     ) -> List[Dict[str, str]]:
         """
         Generates a negotiation message, considering agent state.
@@ -565,6 +575,8 @@ class BaseModelClient:
                 agent_goals=agent_goals,
                 agent_relationships=agent_relationships,
                 agent_private_diary_str=agent_private_diary_str,
+                negotiation_round=negotiation_round,
+                num_negotiation_rounds=num_negotiation_rounds,
             )
 
             logger.debug(f"[{self.model_name}] Conversation prompt for {power_name}:\n{raw_input_prompt}")

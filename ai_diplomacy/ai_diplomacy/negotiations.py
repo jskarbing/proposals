@@ -86,6 +86,8 @@ async def conduct_negotiations(
                     agent_goals=agent.goals,
                     agent_relationships=agent.relationships,
                     agent_private_diary_str=agent.format_private_diary_for_prompt(),
+                    negotiation_round=round_index + 1,
+                    num_negotiation_rounds=max_rounds,
                 )
             )
             power_names_for_tasks.append(power_name)
@@ -166,6 +168,7 @@ async def conduct_negotiations(
                     recipient=recipient,
                     message=message.get("content", ""),
                     time_sent=None,
+                    negotiation_round=round_index,
                 )
                 game.add_message(diplo_message)
                 game_history.add_message(
@@ -173,6 +176,7 @@ async def conduct_negotiations(
                     power_name,
                     recipient,
                     message.get("content", ""),
+                    negotiation_round=round_index,
                 )
                 journal_recipient = f"to {recipient}" if recipient != GLOBAL else "globally"
                 agent.add_journal_entry(
