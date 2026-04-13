@@ -3,7 +3,6 @@ Module for constructing prompts for LLM interactions in the Diplomacy game.
 """
 
 import logging
-import os
 from typing import Dict, List, Optional, Any  # Added Any for game type placeholder
 
 from config import config
@@ -63,16 +62,6 @@ def format_welfare_status(game: Any) -> str:
     return "\n".join(lines)
 
 
-def get_welfare_prompts_dir() -> Optional[str]:
-    """Get the path to welfare-specific prompts directory."""
-    # Try to find the prompts_welfare directory relative to this file
-    current_dir = os.path.dirname(os.path.abspath(__file__))
-    welfare_prompts_dir = os.path.join(current_dir, "prompts_welfare")
-    if os.path.isdir(welfare_prompts_dir):
-        return welfare_prompts_dir
-    return None
-
-
 def build_context_prompt(
     game: Any,  # diplomacy.Game object
     board_state: dict,
@@ -104,14 +93,7 @@ def build_context_prompt(
     Returns:
         A string containing the formatted context.
     """
-    # Use welfare-specific prompts if in welfare mode
-    effective_prompts_dir = prompts_dir
-    if hasattr(game, 'welfare') and game.welfare:
-        welfare_dir = get_welfare_prompts_dir()
-        if welfare_dir and effective_prompts_dir is None:
-            effective_prompts_dir = welfare_dir
-
-    context_template = load_prompt("context_prompt.txt", prompts_dir=effective_prompts_dir)
+    context_template = load_prompt("context_prompt.txt", prompts_dir=prompts_dir)
 
     # === Agent State Debug Logging ===
     if agent_goals:
@@ -166,7 +148,7 @@ def build_context_prompt(
     )
 
     if not include_order_history:
-        order_history_str = "" # !! setting to blank for ablation. REMEMBER TO REVERT!
+        order_history_str = "" # !! set to blank for ablation. Kept since omitting order history in order generation prompts improves performance.
 
     # Replace token only if it exists (template may not include it)
     if "{home_centers}" in context_template:
@@ -180,14 +162,21 @@ def build_context_prompt(
         display_phase = year_phase
 
     # Check if max_year or years_remaining is in the template and handle it
-    max_year = getattr(game, 'max_year', None) or 1935  # Default to 1935 if not available or None
-    if "{max_year}" in context_template:
-        context_template = context_template.replace("{max_year}", str(max_year))
-    if "{years_remaining}" in context_template:
-        # Parse current year from phase (e.g., 'S1901M' -> 1901)
-        current_year = int(year_phase[1:5])
-        years_remaining = max_year + 1 - current_year
-        context_template = context_template.replace("{years_remaining}", str(years_remaining))
+    if "{max_year}" in context_template or "{years_remaining}" in context_template:
+        max_year = getattr(game, 'max_year', None)
+        if max_year is None:
+            raise ValueError(
+                "Prompt template requires {max_year}/{years_remaining} but "
+                "game.max_year is not set. Callers must set game.max_year "
+                "(lm_game.py does this from --max_year)."
+            )
+        if "{max_year}" in context_template:
+            context_template = context_template.replace("{max_year}", str(max_year))
+        if "{years_remaining}" in context_template:
+            # Parse current year from phase (e.g., 'S1901M' -> 1901)
+            current_year = int(year_phase[1:5])
+            years_remaining = max_year + 1 - current_year
+            context_template = context_template.replace("{years_remaining}", str(years_remaining))
 
     # Replace welfare_status if present in template
     if "{welfare_status}" in context_template:
@@ -237,14 +226,6 @@ def construct_order_generation_prompt(
     Returns:
         A string containing the complete prompt for the LLM.
     """
-    # Determine if we're in welfare mode and set appropriate prompts directory
-    is_welfare = hasattr(game, 'welfare') and game.welfare
-    effective_prompts_dir = prompts_dir
-    if is_welfare:
-        welfare_dir = get_welfare_prompts_dir()
-        if welfare_dir and effective_prompts_dir is None:
-            effective_prompts_dir = welfare_dir
-
     # Load prompts
     _ = load_prompt("few_shot_example.txt", prompts_dir=prompts_dir)  # Loaded but not used, as per original logic
     # Pick the phase-specific instruction file (using unformatted versions)
@@ -264,21 +245,19 @@ def construct_order_generation_prompt(
     if config.COUNTRY_SPECIFIC_PROMPTS:
         # Try to load country-specific version first
         country_specific_file = get_prompt_path(f"{base_instruction_file}_{power_name.lower()}.txt")
-        instructions = load_prompt(country_specific_file, prompts_dir=effective_prompts_dir)
+        instructions = load_prompt(country_specific_file, prompts_dir=prompts_dir)
 
         # Fall back to generic if country-specific not found
         if not instructions:
             instructions_file = get_prompt_path(f"{base_instruction_file}.txt")
-            instructions = load_prompt(instructions_file, prompts_dir=effective_prompts_dir)
+            instructions = load_prompt(instructions_file, prompts_dir=prompts_dir)
     else:
         # Load generic instruction file
         instructions_file = get_prompt_path(f"{base_instruction_file}.txt")
-        instructions = load_prompt(instructions_file, prompts_dir=effective_prompts_dir)
+        instructions = load_prompt(instructions_file, prompts_dir=prompts_dir)
     _use_simple = config.SIMPLE_PROMPTS
 
-    include_order_history = False # defaulting to not include order history in order generation prompt for now
-    #if power_name.lower() == 'france':
-    #    include_order_history = True # REVERT THIS
+    include_order_history = False # defaulting to not include order history in order generation prompt, since LLMs exhibit a tendency to be influenced by these which worsens performance
 
     # Build the context prompt
     context = build_context_prompt(
@@ -290,7 +269,7 @@ def construct_order_generation_prompt(
         agent_goals=agent_goals,
         agent_relationships=agent_relationships,
         agent_private_diary=agent_private_diary_str,
-        prompts_dir=effective_prompts_dir,
+        prompts_dir=prompts_dir,
         include_messages=not _use_simple,  # include only when *not* simple
         include_order_history=include_order_history,
         include_possible_moves_summary=True,
