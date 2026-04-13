@@ -148,7 +148,7 @@ def build_context_prompt(
     )
 
     if not include_order_history:
-        order_history_str = "" # !! setting to blank for ablation. REMEMBER TO REVERT!
+        order_history_str = "" # !! set to blank for ablation. Kept since omitting order history in order generation prompts improves performance.
 
     # Replace token only if it exists (template may not include it)
     if "{home_centers}" in context_template:
@@ -257,9 +257,7 @@ def construct_order_generation_prompt(
         instructions = load_prompt(instructions_file, prompts_dir=prompts_dir)
     _use_simple = config.SIMPLE_PROMPTS
 
-    include_order_history = False # defaulting to not include order history in order generation prompt for now
-    #if power_name.lower() == 'france':
-    #    include_order_history = True # REVERT THIS
+    include_order_history = False # defaulting to not include order history in order generation prompt, since LLMs exhibit a tendency to be influenced by these which worsens performance
 
     # Build the context prompt
     context = build_context_prompt(
