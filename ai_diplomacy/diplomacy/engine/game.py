@@ -227,7 +227,7 @@ class Game(Jsonable):
                  'convoy_paths_dest', 'zobrist_hash', 'renderer', 'game_id', 'map_name', 'role', 'rules',
                  'message_history', 'state_history', 'result_history', 'status', 'timestamp_created', 'n_controls',
                  'deadline', 'registration_password', 'observer_level', 'controlled_powers', '_phase_wrapper_type',
-                 'phase_abbr', '_unit_owner_cache', 'daide_port', 'fixed_state', 'power_model_map', 'phase_summaries']
+                 'phase_abbr', '_unit_owner_cache', 'daide_port', 'fixed_state', 'power_model_map', 'phase_summaries', 'max_year']
     zobrist_tables = {}
     rule_cache = ()
     model = {
@@ -299,6 +299,7 @@ class Game(Jsonable):
         self.fixed_state = None
         self.power_model_map = {}
         self.phase_summaries = {}
+        self.max_year = None  # Set by lm_game.py from --max_year argument
         # Caches
         self._unit_owner_cache = None               # {(unit, coast_required): owner}
 
@@ -462,6 +463,7 @@ class Game(Jsonable):
     real_time = property(lambda self: 'REAL_TIME' in self.rules)
     start_master = property(lambda self: 'START_MASTER' in self.rules)
     solitaire = property(lambda self: 'SOLITAIRE' in self.rules)
+    welfare = property(lambda self: 'WELFARE' in self.rules)
 
     # ==============================================================
     # Application/network methods (mainly used for connected games).
@@ -1011,18 +1013,17 @@ class Game(Jsonable):
             # Adjustment
             if current_phase_type == 'A':
                 build_count = len(power.centers) - len(power.units)
+                orderable_locs = []
+
+                # Disbanding - All units location (always available in Welfare)
+                if build_count < 0 or self.welfare:
+                    orderable_locs.extend([unit[2:5] for unit in power.units])
 
                 # Building - All unoccupied homes
                 if build_count > 0:
-                    orderable_locs = self._build_sites(power)
+                    orderable_locs.extend(self._build_sites(power))
 
-                # Nothing can be built.
-                elif build_count == 0:
-                    orderable_locs = []
-
-                # Disbanding - All units location
-                else:
-                    orderable_locs = [unit[2:5] for unit in power.units]
+                # Else nothing can be built.
 
             # Retreating
             elif current_phase_type == 'R':
@@ -1651,6 +1652,7 @@ class Game(Jsonable):
         state['influence'] = {}
         state['civil_disorder'] = {}
         state['builds'] = {}
+        state['welfare_points'] = {}
 
         # Setting powers data: units, centers, homes, influence and civil disorder.
         for power in self.powers.values():
@@ -1660,6 +1662,7 @@ class Game(Jsonable):
             state['homes'][power.name] = list(power.homes)
             state['influence'][power.name] = list(power.influence)
             state['civil_disorder'][power.name] = power.civil_disorder
+            state['welfare_points'][power.name] = power.welfare_points
             # Setting build
             state['builds'][power.name] = {}
             if self.phase_type != 'A':
@@ -1721,6 +1724,11 @@ class Game(Jsonable):
             for power_name, civil_disorder in state['civil_disorder'].items():
                 power = self.get_power(power_name)
                 power.civil_disorder = civil_disorder
+        if 'welfare_points' in state:
+            for power_name, wp in state['welfare_points'].items():
+                power = self.get_power(power_name)
+                if power is not None:
+                    power.welfare_points = wp
 
         # Rebuilding hash and returning
         self.rebuild_hash()
@@ -1896,8 +1904,8 @@ class Game(Jsonable):
                 power_build_count = build_counts[power_name]
                 power_build_sites = build_sites[power_name]
 
-                # Disband
-                if power_build_count < 0:
+                # Disband - In welfare mode, always allow disband
+                if power_build_count < 0 or self.welfare:
                     for unit in power_units[power_name]:
                         unit_on_coast = '/' in unit
                         order = unit + ' D'
@@ -1917,8 +1925,8 @@ class Game(Jsonable):
                                 if unit_on_coast:
                                     possible_orders[loc[:3]].add('F ' + loc + ' B')
 
-                # Waive
-                if power_build_count > 0:
+                # Waive - In welfare mode, always allow waive
+                if power_build_count > 0 or self.welfare:
                     for site in power_build_sites:
                         for loc in self.map.find_coasts(site):
                             possible_orders[loc].add('WAIVE')
@@ -2932,8 +2940,8 @@ class Game(Jsonable):
             # Capturing supply centers
             self._capture_centers()
 
-            # If completed, can't skip
-            if self.phase == 'COMPLETED':
+            # If completed or Welfare variant, can't skip
+            if self.phase == 'COMPLETED' or self.welfare:
                 return 0
 
             # If we have units to remove or to build, we need to process
@@ -3090,8 +3098,9 @@ class Game(Jsonable):
                             self.lost[center] = power
                         break
 
-        # Determining if we have a winner
-        self._determine_win(victory_score_prev_year)
+        # Determining if we have a winner, unless we are in a welfare variant
+        if not self.welfare:
+            self._determine_win(victory_score_prev_year)
 
     def _transfer_center(self, from_power, to_power, center):
         """ Transfers a supply center from a power to another
@@ -3411,6 +3420,10 @@ class Game(Jsonable):
         need, sites = len(power.centers) - len(power.units), []
         order_type = 'D' if need < 0 else 'B'
 
+        # In welfare mode, allow both build and disband (but not mixed in same phase)
+        # Track the first order type seen to enforce consistency
+        welfare_first_order_type = None
+
         # If we can build, calculating list of possible build locations
         if need > 0:
             sites = self._build_sites(power)
@@ -3434,7 +3447,21 @@ class Game(Jsonable):
             word = self._expand_order([order]) if expand else order.split()
 
             # Checking if unit can Build/Disband, otherwise voiding order
-            if word[-1] == order_type:
+            if self.welfare:
+                # In welfare mode, allow both B and D, but enforce consistency
+                if word[-1] in 'BD':
+                    if welfare_first_order_type is None:
+                        welfare_first_order_type = word[-1]
+                    elif word[-1] != welfare_first_order_type:
+                        # Can't mix build and disband in welfare mode
+                        adjust += ['VOID ' + order]
+                        self.error += [err.GAME_ORDER_NOT_ALLOWED % order]
+                        continue
+                else:
+                    adjust += ['VOID ' + order]
+                    self.error += [err.GAME_ORDER_NOT_ALLOWED % order]
+                    continue
+            elif word[-1] == order_type:
                 pass
             elif word[-1] in 'BD':
                 adjust += ['VOID ' + order]
@@ -4483,9 +4510,9 @@ class Game(Jsonable):
                     if unit not in self.ordered_units[power.name]:
                         self.ordered_units[power.name] += [unit]
 
-                # Disband
+                # Disband - In welfare mode, allow disband even when diff <= 0
                 elif word[-1] == 'D' and self.phase_type == 'A':
-                    if diff > 0 and ' '.join(word[:2]) in power.units:
+                    if (diff > 0 or self.welfare) and ' '.join(word[:2]) in power.units:
                         self.update_hash(power.name, unit_type=unit[0], loc=unit[2:])
                         power.units.remove(' '.join(word[:2]))
                         diff -= 1
@@ -4525,7 +4552,24 @@ class Game(Jsonable):
             if unit not in self.popped:
                 self.popped += [unit]
 
+        # Calculate welfare points after adjustment phase in WELFARE mode
+        if self.phase_type == 'A' and self.welfare:
+            self._calculate_welfare_points()
+
         return []
+
+    def _calculate_welfare_points(self):
+        """ Calculate and accumulate welfare points after adjustment phase in WELFARE mode.
+
+            Welfare points = len(power.centers) - len(power.units)
+            WP accumulates each year and can never decrease.
+        """
+        for power in self.powers.values():
+            if power.is_eliminated():
+                continue
+            wp_gain = len(power.centers) - len(power.units)
+            assert wp_gain >= 0, f"{power.name} has more units than centers after adjustment"
+            power.welfare_points += wp_gain
 
     def _resolve(self):
         """ Resolve the current phase

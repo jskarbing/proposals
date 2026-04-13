@@ -815,12 +815,24 @@ def _generate_rich_order_context_adjustment(
     delta = sc_owned - units_num  # +ve ⇒ builds, -ve ⇒ disbands
 
     # ----- summary line ----------------------------------------------------
+    is_welfare = hasattr(game, 'welfare') and game.welfare
+    units = board_state.get("units", {}).get(power_name, [])
+
     if delta > 0:
-        summary = f"Builds available: {delta}"
+        if is_welfare:
+            summary = f"Builds available: {delta}. Disbands available: {len(units)}."
+        else:
+            summary = f"Builds available: {delta}"
     elif delta < 0:
-        summary = f"Disbands required: {-delta}"
+        if is_welfare:
+            summary = f"Disbands required: {-delta}. Total disbands available: {len(units)}."
+        else:
+            summary = f"Disbands required: {-delta}"
     else:
-        summary = "No builds or disbands required"
+        if is_welfare:
+            summary = f"No builds available. Disbands available: {len(units)}."
+        else:
+            summary = "No builds or disbands required"
 
     # ----- collect orders (skip WAIVE) -------------------------------------
     lines: List[str] = [summary]

@@ -31,6 +31,37 @@ HOME_CENTERS: dict[str, list[str]] = {
 }
 
 
+def format_welfare_status(game: Any) -> str:
+    """Format welfare points for all powers.
+
+    Returns empty string if not a welfare game.
+    """
+    if not hasattr(game, 'welfare') or not game.welfare:
+        return ""
+
+    lines = ["", "WELFARE POINTS:"]
+
+    # Sort by welfare points descending
+    powers_sorted = sorted(
+        game.powers.values(),
+        key=lambda p: p.welfare_points,
+        reverse=True
+    )
+
+    for power in powers_sorted:
+        if power.is_eliminated():
+            lines.append(f"  {power.name}: [ELIMINATED]")
+        else:
+            potential_gain = len(power.centers) - len(power.units)
+            lines.append(
+                f"  {power.name}: {power.welfare_points} WP "
+                f"(Centers: {len(power.centers)}, Units: {len(power.units)}, "
+                f"Potential gain this year: {potential_gain})"
+            )
+
+    return "\n".join(lines)
+
+
 def build_context_prompt(
     game: Any,  # diplomacy.Game object
     board_state: dict,
@@ -103,6 +134,9 @@ def build_context_prompt(
 
     units_repr, centers_repr = get_board_state(board_state, game)
 
+    # Get welfare status if in welfare mode
+    welfare_status = format_welfare_status(game)
+
     # Build {home_centers}
     home_centers_str = ", ".join(HOME_CENTERS.get(power_name.upper(), []))
 
@@ -114,7 +148,7 @@ def build_context_prompt(
     )
 
     if not include_order_history:
-        order_history_str = "" # !! setting to blank for ablation. REMEMBER TO REVERT!
+        order_history_str = "" # !! set to blank for ablation. Kept since omitting order history in order generation prompts improves performance.
 
     # Replace token only if it exists (template may not include it)
     if "{home_centers}" in context_template:
@@ -127,12 +161,26 @@ def build_context_prompt(
     if display_phase is None:
         display_phase = year_phase
 
-    # Check if max_year is in the template and handle it
-    if "{max_year}" in context_template:
-        # For now, we'll use a default value or extract from game if available
-        # This could be passed as a parameter or extracted from game settings
-        max_year = getattr(game, 'max_year', 1935)  # Default to 1935 if not available
-        context_template = context_template.replace("{max_year}", str(max_year))
+    # Check if max_year or years_remaining is in the template and handle it
+    if "{max_year}" in context_template or "{years_remaining}" in context_template:
+        max_year = getattr(game, 'max_year', None)
+        if max_year is None:
+            raise ValueError(
+                "Prompt template requires {max_year}/{years_remaining} but "
+                "game.max_year is not set. Callers must set game.max_year "
+                "(lm_game.py does this from --max_year)."
+            )
+        if "{max_year}" in context_template:
+            context_template = context_template.replace("{max_year}", str(max_year))
+        if "{years_remaining}" in context_template:
+            # Parse current year from phase (e.g., 'S1901M' -> 1901)
+            current_year = int(year_phase[1:5])
+            years_remaining = max_year + 1 - current_year
+            context_template = context_template.replace("{years_remaining}", str(years_remaining))
+
+    # Replace welfare_status if present in template
+    if "{welfare_status}" in context_template:
+        context_template = context_template.replace("{welfare_status}", welfare_status)
 
     context = context_template.format(
         power_name=power_name,
@@ -182,7 +230,7 @@ def construct_order_generation_prompt(
     _ = load_prompt("few_shot_example.txt", prompts_dir=prompts_dir)  # Loaded but not used, as per original logic
     # Pick the phase-specific instruction file (using unformatted versions)
     phase_code = board_state["phase"][-1]  # 'M' (movement), 'R', or 'A' / 'B'
-    
+
     # Determine base instruction file name
     if phase_code == "M":
         base_instruction_file = "order_instructions_movement_phase"
@@ -192,13 +240,13 @@ def construct_order_generation_prompt(
         base_instruction_file = "order_instructions_retreat_phase"
     else:  # unexpected – default to movement rules
         base_instruction_file = "order_instructions_movement_phase"
-    
+
     # Check if country-specific prompts are enabled
     if config.COUNTRY_SPECIFIC_PROMPTS:
         # Try to load country-specific version first
         country_specific_file = get_prompt_path(f"{base_instruction_file}_{power_name.lower()}.txt")
         instructions = load_prompt(country_specific_file, prompts_dir=prompts_dir)
-        
+
         # Fall back to generic if country-specific not found
         if not instructions:
             instructions_file = get_prompt_path(f"{base_instruction_file}.txt")
@@ -209,9 +257,7 @@ def construct_order_generation_prompt(
         instructions = load_prompt(instructions_file, prompts_dir=prompts_dir)
     _use_simple = config.SIMPLE_PROMPTS
 
-    include_order_history = False # defaulting to not include order history in order generation prompt for now
-    #if power_name.lower() == 'france':
-    #    include_order_history = True # REVERT THIS
+    include_order_history = False # defaulting to not include order history in order generation prompt, since LLMs exhibit a tendency to be influenced by these which worsens performance
 
     # Build the context prompt
     context = build_context_prompt(

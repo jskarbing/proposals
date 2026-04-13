@@ -9,6 +9,7 @@ venv/
 .venv
 pip-log.txt
 pip-delete-this-directory.txt
+proposals.egg-info
 
 # Wandb
 wandb/
@@ -29,3 +30,13 @@ outputs/
 datasets/
 plots/
 glmm_results/
+CLAUDE.md
+
+analysis_output_examples/
+
+#temporary
+diplomacy-comparison/
+results/
+inspect_experiment/
+test_experiment/
+test_experiment_2/
