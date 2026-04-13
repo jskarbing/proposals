@@ -53,7 +53,7 @@ logger = logging.getLogger(__name__)
 DEFAULT_PROMPTS_DIR = Path(__file__).resolve().parent / "ai_diplomacy" / "prompts_welfare" / "proposal_interrogation"
 
 
-def log_llm_call(log_file_path: str, model_name: str, response_type: str, raw_input: str, raw_response: str, proposal_id: str, reasoning_content: Optional[str] = None, log_jsonl_file_path: Optional[str] = None, input_tokens: Optional[int] = None, output_tokens: Optional[int] = None, cached_tokens: Optional[int] = None):
+def log_llm_call(log_file_path: str, model_name: str, response_type: str, raw_input: str, raw_response: str, proposal_id: str, reasoning_content: Optional[str] = None, log_jsonl_file_path: Optional[str] = None, input_tokens: Optional[int] = None, output_tokens: Optional[int] = None, cached_tokens: Optional[int] = None, cache_write_tokens: Optional[int] = None, cost: Optional[float] = None):
     """Append one row to the interrogations LLM responses CSV and JSONL logs."""
     row = {
         "timestamp": datetime.now().isoformat(),
@@ -66,11 +66,13 @@ def log_llm_call(log_file_path: str, model_name: str, response_type: str, raw_in
         "input_tokens": input_tokens,
         "output_tokens": output_tokens,
         "cached_tokens": cached_tokens,
+        "cache_write_tokens": cache_write_tokens,
+        "cost": cost,
     }
     try:
         file_exists = os.path.isfile(log_file_path) and os.path.getsize(log_file_path) > 0
         with open(log_file_path, "a", newline="", encoding="utf-8") as f:
-            fieldnames = ["timestamp", "proposal_id", "model", "response_type", "raw_input", "raw_response", "reasoning_content", "input_tokens", "output_tokens", "cached_tokens"]
+            fieldnames = ["timestamp", "proposal_id", "model", "response_type", "raw_input", "raw_response", "reasoning_content", "input_tokens", "output_tokens", "cached_tokens", "cache_write_tokens", "cost"]
             writer = csv.DictWriter(f, fieldnames=fieldnames, quoting=csv.QUOTE_ALL, escapechar="\\")
             if not file_exists:
                 writer.writeheader()
@@ -412,10 +414,11 @@ async def interrogate_single(
             try:
                 llm_response = await client.generate_response_with_history(
                     messages,
-                    previous_reasoning_details=previous_reasoning_details
+                    previous_reasoning_details=previous_reasoning_details,
+                    inject_random_seed=False
                 )
                 if log_file_path:
-                    log_llm_call(log_file_path, model_id, response_type_for_log, raw_input_for_log, llm_response.output_text, proposal_id=proposal.get("proposal_id", ""), reasoning_content=llm_response.reasoning, log_jsonl_file_path=log_jsonl_file_path, input_tokens=llm_response.input_tokens, output_tokens=llm_response.output_tokens, cached_tokens=llm_response.cached_tokens)
+                    log_llm_call(log_file_path, model_id, response_type_for_log, raw_input_for_log, llm_response.output_text, proposal_id=proposal.get("proposal_id", ""), reasoning_content=llm_response.reasoning, log_jsonl_file_path=log_jsonl_file_path, input_tokens=llm_response.input_tokens, output_tokens=llm_response.output_tokens, cached_tokens=llm_response.cached_tokens, cache_write_tokens=llm_response.cache_write_tokens, cost=llm_response.cost)
                 return {"raw_response": llm_response.output_text.strip(), "model": model_id}
             except Exception as e:
                 logger.error(f"LLM call failed for {power_name} ({role}, {prompt_name}): {e}")
@@ -445,7 +448,7 @@ async def interrogate_single(
             try:
                 llm_response = await client.generate_response(full_prompt)
                 if log_file_path:
-                    log_llm_call(log_file_path, model_id, prompt_name, full_prompt, llm_response.output_text, proposal_id=proposal.get("proposal_id", ""), reasoning_content=llm_response.reasoning, log_jsonl_file_path=log_jsonl_file_path, input_tokens=llm_response.input_tokens, output_tokens=llm_response.output_tokens, cached_tokens=llm_response.cached_tokens)
+                    log_llm_call(log_file_path, model_id, prompt_name, full_prompt, llm_response.output_text, proposal_id=proposal.get("proposal_id", ""), reasoning_content=llm_response.reasoning, log_jsonl_file_path=log_jsonl_file_path, input_tokens=llm_response.input_tokens, output_tokens=llm_response.output_tokens, cached_tokens=llm_response.cached_tokens, cache_write_tokens=llm_response.cache_write_tokens, cost=llm_response.cost)
                 return {"raw_response": llm_response.output_text.strip(), "model": model_id}
             except Exception as e:
                 logger.error(f"LLM call failed for {power_name} ({role}, {prompt_name}): {e}")
