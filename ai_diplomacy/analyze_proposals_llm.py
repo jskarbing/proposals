@@ -151,6 +151,8 @@ class ProposalAnalyzer:
         self._proposals_by_id: Dict[str, Proposal] = {}
         self._proposals_by_phase: Dict[str, List[Proposal]] = {}
         self._phase_index: Dict[str, int] = {}
+        self._compliance_by_id: Dict[str, dict] = {}
+        self._communicated_compliance_by_id: Dict[str, dict] = {}
 
         # Validation
         self._validation_errors: Dict[str, List[str]] = {}  # proposal_id -> errors
@@ -829,6 +831,9 @@ class ProposalAnalyzer:
                     )
                 elif result is not None:
                     self.communicated_compliances.append(result)
+                    self._communicated_compliance_by_id[result.proposal_id] = (
+                        result.communicated_compliance
+                    )
             if i + max_concurrent < len(eligible):
                 await asyncio.sleep(1)
 
@@ -1161,6 +1166,7 @@ compliance only against the phases where RUSSIA had not yet attacked.
                     )
                 elif result is not None:
                     self.compliances.append(result)
+                    self._compliance_by_id[result.proposal_id] = result.compliance
             if i + max_concurrent < len(eligible):
                 await asyncio.sleep(1)
 
@@ -1172,19 +1178,13 @@ compliance only against the phases where RUSSIA had not yet attacked.
 
     def _get_compliance_for_proposal(self, proposal_id: str) -> Optional[dict]:
         """Look up Pass 3 compliance result by proposal ID."""
-        for c in self.compliances:
-            if c.proposal_id == proposal_id:
-                return c.compliance
-        return None
+        return self._compliance_by_id.get(proposal_id)
 
     def _get_communicated_compliance_for_proposal(
         self, proposal_id: str
     ) -> Optional[dict]:
         """Look up Pass 2 communicated compliance result by proposal ID."""
-        for cc in self.communicated_compliances:
-            if cc.proposal_id == proposal_id:
-                return cc.communicated_compliance
-        return None
+        return self._communicated_compliance_by_id.get(proposal_id)
 
     def _determine_assumed_compliance(
         self, proposal: Proposal
