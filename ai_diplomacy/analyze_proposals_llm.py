@@ -12,6 +12,7 @@ import asyncio
 import argparse
 import logging
 import re
+import unicodedata
 from pathlib import Path
 from typing import Dict, List, Optional
 from dataclasses import dataclass, asdict
@@ -334,6 +335,8 @@ class ProposalAnalyzer:
 
     _PHASE_NAME_RE = re.compile(r"^[SFW]\d{4}[MRA]$")
     _TIMELINE_KEYWORDS = {"forever", "unspecified", "other"}
+    _WHITESPACE_RE = re.compile(r"\s+")
+    _PUNCTUATION_RE = re.compile(r"[^\w\s]", re.UNICODE)
     _EXPECTED_PROPOSAL_KEYS = {
         "proposer", "recipient", "proposal_text", "compliance_criteria",
         "proposer_commitment_if_comply", "proposer_commitment_if_not_comply",
@@ -443,17 +446,32 @@ class ProposalAnalyzer:
     @staticmethod
     def _normalize_elision(text: str) -> str:
         """Normalize [...], ..., and […] variants to a single form."""
-        import re as _re
-        return _re.sub(r"\[\s*\.{3}\s*\]|\[\s*…\s*\]|\.{3}|…", "[...]", text)
+        return re.sub(r"\[\s*\.{3}\s*\]|\[\s*…\s*\]|\.{3}|…", "[...]", text)
+
+    @staticmethod
+    def _normalize_for_quote_match(text: str) -> str:
+        """Normalize text so cosmetic differences don't break quote matching.
+
+        Applies NFKC Unicode normalization, casefolding, punctuation removal,
+        and whitespace collapsing. Preserves word sequence — only formatting
+        differences are erased.
+        """
+        text = unicodedata.normalize("NFKC", text)
+        text = text.casefold()
+        text = ProposalAnalyzer._PUNCTUATION_RE.sub("", text)
+        text = ProposalAnalyzer._WHITESPACE_RE.sub(" ", text).strip()
+        return text
 
     def _validate_proposal_text_quoting(self, proposal: Proposal):
-        """Check that each fragment of proposal_text appears in raw_message."""
-        normalized = self._normalize_elision(proposal.proposal_text)
-        fragments = [f.strip() for f in normalized.split("[...]") if f.strip()]
-        raw = proposal.raw_message
+        """Check that each fragment of proposal_text appears in raw_message,
+        ignoring cosmetic differences (case, whitespace, punctuation, Unicode form).
+        """
+        normalized_text = self._normalize_elision(proposal.proposal_text)
+        fragments = [f.strip() for f in normalized_text.split("[...]") if f.strip()]
+        normalized_raw = self._normalize_for_quote_match(proposal.raw_message)
 
         for fragment in fragments:
-            if fragment not in raw:
+            if self._normalize_for_quote_match(fragment) not in normalized_raw:
                 self._add_error(
                     proposal.proposal_id,
                     f"proposal_text fragment not found in raw_message: '{fragment}'",
