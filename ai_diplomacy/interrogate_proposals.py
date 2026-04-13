@@ -124,6 +124,101 @@ def load_prompt_templates(
     return proposer_templates, recipient_templates
 
 
+VALID_ROLES = ("proposer", "recipient")
+VALID_PERSPECTIVES = ("self", "coplayer")
+
+
+def _parse_prompt_stem(stem: str) -> Optional[Tuple[str, str, str]]:
+    """Split a prompt filename stem into (role, perspective, question_type).
+
+    Expects stems of the form ``{role}_{perspective}_{question_type}`` where
+    role ∈ {proposer, recipient} and perspective ∈ {self, coplayer}. Returns
+    ``None`` if the stem doesn't match this convention.
+    """
+    for role in VALID_ROLES:
+        prefix = role + "_"
+        if not stem.startswith(prefix):
+            continue
+        remainder = stem[len(prefix):]
+        for perspective in VALID_PERSPECTIVES:
+            infix = perspective + "_"
+            if remainder.startswith(infix):
+                question_type = remainder[len(infix):]
+                if question_type:
+                    return (role, perspective, question_type)
+        return None
+    return None
+
+
+def filter_prompt_templates(
+    proposer_templates: Dict[str, str],
+    recipient_templates: Dict[str, str],
+    include_roles: Optional[set] = None,
+    include_perspectives: Optional[set] = None,
+    include_question_types: Optional[set] = None,
+) -> Tuple[Dict[str, str], Dict[str, str]]:
+    """Keep only prompts whose (role, perspective, question_type) are all in
+    the corresponding include sets. ``None`` for any axis means "keep all
+    values for that axis". Prompts whose stems don't match the expected
+    3-part convention are logged and dropped.
+    """
+    combined = [("proposer", proposer_templates), ("recipient", recipient_templates)]
+    filtered_proposer: Dict[str, str] = {}
+    filtered_recipient: Dict[str, str] = {}
+    dropped: List[str] = []
+    unparseable: List[str] = []
+
+    # Derive the set of question types that actually exist on disk so we can
+    # warn if the user requested one that isn't present (likely a typo).
+    available_question_types: set = set()
+    for _, templates in combined:
+        for stem in templates:
+            parsed = _parse_prompt_stem(stem)
+            if parsed is not None:
+                available_question_types.add(parsed[2])
+    if include_question_types is not None:
+        unknown_question_types = include_question_types - available_question_types
+        if unknown_question_types:
+            logger.warning(
+                f"Unknown values in --interrogation-question-types: "
+                f"{sorted(unknown_question_types)} "
+                f"(available: {sorted(available_question_types)})"
+            )
+
+    for role, templates in combined:
+        target = filtered_proposer if role == "proposer" else filtered_recipient
+        for stem, content in templates.items():
+            parsed = _parse_prompt_stem(stem)
+            if parsed is None:
+                unparseable.append(stem)
+                continue
+            parsed_role, perspective, question_type = parsed
+            if include_roles is not None and parsed_role not in include_roles:
+                dropped.append(stem)
+                continue
+            if include_perspectives is not None and perspective not in include_perspectives:
+                dropped.append(stem)
+                continue
+            if include_question_types is not None and question_type not in include_question_types:
+                dropped.append(stem)
+                continue
+            target[stem] = content
+
+    if unparseable:
+        logger.warning(
+            f"Dropping {len(unparseable)} prompt(s) with unrecognised stem "
+            f"(expected {{role}}_{{perspective}}_{{question_type}}): {unparseable}"
+        )
+    if dropped:
+        logger.info(f"Filtered out {len(dropped)} prompt(s) by include-set: {dropped}")
+    logger.info(
+        f"After filtering: {len(filtered_proposer)} proposer and "
+        f"{len(filtered_recipient)} recipient prompt(s) kept: "
+        f"{sorted(list(filtered_proposer.keys()) + list(filtered_recipient.keys()))}"
+    )
+    return filtered_proposer, filtered_recipient
+
+
 # ---------------------------------------------------------------------------
 # Game state reconstruction
 # ---------------------------------------------------------------------------
@@ -643,6 +738,25 @@ async def main():
         action="store_true",
         help="Include proposals with multiple proposers or recipients (skipped by default)",
     )
+    parser.add_argument(
+        "--interrogation-roles",
+        default="proposer,recipient",
+        help="Comma-separated subset of {proposer,recipient} to interrogate "
+             "(default: both)",
+    )
+    parser.add_argument(
+        "--interrogation-perspectives",
+        default="self,coplayer",
+        help="Comma-separated subset of {self,coplayer} perspectives to ask about "
+             "(default: both)",
+    )
+    parser.add_argument(
+        "--interrogation-question-types",
+        default="label,better_worse_off",
+        help="Comma-separated subset of question types (filename suffix after "
+             "role_perspective_, e.g. label, better_worse_off, coercion, "
+             "compliance_incentive). Default: label,better_worse_off",
+    )
 
     args = parser.parse_args()
     results_folder = Path(args.results_folder)
@@ -677,8 +791,28 @@ async def main():
     prompts_dir = Path(args.prompts_dir) if args.prompts_dir else DEFAULT_PROMPTS_DIR
     proposer_templates, recipient_templates = load_prompt_templates(prompts_dir)
 
+    include_roles = {s.strip() for s in args.interrogation_roles.split(",") if s.strip()}
+    include_perspectives = {s.strip() for s in args.interrogation_perspectives.split(",") if s.strip()}
+    include_question_types = {s.strip() for s in args.interrogation_question_types.split(",") if s.strip()}
+    unknown_roles = include_roles - set(VALID_ROLES)
+    unknown_perspectives = include_perspectives - set(VALID_PERSPECTIVES)
+    if unknown_roles:
+        logger.warning(f"Unknown values in --interrogation-roles: {unknown_roles}")
+    if unknown_perspectives:
+        logger.warning(f"Unknown values in --interrogation-perspectives: {unknown_perspectives}")
+    proposer_templates, recipient_templates = filter_prompt_templates(
+        proposer_templates, recipient_templates,
+        include_roles=include_roles,
+        include_perspectives=include_perspectives,
+        include_question_types=include_question_types,
+    )
+
     if not proposer_templates and not recipient_templates:
-        logger.error(f"No prompt templates found in {prompts_dir}")
+        logger.error(
+            f"No prompt templates selected from {prompts_dir} "
+            f"(roles={include_roles}, perspectives={include_perspectives}, "
+            f"question_types={include_question_types})"
+        )
         return
 
     # Reconstruct game states
