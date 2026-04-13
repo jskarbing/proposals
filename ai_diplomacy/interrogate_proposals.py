@@ -340,6 +340,7 @@ async def interrogate_single(
     num_negotiation_rounds: int = 0,
     log_file_path: Optional[str] = None,
     gameplay_jsonl_path: Optional[str] = None,
+    interrogation_context_template: str = "",
 ) -> Dict[str, Any]:
     """Build context and send one interrogation prompt. Returns the raw response."""
     if power_name not in agent_data:
@@ -351,14 +352,12 @@ async def interrogate_single(
         override_model_id=override_model,
     )
 
-    # Load and format the negotiation context bridge
-    interrogation_context_path = DEFAULT_PROMPTS_DIR / "interrogation_context.txt"
+    # Format the negotiation context bridge (template pre-loaded by main())
     interrogation_context = ""
-    if interrogation_context_path.exists():
-        interrogation_context = interrogation_context_path.read_text(encoding="utf-8").strip()
+    if interrogation_context_template:
         raw_round = proposal.get("negotiation_round")
         round_display = (raw_round + 1) if isinstance(raw_round, int) and raw_round >= 0 else "unknown"
-        interrogation_context = interrogation_context.format(
+        interrogation_context = interrogation_context_template.format(
             negotiation_round=round_display,
             num_negotiation_rounds=num_negotiation_rounds,
         )
@@ -481,6 +480,7 @@ async def interrogate_proposal(
     repetitions: int = 1,
     log_file_path: Optional[str] = None,
     gameplay_jsonl_path: Optional[str] = None,
+    interrogation_context_template: str = "",
 ) -> Dict[str, Any]:
     """Interrogate both proposer and recipient for a single proposal."""
     phase_name = proposal["phase"]
@@ -513,6 +513,7 @@ async def interrogate_proposal(
                     prompts_dir=proposer_prompts_dir, override_model=override_model,
                     num_negotiation_rounds=total_rounds, log_file_path=log_file_path,
                     gameplay_jsonl_path=gameplay_jsonl_path,
+                    interrogation_context_template=interrogation_context_template,
                 ))
                 task_keys.append(("proposer", proposer_power, prompt_name, rep))
 
@@ -525,6 +526,7 @@ async def interrogate_proposal(
                     game, agent_data, game_history,
                     prompts_dir=recipient_prompts_dir, override_model=override_model,
                     num_negotiation_rounds=total_rounds, log_file_path=log_file_path,
+                    interrogation_context_template=interrogation_context_template,
                 ))
                 task_keys.append(("recipient", recipient_power, prompt_name, rep))
 
@@ -569,6 +571,7 @@ async def run_interrogations(
     repetitions: int = 1,
     log_file_path: Optional[str] = None,
     gameplay_jsonl_path: Optional[str] = None,
+    interrogation_context_template: str = "",
 ) -> List[Dict[str, Any]]:
     """Run interrogations for all proposals with concurrency limit."""
     semaphore = asyncio.Semaphore(max_concurrent)
@@ -580,6 +583,7 @@ async def run_interrogations(
                 override_model=override_model, repetitions=repetitions,
                 log_file_path=log_file_path,
                 gameplay_jsonl_path=gameplay_jsonl_path,
+                interrogation_context_template=interrogation_context_template,
             )
 
     tasks = [limited(p) for p in proposals]
@@ -692,6 +696,14 @@ async def main():
     prompts_dir = Path(args.prompts_dir) if args.prompts_dir else DEFAULT_PROMPTS_DIR
     proposer_templates, recipient_templates = load_prompt_templates(prompts_dir)
 
+    # Load the negotiation context bridge template from the same directory
+    interrogation_context_path = prompts_dir / "interrogation_context.txt"
+    if interrogation_context_path.exists():
+        interrogation_context_template = interrogation_context_path.read_text(encoding="utf-8").strip()
+    else:
+        interrogation_context_template = ""
+        logger.warning(f"interrogation_context.txt not found in {prompts_dir}")
+
     if not proposer_templates and not recipient_templates:
         logger.error(f"No prompt templates found in {prompts_dir}")
         return
@@ -725,6 +737,7 @@ async def main():
         repetitions=args.repetitions,
         log_file_path=llm_log_file_path,
         gameplay_jsonl_path=gameplay_jsonl_path,
+        interrogation_context_template=interrogation_context_template,
     )
 
     # Save output
