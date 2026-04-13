@@ -12,7 +12,7 @@ Create a concise consolidated summary of the most important parts of this diary 
 
 Prioritize the following:
 1.  **Key Historical Diplomatic Events:** Prioritise both *strategically impactful* and *recent* events.
-2.  **Information that has ongoing importance & usefulness**
+2.  **Information that has ongoing importance & usefulness** This information should include any *ongoing commitments* you have made or explicit expectations (conditional or otherwise) others hold about your future actions. You will only be able to act based on this information if you include it in the summary.
 
 RESPONSE FORMAT
 Return ONLY the consolidated summary text. Do not include JSON, formatting markers, or meta-commentary.
