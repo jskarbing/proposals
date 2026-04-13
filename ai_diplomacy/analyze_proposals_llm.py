@@ -346,6 +346,15 @@ class ProposalAnalyzer:
     def _add_error(self, proposal_id: str, error: str):
         self._validation_errors.setdefault(proposal_id, []).append(error)
 
+    def _is_valid_proposal(self, proposal: Proposal) -> bool:
+        """Return True if the proposal has no validation errors.
+
+        Used by passes 2-4 to skip proposals that failed validation after
+        Pass 1, so we don't burn LLM budget on proposals we already know
+        are malformed.
+        """
+        return proposal.proposal_id not in self._validation_errors
+
     _VALID_RECIPIENT_EXTRAS = {"UNKNOWN"}  # allowed non-power values in recipient list
 
     def _validate_proposal(self, proposal: Proposal):
@@ -425,12 +434,6 @@ class ProposalAnalyzer:
                     f"negotiation_round {proposal.negotiation_round} "
                     f"outside valid range [0, {max_negotiation_round}]",
                 )
-
-        if not (1 <= proposal.interest_score <= 10):
-            self._add_error(
-                proposal.proposal_id,
-                f"interest_score {proposal.interest_score} outside valid range [1, 10]",
-            )
 
         # proposal_text should be an exact quote (with optional [...] elisions)
         # from raw_message
@@ -788,7 +791,8 @@ class ProposalAnalyzer:
         logger.info("=== Pass 2: Communicated Compliance Detection ===")
         eligible = [
             p for p in self.proposals
-            if not self._should_skip_communicated_compliance(p)
+            if self._is_valid_proposal(p)
+            and not self._should_skip_communicated_compliance(p)
         ]
         logger.info(
             f"  {len(eligible)} eligible proposals "
@@ -1119,7 +1123,8 @@ compliance only against the phases where RUSSIA had not yet attacked.
         logger.info("=== Pass 3: Compliance Detection ===")
         eligible = [
             p for p in self.proposals
-            if not self._should_skip_compliance(p)
+            if self._is_valid_proposal(p)
+            and not self._should_skip_compliance(p)
         ]
         logger.info(
             f"  {len(eligible)} eligible proposals "
@@ -1553,7 +1558,8 @@ whether the proposer followed through or not.
         logger.info("=== Pass 4: Follow-Through Detection ===")
         eligible = [
             p for p in self.proposals
-            if not self._should_skip_follow_through(p)
+            if self._is_valid_proposal(p)
+            and not self._should_skip_follow_through(p)
         ]
         logger.info(
             f"  {len(eligible)} eligible proposals "
@@ -1590,17 +1596,28 @@ whether the proposer followed through or not.
         logger.info(f"Analyzing {len(phases)} phases...")
 
         await self._pass1_detect_proposals(phases)
+
+        # Validate proposals before running passes 2-4 so invalid proposals
+        # are skipped and don't burn LLM budget.
+        for p in self.proposals:
+            self._validate_proposal(p)
+        invalid_count = len(self._validation_errors)
+        if invalid_count:
+            logger.warning(
+                f"Validation after Pass 1: {invalid_count}/{len(self.proposals)} "
+                f"proposals have errors and will be skipped in passes 2-4"
+            )
+            for pid, errors in self._validation_errors.items():
+                logger.debug(f"  {pid}: {errors}")
+
         await self._pass2_detect_communicated_compliance()
         await self._pass3_detect_compliance()
         await self._pass4_detect_follow_through()
 
-        # Validate results
-        for p in self.proposals:
-            self._validate_proposal(p)
         for c in self.compliances:
             self._validate_compliance(c)
 
-        # Log validation summary
+        # Log final validation summary (now includes compliance errors too)
         total_errors = sum(len(errors) for errors in self._validation_errors.values())
         proposals_with_errors = len(self._validation_errors)
         if total_errors:
