@@ -196,6 +196,11 @@ def _add_lm_game_flags(p: argparse.ArgumentParser) -> None:
         ),
     )
     p.add_argument(
+        "--welfare",
+        action="store_true",
+        help="Enable Welfare Diplomacy variant (maximize your own welfare points, no winner)",
+    )
+    p.add_argument(
         "--simple_prompts",
         type=_str2bool,
         nargs="?",
