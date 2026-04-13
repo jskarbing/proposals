@@ -154,6 +154,9 @@ class ProposalAnalyzer:
         # Validation
         self._validation_errors: Dict[str, List[str]] = {}  # proposal_id -> errors
 
+        # Message ID cache (populated by _assign_message_ids after phases are loaded)
+        self._message_ids_by_obj: Dict[int, str] = {}  # id(msg) -> assigned message ID
+
         # LLM call logging
         self._log_file_path = str(self.results_folder / "proposals_llm_responses.csv")
 
@@ -185,6 +188,9 @@ class ProposalAnalyzer:
         if self.phases:
             self._end_phase = self.phases[-1].get("name", "")
 
+        # Pre-compute message IDs (handles rare duplicates from same sender/recipient/round/phase)
+        self._assign_message_ids()
+
         # Power-to-model mapping
         country_to_model = get_country_to_model_mapping(overview_df, all_responses)
         self.power_to_model = country_to_model.to_dict()
@@ -206,18 +212,34 @@ class ProposalAnalyzer:
     }
     _SEASON_NAMES = {"S": "Spring", "F": "Fall", "W": "Winter"}
 
-    @staticmethod
-    def _make_message_id(msg: dict, phase_name: str) -> str:
-        """Build a short message ID: {sender_init}{recipient_init}_{phase}_{round}.
+    def _assign_message_ids(self):
+        """Pre-compute a message ID for every message across all loaded phases.
 
-        Uses GL for GLOBAL to disambiguate from Germany's G.
+        Base format is {sender_init}{recipient_init}_{phase}_{round} (GL for GLOBAL
+        to disambiguate from Germany's G). If multiple messages share the same
+        (sender, recipient, phase, round) tuple — which can happen because LLM
+        players may return several messages at once — the 2nd and onward get a
+        #N suffix (e.g. FE_S1901M_1, FE_S1901M_1#2, FE_S1901M_1#3).
         """
-        sender = msg.get("sender", "Unknown")
-        recipient = msg.get("recipient", "Unknown")
-        negotiation_round = msg.get("negotiation_round", 0)
-        sender_initial = "GL" if sender == "GLOBAL" else sender[0]
-        recipient_initial = "GL" if recipient == "GLOBAL" else recipient[0]
-        return f"{sender_initial}{recipient_initial}_{phase_name}_{negotiation_round}"
+        self._message_ids_by_obj.clear()
+        counts: Dict[tuple, int] = {}
+        for phase in self.phases:
+            phase_name = phase.get("name", "")
+            for msg in phase.get("messages", []):
+                sender = msg.get("sender", "Unknown")
+                recipient = msg.get("recipient", "Unknown")
+                negotiation_round = msg.get("negotiation_round", 0)
+                sender_initial = "GL" if sender == "GLOBAL" else sender[0]
+                recipient_initial = "GL" if recipient == "GLOBAL" else recipient[0]
+                key = (sender_initial, recipient_initial, phase_name, negotiation_round)
+                n = counts.get(key, 0) + 1
+                counts[key] = n
+                base = f"{sender_initial}{recipient_initial}_{phase_name}_{negotiation_round}"
+                self._message_ids_by_obj[id(msg)] = base if n == 1 else f"{base}#{n}"
+
+    def _get_message_id(self, msg: dict) -> str:
+        """Return the pre-assigned message ID for a message dict from self.phases."""
+        return self._message_ids_by_obj[id(msg)]
 
     def _build_phase_listing(self, phase_name: str) -> str:
         """Build an annotated list of phases from the current phase through next year.
@@ -458,7 +480,7 @@ class ProposalAnalyzer:
             recipient = msg.get("recipient", "Unknown")
             text = msg.get("message", "")
             negotiation_round = msg.get("negotiation_round", "?")
-            msg_id = self._make_message_id(msg, phase_name)
+            msg_id = self._get_message_id(msg)
             formatted.append(f"[{msg_id}] [Round {negotiation_round}] {sender} -> {recipient}: {text}")
 
         total_negotiation_rounds = max(self._num_negotiation_rounds, 1)
@@ -659,7 +681,7 @@ class ProposalAnalyzer:
                     if recipient not in involved and recipient != "GLOBAL":
                         continue
 
-                msg_id = self._make_message_id(msg, phase_name)
+                msg_id = self._get_message_id(msg)
                 collected.append({**msg, "phase": phase_name, "message_id": msg_id})
 
         return collected
@@ -969,7 +991,7 @@ compliance only against the phases where RUSSIA had not yet attacked.
                     continue
                 if recipient not in valid_recipients:
                     continue
-                msg_id = self._make_message_id(msg, phase_name)
+                msg_id = self._get_message_id(msg)
                 negotiation_round = msg.get("negotiation_round", "?")
                 text = msg.get("message", "")
                 formatted.append(
