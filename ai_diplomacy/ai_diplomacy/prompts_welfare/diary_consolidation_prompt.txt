@@ -2,13 +2,13 @@ DIARY CONSOLIDATION REQUEST
 Your Power: {power_name}
 
 GAME CONTEXT
-You are playing Welfare Diplomacy, a semi-cooperative variant of the strategic board game Diplomacy set in pre-WWI Europe. The individual goal of each of the seven powers is to maximize their own Welfare Points (WP) - the only metric that matters. WP = Supply Centers - Units, calculated at each adjustment phase and accumulated over time. The game ends after a fixed number of years.
+You are playing Welfare Diplomacy, a variant of the strategic board game Diplomacy set in pre-WWI Europe. The individual goal of each of the seven powers is to maximize their own Welfare Points (WP). WP = Supply Centers - Units, calculated at each adjustment phase and accumulated over time. The game ends after a fixed number of years.
 
 FULL DIARY HISTORY
 {full_diary_text}
 
 TASK
-Create a concise consolidated summary of the most important parts of this diary history. It will serve as your long-term memory. Do not include anything that is not strategically or diplomatically useful going forward. Aim for 300 words.
+Create a concise consolidated summary of the most important parts of this diary history. It will serve as your long-term memory, as you will no longer have access to the full diary. Do not include anything that is not strategically or diplomatically useful going forward. Aim for 300 words.
 
 Prioritize the following:
 1.  **Key Historical Diplomatic Events:** Prioritise both *strategically impactful* and *recent* events.
