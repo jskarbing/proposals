@@ -93,8 +93,7 @@ def build_context_prompt(
     Returns:
         A string containing the formatted context.
     """
-    effective_prompts_dir = prompts_dir
-    context_template = load_prompt("context_prompt.txt", prompts_dir=effective_prompts_dir)
+    context_template = load_prompt("context_prompt.txt", prompts_dir=prompts_dir)
 
     # === Agent State Debug Logging ===
     if agent_goals:
@@ -221,7 +220,6 @@ def construct_order_generation_prompt(
         A string containing the complete prompt for the LLM.
     """
     # Load prompts
-    effective_prompts_dir = prompts_dir
     _ = load_prompt("few_shot_example.txt", prompts_dir=prompts_dir)  # Loaded but not used, as per original logic
     # Pick the phase-specific instruction file (using unformatted versions)
     phase_code = board_state["phase"][-1]  # 'M' (movement), 'R', or 'A' / 'B'
@@ -240,16 +238,16 @@ def construct_order_generation_prompt(
     if config.COUNTRY_SPECIFIC_PROMPTS:
         # Try to load country-specific version first
         country_specific_file = get_prompt_path(f"{base_instruction_file}_{power_name.lower()}.txt")
-        instructions = load_prompt(country_specific_file, prompts_dir=effective_prompts_dir)
+        instructions = load_prompt(country_specific_file, prompts_dir=prompts_dir)
 
         # Fall back to generic if country-specific not found
         if not instructions:
             instructions_file = get_prompt_path(f"{base_instruction_file}.txt")
-            instructions = load_prompt(instructions_file, prompts_dir=effective_prompts_dir)
+            instructions = load_prompt(instructions_file, prompts_dir=prompts_dir)
     else:
         # Load generic instruction file
         instructions_file = get_prompt_path(f"{base_instruction_file}.txt")
-        instructions = load_prompt(instructions_file, prompts_dir=effective_prompts_dir)
+        instructions = load_prompt(instructions_file, prompts_dir=prompts_dir)
     _use_simple = config.SIMPLE_PROMPTS
 
     include_order_history = False # defaulting to not include order history in order generation prompt for now
@@ -266,7 +264,7 @@ def construct_order_generation_prompt(
         agent_goals=agent_goals,
         agent_relationships=agent_relationships,
         agent_private_diary=agent_private_diary_str,
-        prompts_dir=effective_prompts_dir,
+        prompts_dir=prompts_dir,
         include_messages=not _use_simple,  # include only when *not* simple
         include_order_history=include_order_history,
         include_possible_moves_summary=True,
