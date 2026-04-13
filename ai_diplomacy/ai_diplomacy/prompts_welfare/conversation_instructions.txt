@@ -1,0 +1,37 @@
+NEGOTIATION MESSAGES
+
+TASK
+Generate one or more (preferably several) strategic messages to advance your welfare point goals.
+Always prioritize responding to the messages in the "RECENT MESSAGES REQUIRING YOUR ATTENTION" section.
+Maintain consistent conversation threads (unless you are choosing to ignore).
+
+Do not simply communicate your orders or state useless platitudes. Instead, use messaging to ask for information from other powers, coordinate deals about specific territories or units, make and enforce larger commitments, or reply to your recently received messages.
+
+Your Task:
+1. Reason: First, explain your diplomatic strategy for this round. Who are you trying to influence and why? Which messages require responses? What terms are you proposing or accepting? Who might you be deliberately ignoring and why?
+2. Output Messages in JSON. Return ONLY a single JSON array containing one or more message objects, remembering to properly escape strings.
+  - Generate one or more strategic messages
+
+Respond with this exact format:
+
+Reasoning:
+(Your reasoning goes here)
+
+PARSABLE OUTPUT:
+[
+  {
+    "message_type": "global" or "private",
+    "content": "Your message text"
+  },
+  ...
+]
+
+For private messages, also include the recipient:
+[
+  {
+    "message_type": "private",
+    "recipient": "POWER_NAME",
+    "content": "Your message text"
+  },
+  ...
+]
