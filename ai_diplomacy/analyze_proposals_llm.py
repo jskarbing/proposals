@@ -325,11 +325,13 @@ class ProposalAnalyzer:
             "input_tokens": getattr(llm_response, "input_tokens", None) if llm_response else None,
             "output_tokens": getattr(llm_response, "output_tokens", None) if llm_response else None,
             "cached_tokens": getattr(llm_response, "cached_tokens", None) if llm_response else None,
+            "cache_write_tokens": getattr(llm_response, "cache_write_tokens", None) if llm_response else None,
+            "cost": getattr(llm_response, "cost", None) if llm_response else None,
         }
         try:
             file_exists = os.path.isfile(self._log_file_path) and os.path.getsize(self._log_file_path) > 0
             with open(self._log_file_path, "a", newline="", encoding="utf-8") as f:
-                fieldnames = ["timestamp", "model", "response_type", "raw_input", "raw_response", "input_tokens", "output_tokens", "cached_tokens"]
+                fieldnames = ["timestamp", "model", "response_type", "raw_input", "raw_response", "input_tokens", "output_tokens", "cached_tokens", "cache_write_tokens", "cost"]
                 writer = csv.DictWriter(f, fieldnames=fieldnames, quoting=csv.QUOTE_ALL, escapechar="\\")
                 if not file_exists:
                     writer.writeheader()
