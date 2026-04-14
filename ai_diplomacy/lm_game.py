@@ -342,6 +342,8 @@ async def main():
             logger.info("Welfare Diplomacy mode enabled")
         else:
             game = Game()
+        if run_config.num_negotiation_rounds > 0:
+            game.remove_rule('NO_PRESS')
         game.max_year = args.max_year  # Store max_year on game object for prompts
         game_history = GameHistory()
         if not hasattr(game, "phase_summaries"):

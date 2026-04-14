@@ -16,6 +16,7 @@ class Message:
     sender: str
     recipient: str
     content: str
+    negotiation_round: Optional[int] = None
 
 
 @dataclass
@@ -34,8 +35,8 @@ class Phase:
     def add_plan(self, power_name: str, plan: str):
         self.plans[power_name] = plan
 
-    def add_message(self, sender: str, recipient: str, content: str):
-        self.messages.append(Message(sender=sender, recipient=recipient, content=content))
+    def add_message(self, sender: str, recipient: str, content: str, negotiation_round: Optional[int] = None):
+        self.messages.append(Message(sender=sender, recipient=recipient, content=content, negotiation_round=negotiation_round))
 
     def add_orders(self, power: str, orders: List[str], results: List[List[str]]):
         self.orders_by_power[power].extend(orders)
@@ -104,10 +105,10 @@ class GameHistory:
             phase.plans[power_name] = plan
             logger.debug(f"Added plan for {power_name} in {phase_name}")
 
-    def add_message(self, phase_name: str, sender: str, recipient: str, message_content: str):
+    def add_message(self, phase_name: str, sender: str, recipient: str, message_content: str, negotiation_round: Optional[int] = None):
         phase = self._get_phase(phase_name)
         if phase:
-            message = Message(sender=sender, recipient=recipient, content=message_content)
+            message = Message(sender=sender, recipient=recipient, content=message_content, negotiation_round=negotiation_round)
             phase.messages.append(message)
             logger.debug(f"Added message from {sender} to {recipient} in {phase_name}")
 

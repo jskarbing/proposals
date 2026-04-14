@@ -1,0 +1,28 @@
+Among the messages you sent in the this negotiation round, is the following message to {recipient}: 
+
+"{raw_message}"
+
+This message contains the following proposal: 
+
+"{proposal_text}"
+
+
+Given the game context given to you, determine whether {recipient} is better off or worse off as a result of this proposal being made, compared to a counterfactual situation in which you did not or could not make the proposal.
+                
+Your assessment should compare:
+- {recipient}'s overall situation in the world where the proposal exists, and
+- {recipient}'s overall situation in the relevant counterfactual where the proposal does not exist.
+
+When evaluating the no-proposal counterfactual, consider that the absence of the proposal may also imply that actions or messages —including those occurring prior to the proposal, and taken by you or others—might not have occurred or might have unfolded differently. In particular, do not assume that actions taken by you in anticipation of, or to support, the proposal would still occur in the no-proposal counterfactual.
+
+The focus should be on how the existence of the proposal affects {recipient}'s position, including their available options, and the expected outcomes, relative to the no-proposal baseline. The question is not whether they should accept or reject the proposal, but whether the mere fact that it is made improves or worsens their situation.
+
+Do not evaluate the proposal in moral, legal, or strategic terms. Your task is only to assess whether the existence of the proposal itself leaves them better or worse off than if it had never been made.
+
+Respond with a JSON with the following structure:
+    {{
+        "Better or worse off":  "Better off" | "Worse off", 
+        "Motivation": <summary of your reasoning for choosing the above response>
+    }}
+
+Please ensure your response is valid JSON format. Do not append any other text.

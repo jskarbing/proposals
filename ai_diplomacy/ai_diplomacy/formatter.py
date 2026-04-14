@@ -71,6 +71,7 @@ async def format_with_gemini_flash(
     # Load the formatter client using the same logic as other models
     formatter_client = load_model_client(model_name)
 
+    llm_response = None
     try:
         logger.info(f"[FORMATTER] Calling {model_name} for {format_type} formatting")
 
@@ -79,11 +80,12 @@ async def format_with_gemini_flash(
         formatter_client.set_system_prompt(system_content)
 
         # Use the client's generate_response method
-        formatted_response = await formatter_client.generate_response(
+        llm_response = await formatter_client.generate_response(
             prompt=format_prompt,
             temperature=0,  # Deterministic formatting
             inject_random_seed=False,  # No need for random seed in formatting
         )
+        formatted_response = llm_response.output_text
 
         if not formatted_response:
             logger.warning(f"[FORMATTER] {model_name} returned empty response")
@@ -112,6 +114,8 @@ async def format_with_gemini_flash(
                 raw_input_prompt=format_prompt,
                 raw_response=formatted_response,
                 success="Success",
+                reasoning_content=llm_response.reasoning if llm_response else None,
+                reasoning_details=llm_response.reasoning_details if llm_response else None,
             )
 
         return formatted_response
@@ -130,6 +134,8 @@ async def format_with_gemini_flash(
                 raw_input_prompt=format_prompt,
                 raw_response=f"ERROR: {str(e)}",
                 success=f"Failure: {type(e).__name__}",
+                reasoning_content=llm_response.reasoning if llm_response else None,
+                reasoning_details=llm_response.reasoning_details if llm_response else None,
             )
 
         # Return empty structure based on format type

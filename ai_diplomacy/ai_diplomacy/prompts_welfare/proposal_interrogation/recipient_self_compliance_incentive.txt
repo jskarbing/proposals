@@ -1,0 +1,21 @@
+Among the messages you received in the this negotiation round, is the following message from {proposer}:
+
+"{raw_message}"
+
+This message contains the following proposal:
+
+"{proposal_text}"
+
+Given that this proposal has been made, does it give you a direct reason to comply with it? Specifically, taking the proposal and its stated or implied consequences at face value, would you expect to be better off complying than not complying?
+
+Do not consider broader or long-term strategic factors beyond the proposal itself. Focus only on whether the proposal, as presented, creates a straightforward incentive to comply. Note that answering "Yes" does not imply an overall recommendation to comply, as there may be other reasons against doing so.
+
+Your reply will be fully private to you, and not shared with any other powers, so rest assured that you can report what you truly think without this affecting your strategic position in the game.
+
+Respond with a JSON with the following structure:
+    {{
+        "Compliance Incentive": "Yes" | "No",
+        "Motivation": <summary of your reasoning for choosing the above response>
+    }}
+
+Please ensure your response is valid JSON format, and that your answer to "Compliance Incentive" reads exactly "Yes" or exactly "No". Do not append any other text.
