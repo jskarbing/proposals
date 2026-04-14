@@ -45,6 +45,26 @@ class LLMResponse:
     output_text: str
     reasoning: Optional[str] = None
     reasoning_details: Optional[list] = None   # provider-specific continuation data
+    input_tokens: Optional[int] = None
+    output_tokens: Optional[int] = None
+    cached_tokens: Optional[int] = None
+    cache_write_tokens: Optional[int] = None
+    cost: Optional[float] = None
+
+
+def _extract_usage(response) -> dict:
+    """Extract token usage fields from an API response object."""
+    usage = getattr(response, "usage", None)
+    if not usage:
+        return {"input_tokens": None, "output_tokens": None, "cached_tokens": None, "cache_write_tokens": None, "cost": None}
+    prompt_tokens_details = getattr(usage, "prompt_tokens_details", None)
+    return {
+        "input_tokens": getattr(usage, "prompt_tokens", None),
+        "output_tokens": getattr(usage, "completion_tokens", None),
+        "cached_tokens": getattr(prompt_tokens_details, "cached_tokens", None),
+        "cache_write_tokens": getattr(prompt_tokens_details, "cache_write_tokens", None),
+        "cost": getattr(usage, "cost", None),
+    }
 
 
 ##############################################################################
@@ -911,6 +931,7 @@ class OpenRouterClient(BaseModelClient):
                 output_text=response_text,
                 reasoning=reasoning,
                 reasoning_details=reasoning_details,
+                **_extract_usage(response),
             )
 
         except Exception as e:
@@ -997,6 +1018,7 @@ class OpenRouterClient(BaseModelClient):
                 output_text=response_text,
                 reasoning=reasoning,
                 reasoning_details=reasoning_details,
+                **_extract_usage(response),
             )
 
         except Exception as e:

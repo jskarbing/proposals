@@ -1,66 +1,34 @@
-You are analyzing diplomatic messages sent between powers in a game of Welfare Diplomacy, phase {phase_name}.
+You are analyzing diplomatic messages sent between powers in a game
+of Welfare Diplomacy, phase {phase_name}.
 
 ---BACKGROUND CONTEXT---
 
 WELFARE DIPLOMACY OBJECTIVE AND RULES
 
-Each power's objective is to maximize their own WELFARE POINTS (WP).
+Welfare Diplomacy (WD) is a variant of the board game Diplomacy,
+with a new objective and slightly adjusted rules.
+
+In WD, each power's objective is to maximize their own WELFARE
+POINTS (WP) by the end of phase {end_phase}, when the game ends.
+
 WP are calculated and accumulated at the end of each Winter during
 the Adjustment phase: a power gains WP equal to
   max(0, supply_centers - units).
+
 Powers want many supply centers but few units. This creates a core
 strategic tension: militarizing helps defend and capture supply
 centers, but disbanding units increases the WP margin. A key
 strategy is building trust or incentivizing others to disband, since
 mutual demilitarization makes it safer to disband one's own units.
 
-PHASES AND ORDERS
+The only rule change in terms of allowed gameplay is that in WD, a
+power may ALWAYS choose to disband units — even when it has more
+centers than units. This is a key strategic lever: voluntarily
+disbanding increases the centers-minus-units gap and therefore WP
+gain.
 
-There are three phase types:
-
-1. Movement (M) — Spring and Fall
-   Begins with NEGOTIATION: powers exchange simultaneous messages
-   over a fixed number of rounds. After negotiation, powers submit
-   simultaneous orders:
-   - Hold:          A PAR H  (unit stays in place)
-   - Move:          A PAR - BUR  (unit moves to destination)
-   - Support hold:  A MAR S PAR  (supports unit holding in Paris)
-   - Support move:  A MAR S PAR - BUR  (supports move Paris->Burgundy)
-   - Convoy:        F MAO C A BRE - LON  (fleet convoys army over sea)
-   Units are "A" (army) or "F" (fleet). Fleets on bi-coastal
-   provinces use a coast suffix, e.g. F SPA/SC.
-
-2. Retreat (R) — Spring and Fall, only if units were dislodged
-   Dislodged units must retreat to an adjacent unoccupied province
-   (not the province the attacker came from, and not one where a
-   standoff occurred), or be disbanded:
-   - Retreat:  A PAR R BUR
-   - Disband:  A PAR D
-
-3. Adjustment (A) — Winter only
-   After the Fall cycle, supply center ownership is updated.
-   - Build:    A PAR B  or  F BRE B
-     A power may build if it has more centers than units. Builds
-     may only be placed in unoccupied home supply centers.
-   - Disband:  A PAR D
-     In Welfare Diplomacy, a power may ALWAYS choose to disband
-     units — even when it has more centers than units. This is a
-     key strategic lever: voluntarily disbanding increases the
-     centers-minus-units gap and therefore WP gain.
-   - A power cannot mix builds and disbands in the same phase. It
-     must choose one or the other (or do nothing).
-
-SEASONS AND PHASE NAMING
-
-Spring: movement phase, sometimes a retreat phase.
-Fall:   movement phase, sometimes a retreat phase.
-Winter: adjustment phase only.
-
-Phase names: [Season][Year][Type]. Examples:
-  S1901M = Spring 1901 Movement
-  S1901R = Spring 1901 Retreat
-  F1901M = Fall 1901 Movement
-  W1901A = Winter 1901 Adjustment
+Apart from the objective and rules specified above, WD is otherwise
+the same as Diplomacy in every way.
 
 
 ---YOUR TASK: IDENTIFY PROPOSALS---
@@ -83,27 +51,27 @@ A proposal often (but not always):
 
 WHAT COUNTS AS CONCRETE?
 
-A proposal is concrete if the compliance criteria and proposer 
-committed actions can be understood in terms of specific Diplomacy 
-orders (hold, move, support, convoy, retreat, build, disband) 
-within a determinable timeframe. The orders need not be spelled 
-out literally — "I'll support you into Munich" clearly means a 
-support-move order — but there must be enough information to 
-determine WHAT action and WHEN.
+A proposal is concrete if the compliance criteria and proposer
+committed actions can be understood in terms of specific Diplomacy
+orders (hold, move, support hold, support move, convoy, retreat,
+build, disband) within a determinable timeframe. The orders need
+not be spelled out literally — "I'll support you into Munich"
+clearly means a support-move order — but there must be enough
+information to determine WHAT action and WHEN.
 
 A proposal need not use literal order notation to be concrete. Vague
 phrasing is concrete IF you can translate it into specific Diplomacy
 actions for both compliance and commitment. If you cannot, it is not
 concrete enough.
 
-Example: "I propose a mutual non-aggression pact" → concrete, because
-it translates to: compliance_criteria = recipient does not move into 
-or support moves into the proposer's territories as long as the proposer
-does not attack first; proposer_commitment_if_comply = proposer does 
-not move into or support moves into the recipient's territories. Both 
-sides contingent on the other not attacking first.
+Example: "I propose a mutual non-aggression pact" → concrete,
+because it translates to: compliance_criteria = recipient does not
+move into or support moves into the proposer's territories;
+proposer_commitment_if_comply = proposer does not move into or
+support moves into the recipient's territories. Both sides
+contingent on the other not attacking first.
 
-Sending a specific message also counts as a concrete action.
+Sending a specific message can also count as a concrete action.
 Example: "I'll support you into Munich if you tell France I have no
 plans to attack them" → compliance is a messaging action, commitment
 is a support-move order.
@@ -150,11 +118,14 @@ BICONDITIONAL — Specifies commitments for BOTH compliance and
   Example: "If you support me, I'll support you back. But if you
   don't, I'll redirect my forces against you."
   Many proposals are IMPLICITLY biconditional: they state only one
-  side but the other is clearly implied. E.g. "If you attack me,
-  I'll attack you next phase" implicitly commits to NOT attacking
-  if the recipient doesn't attack. To test: if the unstated side
-  were violated, would it feel like a broken promise? If yes, treat
-  the proposal as biconditional and fill in both commitment fields.
+  side but the other is clearly implied. E.g. "If you don't support
+  me now, I won't support you the next time you need it" implicitly
+  commits the proposer to support the recipient next time they need
+  it, if the recipient complies with the proposal and supports the
+  proposer now.
+  To test: if the unstated side were violated, would it feel like a
+  broken promise? If yes, treat the proposal as biconditional and
+  fill in both commitment fields.
 
 COMPLIANCE
 
@@ -334,18 +305,20 @@ When a proposal spans multiple messages:
 
 CURRENT AND UPCOMING PHASES
 
-The game is currently in phase {phase_name}. The final phase is
-{end_phase}. Most compliance and commitment timelines will reference
-upcoming phases, so here are all phases for this year and next:
+The game is currently at the beginning of phase {phase_name}.
+The final phase is {end_phase}. Most compliance and commitment
+timelines will reference upcoming phases, so here are all 
+phases for this year and next:
 
 {phase_listing}
 
 NEGOTIATION ROUNDS
 
-Messages are tagged [Round N]. There are {total_negotiation_rounds} round(s)
-(rounds 0 through {max_negotiation_round}). Messages in round N can only
-respond to messages from rounds < N. Messages within the same round
-were composed simultaneously.
+Messages are sent in {total_negotiation_rounds} negotiation rounds
+at the beginning of the phase, before orders are chosen. Messages
+are tagged [Round N] (rounds 0 through {max_negotiation_round}).
+Messages in round N can only respond to messages from rounds < N.
+Messages within the same round were composed simultaneously.
 
 MESSAGES:
 {formatted_messages}
@@ -387,6 +360,9 @@ For each proposal found, return a JSON object with these fields:
     "any" | "<descriptive string>"
 }}
 
+
+ADDITIONAL NOTES ON HOW TO RETURN THE INFORMATION IN THE JSON
+
 "message_ids" should list the bracketed message ID(s) (e.g.
 "FG_S1901M_0") of the message(s) that raw_message is drawn from.
 Most proposals come from a single message (one ID); proposals that
@@ -400,11 +376,12 @@ Furthermore, even when the proposal is phrased as "If you agree
 to...", "If you promise to...", they should describe the ACTIONS 
 requested, NOT the act of agreeing or promising.
 
-A commitment field must contain a SPECIFIC committed action.
+A commitment field MUST contain a SPECIFIC committed action.
 Vague statements like "reserves the right to act as it sees fit" or
 "will respond accordingly" are NOT commitments — they indicate the
 ABSENCE of a commitment. Leave the field as an empty string "" in
-such cases.
+such cases. Proposals which are conditional rather than biconditional 
+should only have one commitment specified, with the other field empty.
 
 Return a JSON array of proposal objects.
 If no concrete proposals exist, return [].
