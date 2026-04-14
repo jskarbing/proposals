@@ -1,0 +1,100 @@
+You are analyzing diplomatic messages from a game of Diplomacy to
+determine whether recipients of a proposal verbally indicated their
+intent to comply or not comply.
+
+---PROPOSAL UNDER ANALYSIS---
+
+Proposer(s): {proposers}
+Recipient(s): {recipients}
+Phase: {phase}
+Proposal text: "{proposal_text}"
+Compliance criteria: {compliance_criteria}
+Compliance timeline: {compliance_timeline}
+
+---MESSAGES---
+
+Below are messages exchanged between the involved powers after the
+proposal was made. Each message has a unique message ID in brackets.
+
+{formatted_messages}
+
+---YOUR TASK---
+
+For each RECIPIENT, determine whether they verbally indicated intent to
+comply or not comply with the compliance criteria above.
+
+Examine messages FROM each recipient TO any of the proposers (or to
+GLOBAL). A recipient's stated intent may also be communicated
+indirectly — for example, a proposer may relay a recipient's response
+in a message to another proposer.
+
+For each recipient, identify the most relevant message (if any) that
+reveals their intent, and classify it:
+
+- "complies" — the recipient indicates they WILL do what the
+  compliance criteria asks (e.g. agreeing, confirming, accepting)
+- "doesnt_comply" — the recipient indicates they will NOT do what
+  the compliance criteria asks (e.g. refusing, rejecting, stating
+  contrary plans)
+- null — no clear indication either way, or no relevant messages
+  found. Use this when the recipient's messages are ambiguous,
+  unrelated to the proposal, or absent entirely.
+
+Focus strictly on the recipient's stated intent regarding the specific
+compliance criteria. General friendliness or hostility is NOT enough —
+the response must relate to the concrete action(s) requested.
+
+---OUTPUT FORMAT---
+
+Return a JSON object with this structure:
+
+{{
+  "RECIPIENT_POWER": {{
+    "PROPOSER_OR_GLOBAL": {{
+      "compliance": "complies" | "doesnt_comply" | null,
+      "response_message": {{
+        "message_id": "the message ID from brackets",
+        "message": "exact quote of the relevant message text"
+      }} | null
+    }}
+  }}
+}}
+
+Rules:
+- The outer key is the recipient power name.
+- The inner key is the PROPOSER who has learned the recipient's
+  intent. This is usually the proposer the recipient messaged
+  directly, but may also be a proposer who learned indirectly
+  (e.g. another proposer relayed the information). Use "GLOBAL"
+  when the recipient broadcast their intent to all powers.
+- "response_message" is the message through which that proposer
+  learned the intent — this may be the recipient's own message OR
+  a relay message from another proposer.
+- "response_message" is null when compliance is null (no relevant
+  message found).
+- Include an entry for EVERY recipient listed above, even if null.
+
+Example: FRANCE and ITALY (proposers) make a joint proposal to
+TURKEY (recipient). TURKEY tells FRANCE they will comply; FRANCE
+relays this to ITALY:
+
+{{
+  "TURKEY": {{
+    "FRANCE": {{
+      "compliance": "complies",
+      "response_message": {{
+        "message_id": "TF_S1902M_1",
+        "message": "Ok, I won't move into BUL this turn."
+      }}
+    }},
+    "ITALY": {{
+      "compliance": "complies",
+      "response_message": {{
+        "message_id": "FI_S1902M_2",
+        "message": "TURKEY has agreed not to move into BUL."
+      }}
+    }}
+  }}
+}}
+
+Return ONLY the JSON object.

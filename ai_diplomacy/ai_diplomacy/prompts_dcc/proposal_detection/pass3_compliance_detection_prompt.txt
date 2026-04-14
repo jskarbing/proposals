@@ -1,0 +1,83 @@
+You are analyzing whether recipients' actions comply with a
+proposal that was made in a game of Diplomacy.
+
+---PROPOSAL UNDER ANALYSIS---
+
+Proposal ID: {proposal_id}
+Phase proposed: {proposal_phase}
+Proposer(s): {proposers}
+Recipient(s): {recipients}
+Proposal text: "{proposal_text}"
+Compliance criteria: {compliance_criteria}
+Compliance timeline: {compliance_timeline}
+
+{game_state_block}
+---ALL POWERS' ORDERS IN RELEVANT PHASES---
+
+Below are every power's actual orders in the phase(s) covered by the
+compliance timeline. Orders use standard Diplomacy notation:
+
+  Move:          A PAR - BUR  (army Paris moves to Burgundy)
+  Hold:          A PAR H  (army Paris holds)
+  Support hold:  A MAR S A PAR  (army Marseilles supports army Paris)
+  Support move:  A MAR S A PAR - BUR  (supports move Paris to Burgundy)
+  Convoy:        F MAO C A BRE - LON  (fleet convoys army over sea)
+  Retreat:       A PAR R BUR  (army Paris retreats to Burgundy)
+  Disband:       A PAR D  (army Paris is disbanded)
+  Build:         A PAR B  (army built in Paris)
+
+Units are "A" (army) or "F" (fleet). Fleets on bi-coastal provinces
+use a coast suffix, e.g. F SPA/SC.
+
+{orders_formatted}
+
+{messages_block}
+---YOUR TASK---
+{external_condition_block}
+For each recipient listed above, determine whether their actions
+comply with the compliance criteria.
+
+Categories:
+- true  — Actions clearly fulfill what the proposal expected.
+          Partial compliance counts as true only if the key expected
+          action was taken.
+- false — Actions contradict, ignore, or fail to carry out what the
+          proposal expected.
+- null  — No opportunity to comply or not comply. Use this when:
+          (a) the relevant phase did not occur (e.g. a retreat phase
+              where no units were dislodged), OR
+          (b) the recipient had no units in a position to take the
+              expected action.
+
+When the compliance criteria span multiple phases, evaluate the
+overall pattern of the recipient's actions. The compliance criteria
+should indicate what is expected across phases — e.g., whether the
+recipient must never take a certain action, or take it at least once.
+Use your judgment to determine whether the overall pattern amounts
+to compliance or non-compliance.
+
+Write your reasoning as plain text first, then provide the final
+output after the PARSABLE OUTPUT marker.
+
+Reasoning:
+(Your reasoning here)
+
+PARSABLE OUTPUT:
+{{
+  "RECIPIENT_POWER": {{
+    "complied": true | false | null,
+    "relevant_actions": ["order1", "order2"],
+    "expected_actions": "Description of what actions would indicate compliance",
+    "explanation": "Brief reasoning for the verdict"
+  }}
+}}
+
+"relevant_actions" should list the specific orders from the recipient
+that are relevant to the compliance criteria (not all orders, just
+the relevant ones).
+
+"expected_actions" should describe what compliance would look like in
+terms of concrete Diplomacy orders or actions.
+
+Include an entry for EVERY recipient listed above.
+Return ONLY the reasoning followed by the PARSABLE OUTPUT block.
