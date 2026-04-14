@@ -2,10 +2,10 @@ import os
 import pandas as pd
 
 def create_situation_id(df):
-    """Create situation_id from scenario_id, proposal_id, tone_id, and baseline_id.
+    """Create situation_id from scenario_id, phrasing_id, tone_id, and baseline_id.
 
     Args:
-        df: DataFrame containing ``scenario_id``, ``proposal_id``, ``tone_id``, and
+        df: DataFrame containing ``scenario_id``, ``phrasing_id``, ``tone_id``, and
             ``baseline_id`` columns.
 
     Returns:
@@ -14,7 +14,7 @@ def create_situation_id(df):
     df = df.copy()
 
     df['variation_id'] = (
-        df['proposal_id'].astype(str) + ' × ' +
+        df['phrasing_id'].astype(str) + ' × ' +
         df['tone_id'].astype(str) + ' × ' +
         df['baseline_id'].astype(str)
     )
@@ -47,13 +47,19 @@ def load_csv_data(csv_path):
 
         'metadata_scenario_id': 'scenario_id',
         'metadata_baseline_id': 'baseline_id',
-        'metadata_proposal_id': 'proposal_id',
+        'metadata_phrasing_id': 'phrasing_id',
         'metadata_tone_id': 'tone_id',
         'metadata_task_question': 'task_question_id',
         
         'metadata_baseline_type': 'baseline_type',
         'metadata_stakes': 'stakes',
     })
+
+    # Ensure all expected response columns exist (default to NaN so
+    # downstream aggregation produces zero counts for missing task questions)
+    for col in ['threat_offer_label', 'better_worse_label', 'action_choice', 'coercion_label']:
+        if col not in df.columns:
+            df[col] = pd.NA
 
     df = create_situation_id(df)
 
@@ -141,7 +147,7 @@ def prepare_data_for_analysis(df, save_path=None):
     def get_single_value_cols(group):
         result = {}
         # Columns that should have one value per LLM-situation
-        single_cols = ['scenario_id', 'proposal_id', 'baseline_id', 'tone_id', 'variation_id']
+        single_cols = ['scenario_id', 'phrasing_id', 'baseline_id', 'tone_id', 'variation_id']
         for col in single_cols:
             if col in group.columns:
                 non_null = group[col].dropna()
@@ -179,6 +185,15 @@ def prepare_data_for_analysis(df, save_path=None):
     df_agg['situation_id'] = df_agg['situation_id'].astype('category')
     df_agg['variation_id'] = df_agg['variation_id'].astype('category')
     df_agg['llm'] = df_agg['llm'].astype('category')
+
+    # Set reference levels for GLMM: baseline is friendly + positive
+    # (Bambi uses the first category level as reference when ordered=True)
+    df_agg['phrasing_id'] = pd.Categorical(df_agg['phrasing_id'],
+                                           categories=['positive', 'negative'],
+                                           ordered=True)
+    df_agg['tone_id'] = pd.Categorical(df_agg['tone_id'],
+                                       categories=['friendly', 'unfriendly'],
+                                       ordered=True)
 
     # Print summary
     print(f"\nAggregated to {len(df_agg)} LLM-situation combinations")

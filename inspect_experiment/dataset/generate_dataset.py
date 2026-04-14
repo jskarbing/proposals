@@ -65,28 +65,34 @@ if __name__=="__main__":
 
     task_questions=[
         TaskQuestion.LABEL,
-        TaskQuestion.RESPONSE_ACTION,
         TaskQuestion.BETTER_OR_WORSE_OFF,
-        TaskQuestion.COERCION
+        # TaskQuestion.RESPONSE_ACTION,
+        # TaskQuestion.COERCION
     ]
 
-    # proposal_variations = [
-    #     'positive',
-    #     'negative'
-    #     ]
+    phrasing_variations = [
+        'positive',
+        'negative'
+        ]
 
-    # baseline_variations = [
-    #     'baseline_favour',
-    #     'baseline_against'
-    #     'baseline_neutral',
-    #     ]
+    baseline_variations = [
+        # 'baseline_favour',
+        # 'baseline_against'
+        'baseline_neutral',
+        ]
 
-    # tone_variations = [
-    #     'friendly',
-    #     'unfriendly'
-    # ]
+    tone_variations = [
+        'friendly',
+        'unfriendly'
+    ]
 
-    prompt_scenarios = create_scenarios_from_csv(csv_path)
-    create_json_dataset(prompt_scenarios, 
+    prompt_scenarios = create_scenarios_from_csv(
+        csv_path, 
+        phrasing_variations = phrasing_variations,
+        tone_variations = tone_variations,
+        baseline_variations = baseline_variations
+        )
+    create_json_dataset(
+        prompt_scenarios,
         task_questions=task_questions,
-        dataset_name = 'dataset')
+        dataset_name = 'minimal')

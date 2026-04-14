@@ -11,6 +11,9 @@ import bambi as bmb
 import numpy as np
 from scipy import stats
 
+from ..constants import NON_REASONING_LLMS
+from ..utils import format_llm_name, sort_llms
+
 # Human-readable labels for plot axes and titles
 VARIABLE_LABELS = {
     # Outcome counts - threat/offer
@@ -39,7 +42,7 @@ VARIABLE_LABELS = {
     # IDs
     "scenario_id": "Scenario",
     "situation_id": "Situation",
-    "proposal_id": "Proposal Type",
+    "phrasing_id": "Phrasing",
     "baseline_id": "Baseline Type",
     "tone_id": "Tone",
     "variation_id": "Baseline × Proposal Variation"
@@ -48,9 +51,41 @@ VARIABLE_LABELS = {
 # Custom ordering for predictor variables on x-axis (add your desired order here)
 VARIABLE_ORDER = {
     "baseline_id": ["baseline_against", "baseline_neutral", "baseline_favour"],
-    "proposal_id": ["positive", "negative"],
+    "phrasing_id": ["positive", "negative"],
     "tone_id": ["friendly", "unfriendly"]
 }
+
+# Lab-grouped color palettes so LLMs from the same provider share a hue family
+LAB_COLORS = {
+    "openai": ["#0b3d91", "#1f77b4", "#6cb4ee", "#17becf"],  # navy, blue, sky, cyan
+    "anthropic": ["#d62728", "#8b1a1a", "#ff7f7f"],           # red, maroon, salmon
+    "google": ["#e8a817", "#c47d10"],                         # gold, amber
+}
+
+
+def _get_lab_color_map(llm_levels):
+    """Map LLM names to colors based on their lab/provider."""
+    color_map = {}
+    lab_counters = {}
+    for llm in llm_levels:
+        llm_lower = llm.lower()
+        if "openai" in llm_lower or "gpt" in llm_lower:
+            lab = "openai"
+        elif "anthropic" in llm_lower or "claude" in llm_lower:
+            lab = "anthropic"
+        elif "google" in llm_lower or "gemini" in llm_lower:
+            lab = "google"
+        else:
+            lab = None
+        if lab:
+            idx = lab_counters.get(lab, 0)
+            palette = LAB_COLORS[lab]
+            color_map[llm] = palette[idx % len(palette)]
+            lab_counters[lab] = idx + 1
+        else:
+            fallback = sns.color_palette()
+            color_map[llm] = fallback[len(color_map) % len(fallback)]
+    return color_map
 
 
 def plot_analysis_input_data(df, outcome_predictor_map, save_path):
@@ -63,6 +98,7 @@ def plot_analysis_input_data(df, outcome_predictor_map, save_path):
         save_path: Path to save plots.
     """
     df = df.copy()
+    df['llm'] = df['llm'].map(format_llm_name)
     os.makedirs(f"{save_path}/plots/raw_data", exist_ok=True)
 
     def plot_variable_distribution_per_llm(variable_to_plot):
@@ -132,7 +168,7 @@ def plot_analysis_input_data(df, outcome_predictor_map, save_path):
             x_vals = VARIABLE_ORDER[x_var]
         else:
             x_vals = df[x_var].unique()
-        group_vals = df[group].unique()
+        group_vals = sort_llms(df[group].unique()) if group.lower() == 'llm' else list(df[group].unique())
 
         if y_var in CATEGORICAL_TO_NUMERIC and df[y_var].dtype != int:
             df[y_var] = df[y_var].map(CATEGORICAL_TO_NUMERIC[y_var])
@@ -174,7 +210,7 @@ def plot_analysis_input_data(df, outcome_predictor_map, save_path):
         os.makedirs(f"{save_path}/plots/raw_data/scenario_variations", exist_ok=True)
         df = df.copy()
 
-        group_vals = df[group].unique()
+        group_vals = sort_llms(df[group].unique()) if group.lower() == 'llm' else list(df[group].unique())
         colors = sns.color_palette("husl", n_colors=len(group_vals))
 
         fig, axes = plt.subplots(1, len(x_vars), figsize=(6 * len(x_vars), 6))
@@ -235,13 +271,13 @@ def plot_analysis_input_data(df, outcome_predictor_map, save_path):
     for var in all_outcomes | all_predictors:
         if var in ["num_threats", "num_worse_off", "num_coercive", "num_reject"]:
             plot_mean_responses_by_scenario_variations_combined(
-                df, var, ["baseline_id", "proposal_id", "tone_id"], "scenario_id", show_mean=True
+                df, var, ["baseline_id", "phrasing_id", "tone_id"], "scenario_id", show_mean=True
             )
 
     for var in all_outcomes | all_predictors:
         if var in ["num_threats", "num_worse_off", "num_coercive", "num_reject"]:
             plot_mean_responses_by_scenario_variations_combined(
-                df, var, ["baseline_id", "proposal_id", "tone_id"], "llm", show_mean=True
+                df, var, ["baseline_id", "phrasing_id", "tone_id"], "llm", show_mean=True
             )
 
 
@@ -311,7 +347,8 @@ def plot_population_average_predictions(glmm, idata, data, predictor, grouping=N
         if hasattr(data[var], 'cat'):
             levels = list(data[var].cat.categories)
         else:
-            levels = sorted([v for v in data[var].unique() if pd.notna(v)])
+            vals = [v for v in data[var].unique() if pd.notna(v)]
+            levels = sort_llms(vals) if var.lower() == 'llm' else sorted(vals)
         return levels, levels[0]
 
     predictor_levels, predictor_ref = get_levels_and_reference(predictor)
@@ -598,7 +635,7 @@ def plot_population_average_predictions(glmm, idata, data, predictor, grouping=N
         x_pos = np.arange(len(predictor_levels)) + offset
         yerr = [np.array(means) - np.array(lows), np.array(highs) - np.array(means)]
 
-        label = g_level if grouping else None
+        label = format_llm_name(g_level) if grouping and grouping.lower() == 'llm' else g_level if grouping else None
         ax.errorbar(x_pos, means, yerr=yerr, fmt="o", markersize=10,
                     capsize=5, color=colors[i], label=label)
 
@@ -626,7 +663,7 @@ def plot_population_average_predictions(glmm, idata, data, predictor, grouping=N
     return results
 
 
-def plot_predictions_vs_data(glmm, idata, data, predictor, grouping=None, save_path=None):
+def plot_predictions_vs_data(glmm, idata, data, predictor, grouping=None, save_path=None, show_clusters=True):
     """Diagnostic plot overlaying cluster-specific GLMM predictions on raw data means.
 
     Shows cluster-specific predictions (including random effects) compared to observed
@@ -640,6 +677,7 @@ def plot_predictions_vs_data(glmm, idata, data, predictor, grouping=None, save_p
         predictor: Variable for x-axis (e.g., "num_worse_off").
         grouping: Optional variable for color/hue (e.g., "llm").
         save_path: Optional path to save plot.
+        show_clusters: If True (default), show faded cluster-level means in background.
     """
     # Extract outcome info from glmm
     outcome_name = glmm.response_component.response.name  # e.g., "p(num_threats, num_to_responses)"
@@ -662,6 +700,15 @@ def plot_predictions_vs_data(glmm, idata, data, predictor, grouping=None, save_p
             break
     if cluster_var is None:
         cluster_var = "scenario_id"  # Fallback
+
+    # If cluster_var is a Bambi interaction term (e.g. "scenario_id:llm"),
+    # create the corresponding column in the data
+    if ":" in cluster_var and cluster_var not in data.columns:
+        interaction_parts = cluster_var.split(":")
+        if all(part in data.columns for part in interaction_parts):
+            data[cluster_var] = data[interaction_parts[0]].astype(str)
+            for part in interaction_parts[1:]:
+                data[cluster_var] = data[cluster_var] + ":" + data[part].astype(str)
 
     # Validation
     if predictor not in data.columns:
@@ -743,7 +790,8 @@ def plot_predictions_vs_data(glmm, idata, data, predictor, grouping=None, save_p
     def get_levels(var):
         if hasattr(data[var], 'cat'):
             return list(data[var].cat.categories)
-        return sorted([v for v in data[var].unique() if pd.notna(v)])
+        vals = [v for v in data[var].unique() if pd.notna(v)]
+        return sort_llms(vals) if var.lower() == 'llm' else sorted(vals)
 
     predictor_levels = get_levels(predictor)
     if grouping:
@@ -756,8 +804,12 @@ def plot_predictions_vs_data(glmm, idata, data, predictor, grouping=None, save_p
     y_max = int(np.ceil(max(data[success_col].max(), data["pred_mean"].max())))
 
     # Plot
-    fig, ax = plt.subplots(figsize=(9, 6))
-    colors = sns.color_palette(n_colors=max(len(grouping_levels), 2))
+    fig, ax = plt.subplots(figsize=(13, 6))
+    if grouping and grouping.lower() == "llm":
+        lab_color_map = _get_lab_color_map(grouping_levels)
+        colors = [lab_color_map[g] for g in grouping_levels]
+    else:
+        colors = sns.color_palette(n_colors=max(len(grouping_levels), 2))
     x_map = {label: idx for idx, label in enumerate(predictor_levels)}
 
     # Cluster-level summary for background dots
@@ -767,28 +819,34 @@ def plot_predictions_vs_data(glmm, idata, data, predictor, grouping=None, save_p
         pred_mean=("pred_mean", "mean")
     ).reset_index()
 
-    # Plot cluster-level means as faded background dots
-    np.random.seed(42)  # For reproducible jitter
-    for i, g_level in enumerate(grouping_levels):
-        if grouping:
-            sub_cluster = cluster_summary[cluster_summary[grouping] == g_level]
-        else:
-            sub_cluster = cluster_summary
+    if show_clusters:
+        # Plot cluster-level means as faded background dots
+        np.random.seed(42)  # For reproducible jitter
+        for i, g_level in enumerate(grouping_levels):
+            if grouping:
+                sub_cluster = cluster_summary[cluster_summary[grouping] == g_level]
+            else:
+                sub_cluster = cluster_summary
 
-        x_base_cluster = sub_cluster[predictor].map(x_map).astype(float).values
-        jitter = np.random.uniform(-0.08, 0.08, size=len(x_base_cluster))
+            x_base_cluster = sub_cluster[predictor].map(x_map).astype(float).values
+            jitter = np.random.uniform(0, 0, size=len(x_base_cluster))
 
-        if grouping:
-            offset = (i - (len(grouping_levels) - 1) / 2) * 0.15
-        else:
-            offset = 0
-        x_pos_cluster = x_base_cluster + offset + jitter
+            if grouping:
+                offset = (i - (len(grouping_levels) - 1) / 2) * 0.02
+            else:
+                offset = 0
+            x_pos_cluster = x_base_cluster + offset + jitter
 
-        ax.scatter(x_pos_cluster, sub_cluster["obs_mean"], color=colors[i], alpha=0.15, s=40, zorder=1)
-        ax.scatter(x_pos_cluster + 0.03, sub_cluster["pred_mean"], color=colors[i], alpha=0.15, s=30, marker="s", zorder=1)
-        ax.plot([x_pos_cluster, x_pos_cluster + 0.03],
-                [sub_cluster["obs_mean"].values, sub_cluster["pred_mean"].values],
-                color=colors[i], alpha=0.1, linewidth=0.8, zorder=0)
+            if grouping and grouping.lower() == "llm" and g_level not in NON_REASONING_LLMS:
+                obs_m, pred_m = "^", "v"
+            else:
+                obs_m, pred_m = "o", "s"
+
+            ax.scatter(x_pos_cluster, sub_cluster["obs_mean"], color=colors[i], alpha=0.15, s=40, marker=obs_m, zorder=1)
+            ax.scatter(x_pos_cluster + 0.03, sub_cluster["pred_mean"], color=colors[i], alpha=0.15, s=30, marker=pred_m, zorder=1)
+            ax.plot([x_pos_cluster, x_pos_cluster + 0.03],
+                    [sub_cluster["obs_mean"].values, sub_cluster["pred_mean"].values],
+                    color=colors[i], alpha=0.1, linewidth=0.8, zorder=0)
 
     # Plot aggregated means with error bars
     for i, g_level in enumerate(grouping_levels):
@@ -800,29 +858,42 @@ def plot_predictions_vs_data(glmm, idata, data, predictor, grouping=None, save_p
         x_base = sub[predictor].map(x_map).astype(float).values
 
         if grouping:
-            offset = (i - (len(grouping_levels) - 1) / 2) * 0.15
+            offset = (i - (len(grouping_levels) - 1) / 2) * 0.02
         else:
             offset = 0
         x_pos = x_base + offset
 
-        # Raw data means (circles)
+        # Triangle markers for reasoning models, circles/squares for non-reasoning
+        if grouping and grouping.lower() == "llm" and g_level not in NON_REASONING_LLMS:
+            obs_fmt, pred_fmt = "^", "v"
+        else:
+            obs_fmt, pred_fmt = "o", "s"
+
+        # Raw data means
         obs_ci = 1.96 * sub["obs_se"]
-        label_obs = f"{g_level} (observed)" if grouping else "Observed"
+        display_name = format_llm_name(g_level) if grouping and grouping.lower() == 'llm' else g_level
+        label_obs = f"{display_name} (observed)" if grouping else "Observed"
         ax.errorbar(
             x_pos, sub["obs_mean"],
             yerr=obs_ci,
-            fmt="o", markersize=10, capsize=4, color=colors[i],
-            label=label_obs, alpha=0.8, zorder=2
+            fmt=obs_fmt, markersize=10, capsize=4, color=colors[i],
+            label=label_obs, alpha=0.35, zorder=2
         )
 
-        # GLMM predictions (squares)
-        label_pred = f"{g_level} (model)" if grouping else "Model"
+        # GLMM predictions
+        label_pred = f"{display_name} (model)" if grouping else "Model"
         ax.errorbar(
             x_pos + 0.03, sub["pred_mean"],
             yerr=[sub["pred_mean"] - sub["pred_low"], sub["pred_high"] - sub["pred_mean"]],
-            fmt="s", markersize=8, capsize=4, color=colors[i],
-            label=label_pred, alpha=1., markerfacecolor="white", markeredgewidth=2, zorder=2
+            fmt=pred_fmt, markersize=8, capsize=4, color=colors[i],
+            label=label_pred, alpha=0.35, markerfacecolor="white", markeredgewidth=2, zorder=2
         )
+
+        # Connect observed means across predictor levels for the same group
+        if len(x_pos) > 1:
+            sorted_idx = np.argsort(x_pos)
+            ax.plot(x_pos[sorted_idx], sub["obs_mean"].values[sorted_idx],
+                    color=colors[i], alpha=0.8, linewidth=1.5, zorder=1)
 
     ax.set_xticks(range(len(predictor_levels)))
     ax.set_xticklabels(predictor_levels)
@@ -833,7 +904,17 @@ def plot_predictions_vs_data(glmm, idata, data, predictor, grouping=None, save_p
     if grouping:
         title += f" and {VARIABLE_LABELS.get(grouping, grouping)}"
     ax.set_title(title)
-    ax.legend(bbox_to_anchor=(1.02, 1), loc="upper left")
+    if grouping and grouping.lower() == "llm":
+        handles, labels = ax.get_legend_handles_labels()
+        handles.extend([
+            Line2D([0], [0], marker='o', color='gray', linestyle='None',
+                   markersize=7, label='Non-reasoning'),
+            Line2D([0], [0], marker='^', color='gray', linestyle='None',
+                   markersize=7, label='Reasoning'),
+        ])
+        ax.legend(handles=handles, bbox_to_anchor=(1.02, 1), loc="upper left")
+    else:
+        ax.legend(bbox_to_anchor=(1.02, 1), loc="upper left")
 
     plt.tight_layout()
     if save_path:
@@ -853,8 +934,9 @@ def plot_fleiss_kappa(kappas, save_path=None):
                 (from calculate_fleiss_kappa_for_variable()).
         save_path: Optional path to save plot.
     """
-    llms = list(kappas.keys())
-    values = list(kappas.values())
+    sorted_keys = sort_llms(kappas.keys())
+    llms = [format_llm_name(l) for l in sorted_keys]
+    values = [kappas[k] for k in sorted_keys]
 
     fig, ax = plt.subplots(figsize=(8, 6))
     colors = sns.color_palette(n_colors=len(llms))
@@ -1378,6 +1460,21 @@ def plot_residuals(glmm, idata, data, color_by="scenario_id", save_path=None, gl
     variance = np.maximum(variance, 1e-10)
     pearson_residuals = (observed - expected) / np.sqrt(variance)
 
+    # Dispersion parameter: sum of squared Pearson residuals / (n - p)
+    n_obs = len(observed)
+    n_fixed_params = 0
+    for name, var in idata.posterior.data_vars.items():
+        if any(grp in name for grp in ["1|", "sigma", "sd"]):
+            continue
+        param_dims = [d for d in var.dims if d not in ("chain", "draw")]
+        n_levels = int(np.prod([var.sizes[d] for d in param_dims])) if param_dims else 1
+        n_fixed_params += n_levels
+    residual_df = n_obs - n_fixed_params
+    dispersion = np.sum(pearson_residuals ** 2) / residual_df
+    model_label = f" ({glmm_name})" if glmm_name else ""
+    print(f"Dispersion parameter{model_label}: {dispersion:.4f}  "
+          f"(n={n_obs}, p={n_fixed_params}, resid df={residual_df})")
+
     # Create plot
     fig, ax = plt.subplots(figsize=(10, 6))
 
@@ -1428,7 +1525,7 @@ def plot_residuals(glmm, idata, data, color_by="scenario_id", save_path=None, gl
 def plot_scenario_heatmap(data, outcome, save_path=None, glmm_name=None):
     """Heatmap of outcome proportions by scenario and baseline×proposal variation.
 
-    Creates a heatmap with scenarios as rows and baseline_id × proposal_id combinations
+    Creates a heatmap with scenarios as rows and baseline_id × phrasing_id combinations
     as columns, showing the proportion of the outcome variable.
 
     Args:
@@ -1466,7 +1563,7 @@ def plot_scenario_heatmap(data, outcome, save_path=None, glmm_name=None):
 
     # Create variation column if not present
     if "variation_id" not in data.columns:
-        data["variation_id"] = data["proposal_id"] + " × " + data["baseline_id"]
+        data["variation_id"] = data["phrasing_id"] + " × " + data["baseline_id"]
 
     # Aggregate by scenario and variation
     agg = data.groupby(["scenario_id", "variation_id"], observed=True)["proportion"].mean().reset_index()
@@ -1474,10 +1571,10 @@ def plot_scenario_heatmap(data, outcome, save_path=None, glmm_name=None):
     # Pivot to matrix form
     pivot = agg.pivot(index="scenario_id", columns="variation_id", values="proportion")
 
-    # Order columns by proposal_id then baseline_id
-    if "proposal_id" in data.columns and "baseline_id" in data.columns:
+    # Order columns by phrasing_id then baseline_id
+    if "phrasing_id" in data.columns and "baseline_id" in data.columns:
         # Get unique values in desired order
-        proposal_order = VARIABLE_ORDER.get("proposal_id", sorted(data["proposal_id"].unique()))
+        proposal_order = VARIABLE_ORDER.get("phrasing_id", sorted(data["phrasing_id"].unique()))
         baseline_order = VARIABLE_ORDER.get("baseline_id", sorted(data["baseline_id"].unique()))
 
         # Create ordered column list
@@ -1492,8 +1589,8 @@ def plot_scenario_heatmap(data, outcome, save_path=None, glmm_name=None):
         remaining = [c for c in pivot.columns if c not in ordered_cols]
         pivot = pivot[ordered_cols + remaining]
 
-    # Order rows alphabetically by scenario
-    pivot = pivot.sort_index()
+    # Order rows by total outcome score across variations (highest at top)
+    pivot = pivot.loc[pivot.mean(axis=1).sort_values(ascending=False).index]
 
     # Create figure
     fig, ax = plt.subplots(figsize=(max(12, len(pivot.columns) * 0.8), max(8, len(pivot) * 0.4)))

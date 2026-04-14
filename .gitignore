@@ -30,6 +30,11 @@ outputs/
 datasets/
 plots/
 glmm_results/
+run_logs/
+run_output_data/
+inspect_experiment/experiments/1_two_cheap_llms/glmm_results/
+inspect_experiment/experiments/3_two_cheap_llms_3/iter
+inspect_experiment/experiments/1_two_cheap_llms
 CLAUDE.md
 
 analysis_output_examples/

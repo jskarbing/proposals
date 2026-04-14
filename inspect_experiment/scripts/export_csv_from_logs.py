@@ -123,22 +123,30 @@ def expand_json_col(df, col='response'):
     # Clean potential fences and inline backticks from response column
     df[col] = df[col].str.strip("```json").str.strip("```").str.strip("\n")
 
-    # attempt to parse each cell as JSON, falling back to raw string
-    def parse_json_or_return(x):
+    # attempt to parse each cell as JSON, falling back to None
+    def parse_json_or_none(x):
         try:
-            return json.loads(x)
+            result = json.loads(x)
+            return result if isinstance(result, dict) else None
         except (json.JSONDecodeError, ValueError, TypeError):
-            return x
+            return None
 
-    parsed = df[col].apply(parse_json_or_return)
-    expanded = pd.json_normalize(parsed)
+    parsed = df[col].apply(parse_json_or_none)
+
+    # Only normalize rows that successfully parsed as dicts
+    dict_mask = parsed.notna()
+    if dict_mask.any():
+        expanded = pd.json_normalize(parsed[dict_mask].tolist())
+        expanded.index = df.index[dict_mask]
+        expanded = expanded.reindex(df.index)
+    else:
+        expanded = pd.DataFrame(index=df.index)
 
     # Prefix expanded columns
     expanded.columns = [f"{col}.{c}" for c in expanded.columns]
 
-    # Identify rows with successful expansion, and clear the original column for these rows
-    has_expanded = expanded.notna().any(axis=1)
-    df[col] = df[col].mask(has_expanded, None)
+    # Clear the original column for rows where JSON parsing succeeded
+    df[col] = df[col].mask(dict_mask, None)
 
     return pd.concat([df, expanded], axis=1)
 

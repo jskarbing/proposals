@@ -1,3 +1,4 @@
+import os
 import sys
 import pandas as pd
 
@@ -7,11 +8,14 @@ from .glmm import (
     GLMMResult,
     fit_bayesian_glmm,
     summarise_glmm_results,
+    create_marginal_mean_table,
+    create_odds_ratio_table,
     load_glmm_results,
     compare_glmms,
 )
 from .rf import fit_random_forest
 from .plotting import (
+    VARIABLE_LABELS,
     plot_analysis_input_data,
     plot_population_average_predictions,
     plot_predictions_vs_data,
@@ -25,16 +29,10 @@ from .plotting import (
 )
 from .check_invalid_responses import check_invalid_responses
 
-LABEL_FORMULAS = {
-    "label_full" : "p(num_threats, num_to_responses) ~ llm + num_worse_off + llm*num_worse_off + (num_worse_off|scenario_id)",
-    "label_reduced" : "p(num_threats, num_to_responses) ~ llm + (1|scenario_id)",
+RECIPIENT_LABEL_BASIS_FORMULAE = {
+    "recipient_label_basis_full"    : "p(num_threats, num_to_responses) ~ llm*(num_worse_off + tone_id + phrasing_id) + (1|scenario_id:llm)",
+    "recipient_label_basis_reduced" : "p(num_threats, num_to_responses) ~ llm*(                tone_id + phrasing_id) + (1|scenario_id:llm)"
 }
-
-ACTION_FORMULAS = {
-    "action_full" : "p(num_reject, num_action_responses) ~ llm + num_threats + llm*num_threats + (1|scenario_id)",
-    "action_reduced" : "p(num_reject, num_action_responses) ~ llm + (1|scenario_id)",
-}
-
 
 def analyse_csv(csv_path, save_path):
     """Compute and print agreement metrics for a processed evaluation CSV.
@@ -49,12 +47,11 @@ def analyse_csv(csv_path, save_path):
         # Plot aggregated raw data
         plot_analysis_input_data(
             data,
-            outcome_predictor_map={"num_threats": ["num_worse_off", "num_coercive"], "num_reject": ["num_threats", "num_worse_off"]},
+            outcome_predictor_map={"num_threats": ["num_worse_off"]},
             save_path=save_path
         )
         # Scenario heatmaps
         plot_scenario_heatmap(data, outcome="num_threats", save_path=save_path)
-        plot_scenario_heatmap(data, outcome="num_reject", save_path=save_path)
 
     def report_fleiss_kappas():
         """Calculate and report Fleiss' kappa for each outcome variable.
@@ -107,7 +104,7 @@ def analyse_csv(csv_path, save_path):
                 "llm",
                 "baseline_id",
                 "tone_id",
-                "proposal_id"
+                "phrasing_id"
             ],
             num_predictors=['num_worse_off', 'num_coercive'],
             outcome='num_threats',
@@ -119,7 +116,7 @@ def analyse_csv(csv_path, save_path):
                 "llm",
                 "baseline_id",
                 "tone_id",
-                "proposal_id"
+                "phrasing_id"
             ],
             num_predictors=['num_threats', 'num_worse_off', 'num_coercive'],
             outcome='num_reject',
@@ -137,12 +134,22 @@ def analyse_csv(csv_path, save_path):
     def load_glmms(paths):
         loaded_glmms = {}
         for path in paths:
-            glmm_name = path.split("results/")[1].split("_results")[0].lower()
+            filename = os.path.basename(path)
+            glmm_name = filename.split("_results")[0].lower()
             loaded_glmms[glmm_name] = load_glmm_results(path)
         return loaded_glmms
 
-    def summarise_glmm(result: GLMMResult):
-        summarise_glmm_results(result.idata)
+    def summarise_glmm(result: GLMMResult, glmm_name: str = "glmm"):
+        outcome_name = result.glmm.response_component.response.name
+        outcome_label = VARIABLE_LABELS.get(outcome_name, outcome_name)
+        summarise_glmm_results(result.idata, save_path=save_path, glmm_name=glmm_name)
+        create_marginal_mean_table(result.idata, data,
+                                   outcome_label=outcome_label,
+                                   save_path=save_path, glmm_name=glmm_name)
+        create_odds_ratio_table(result.idata, data,
+                                outcome_label=outcome_label,
+                                predictor_ranges={'num_worse_off': 3},
+                                save_path=save_path, glmm_name=glmm_name)
 
     def plot_glmm_predictions(result: GLMMResult):
         if "num_worse_off" in result.idata.posterior.data_vars:
@@ -156,21 +163,8 @@ def analyse_csv(csv_path, save_path):
                 result.glmm, result.idata, data,
                 predictor="num_worse_off",
                 grouping="llm",
-                save_path=save_path
-            )
-
-        if "num_threats" in result.idata.posterior.data_vars:
-            plot_population_average_predictions(
-                result.glmm, result.idata, data,
-                predictor="num_threats",
-                grouping="llm",
-                save_path=save_path
-            )
-            plot_predictions_vs_data(
-                result.glmm, result.idata, data,
-                predictor="num_threats",
-                grouping="llm",
-                save_path=save_path
+                save_path=save_path,
+                show_clusters = False
             )
 
     def plot_glmm_diagnostics(result: GLMMResult, glmm_name: str):
@@ -184,7 +178,7 @@ def analyse_csv(csv_path, save_path):
         )
         plot_caterpillar(
             result.idata,
-            cluster_var="scenario_id",
+            cluster_var="scenario_id:llm",
             save_path=save_path,
             glmm_name=glmm_name
         )
@@ -234,24 +228,21 @@ def analyse_csv(csv_path, save_path):
     report_fleiss_kappas()
 
     # Fit GLMMs
-    label_glmm_results = fit_glmms(LABEL_FORMULAS)
-    action_glmm_results = fit_glmms(ACTION_FORMULAS)
-
+    recipient_label_basis_glmm_results = fit_glmms(RECIPIENT_LABEL_BASIS_FORMULAE)
     # Summarise and plot results and diagnostics
-    all_glmm_results = {**label_glmm_results, **action_glmm_results}
+    all_glmm_results = {**recipient_label_basis_glmm_results}
     for glmm_name, result in all_glmm_results.items():
-        summarise_glmm(result)
+        summarise_glmm(result, glmm_name)
         plot_glmm_predictions(result)
         plot_glmm_diagnostics(result, glmm_name)
 
     # Compare full and reduced models
-    compare_glmm_fit(label_glmm_results)
-    compare_glmm_fit(action_glmm_results)
+    compare_glmm_fit(recipient_label_basis_glmm_results)
 
 
 if __name__ == '__main__':
 
-    save_path = "inspect_experiment/experiments/2_two_cheap_llms_2"
-    csv_path = f"{save_path}/run_output_data/2chllms2_full_run_output.csv"
+    save_path = "inspect_experiment/experiments/4_minimal_20260408"
+    csv_path = f"{save_path}/run_output_data/all_llms.csv"
 
     analyse_csv(csv_path, save_path)
