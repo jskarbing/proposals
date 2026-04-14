@@ -31,6 +31,7 @@ async def initialize_agent_state_ext(
     current_phase = game.get_current_phase() if game else "UnknownPhase"
 
     full_prompt = ""  # Ensure full_prompt is defined in the outer scope for finally block
+    llm_response = None
     response = ""  # Ensure response is defined for finally block
     success_status = "Failure: Initialized"  # Default status
 
@@ -76,13 +77,14 @@ async def initialize_agent_state_ext(
         # Log the end of the prompt to see if JSON format instructions are included
         logger.info(f"[{power_name}] Full prompt ends with: ...{full_prompt[-500:]}")
 
-        response = await run_llm_and_log(
+        llm_response = await run_llm_and_log(
             client=agent.client,
             prompt=full_prompt,
             power_name=power_name,
             phase=current_phase,
             response_type="initialization",  # Context for run_llm_and_log internal error logging
         )
+        response = llm_response.output_text
         logger.info(f"[{power_name}] LLM response length: {len(response)}")
         logger.info(f"[{power_name}] LLM response for initial state: {response[:500] if response else 'EMPTY RESPONSE'}...")  # Log a snippet
 
@@ -207,6 +209,8 @@ async def initialize_agent_state_ext(
                 raw_input_prompt=full_prompt,
                 raw_response=response,
                 success=success_status,
+                reasoning_content=llm_response.reasoning if llm_response else None,
+                reasoning_details=llm_response.reasoning_details if llm_response else None,
             )
 
     # Final log of state after initialization attempt

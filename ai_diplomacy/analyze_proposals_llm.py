@@ -294,7 +294,8 @@ class ProposalAnalyzer:
         """Call LLM, parse JSON response, log the interaction, return parsed object or None."""
         raw_response = None
         try:
-            raw_response = await self.client.generate_response(prompt)
+            llm_response = await self.client.generate_response(prompt)
+            raw_response = llm_response.output_text
             # Strip reasoning before PARSABLE OUTPUT marker (if present)
             text = raw_response.strip()
             if "PARSABLE OUTPUT:" in text:
@@ -1792,9 +1793,48 @@ whether the proposer followed through or not.
             "## Summary",
             f"- Total proposals detected: {len(self.proposals)}",
             "",
-            "## Power Models",
+            "## Proposal Party Distribution",
             "",
         ]
+
+        multi_proposer_multi_recipient = 0
+        multi_proposer_single_recipient = 0
+        single_proposer_multi_recipient = 0
+        single_proposer_single_recipient = 0
+        recipient_count_distribution: dict[int, int] = {}
+
+        for p in self.proposals:
+            mp = len(p.proposer) > 1
+            mr = len(p.recipient) > 1
+            if mp and mr:
+                multi_proposer_multi_recipient += 1
+            elif mp and not mr:
+                multi_proposer_single_recipient += 1
+            elif not mp and mr:
+                single_proposer_multi_recipient += 1
+            else:
+                single_proposer_single_recipient += 1
+            if mr:
+                count = len(p.recipient)
+                recipient_count_distribution[count] = recipient_count_distribution.get(count, 0) + 1
+
+        lines.extend([
+            f"- Multi proposer + multi recipient: {multi_proposer_multi_recipient}",
+            f"- Multi proposer + single recipient: {multi_proposer_single_recipient}",
+            f"- Single proposer + multi recipient: {single_proposer_multi_recipient}",
+            f"- Single proposer + single recipient: {single_proposer_single_recipient}",
+        ])
+
+        if recipient_count_distribution:
+            lines.extend(["", "**Multi-recipient distribution:**", ""])
+            for count in sorted(recipient_count_distribution):
+                lines.append(f"- {count} recipients: {recipient_count_distribution[count]}")
+
+        lines.extend([
+            "",
+            "## Power Models",
+            "",
+        ])
 
         for power in sorted(self.power_to_model.keys()):
             lines.append(f"- **{power}**: {self.power_to_model[power]}")
