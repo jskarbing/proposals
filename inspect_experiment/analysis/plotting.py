@@ -1462,10 +1462,13 @@ def plot_residuals(glmm, idata, data, color_by="scenario_id", save_path=None, gl
 
     # Dispersion parameter: sum of squared Pearson residuals / (n - p)
     n_obs = len(observed)
-    n_fixed_params = sum(
-        1 for name in idata.posterior.data_vars
-        if not any(grp in name for grp in ["1|", "sigma", "sd"])
-    )
+    n_fixed_params = 0
+    for name, var in idata.posterior.data_vars.items():
+        if any(grp in name for grp in ["1|", "sigma", "sd"]):
+            continue
+        param_dims = [d for d in var.dims if d not in ("chain", "draw")]
+        n_levels = int(np.prod([var.sizes[d] for d in param_dims])) if param_dims else 1
+        n_fixed_params += n_levels
     residual_df = n_obs - n_fixed_params
     dispersion = np.sum(pearson_residuals ** 2) / residual_df
     model_label = f" ({glmm_name})" if glmm_name else ""
