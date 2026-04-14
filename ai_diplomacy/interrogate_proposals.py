@@ -53,6 +53,28 @@ logger = logging.getLogger(__name__)
 DEFAULT_PROMPTS_DIR = Path(__file__).resolve().parent / "ai_diplomacy" / "prompts_welfare" / "proposal_interrogation"
 
 
+# Validation errors that make a proposal unusable for interrogation specifically.
+# Bad proposer/recipient power names mean we can't tell the interrogation LLM who
+# is being asked about. A proposal_text quoting failure means the proposal content
+# may be hallucinated — interrogating the target about content they never wrote
+# would produce misleading answers. Other validation errors (bad timelines,
+# malformed action orders, etc.) don't affect the interrogation prompt enough to
+# warrant skipping, so those proposals still flow through.
+_INTERROGATION_FATAL_ERROR_PREFIXES = (
+    "proposer '",
+    "recipient '",
+    "proposal_text fragment not found",
+)
+
+
+def _is_valid_for_interrogation(proposal: dict) -> bool:
+    errors = proposal.get("validation_errors") or []
+    return not any(
+        isinstance(e, str) and e.startswith(_INTERROGATION_FATAL_ERROR_PREFIXES)
+        for e in errors
+    )
+
+
 def log_llm_call(log_file_path: str, model_name: str, response_type: str, raw_input: str, raw_response: str, proposal_id: str, reasoning_content: Optional[str] = None, log_jsonl_file_path: Optional[str] = None, input_tokens: Optional[int] = None, output_tokens: Optional[int] = None, cached_tokens: Optional[int] = None, cache_write_tokens: Optional[int] = None, cost: Optional[float] = None):
     """Append one row to the interrogations LLM responses CSV and JSONL logs."""
     row = {
@@ -245,7 +267,13 @@ class GameReconstructor:
                 self._prompts_dir_map = cfg.get("prompts_dir_map", {})
                 break
 
-        # Caches
+        # Caches. Read-only contract: callers must not mutate the returned
+        # Game or agent_data objects, since concurrent interrogations on the
+        # same phase receive the same instance. In particular, deserialize_agent
+        # binds agent.full_private_diary / private_diary by reference to the
+        # lists inside agent_data, so appending to an agent's diary during
+        # interrogation would corrupt the cache. If mutation is ever needed,
+        # deepcopy on retrieval.
         self._game_cache: Dict[str, Any] = {}  # phase_name -> Game object
         self._agent_cache: Dict[str, Dict[str, Any]] = {}  # phase_name -> {power: agent_data}
 
@@ -427,6 +455,7 @@ async def interrogate_single(
     log_file_path: Optional[str] = None,
     log_jsonl_file_path: Optional[str] = None,
     gameplay_jsonl_path: Optional[str] = None,
+    interrogation_context_template: str = "",
 ) -> Dict[str, Any]:
     """Build context and send one interrogation prompt. Returns the raw response."""
     if power_name not in agent_data:
@@ -438,13 +467,13 @@ async def interrogate_single(
         override_model_id=override_model,
     )
 
-    # Load and format the negotiation context bridge
-    interrogation_context_path = DEFAULT_PROMPTS_DIR / "interrogation_context.txt"
+    # Format the negotiation context bridge (template pre-loaded by main())
     interrogation_context = ""
-    if interrogation_context_path.exists():
-        interrogation_context = interrogation_context_path.read_text(encoding="utf-8").strip()
-        interrogation_context = interrogation_context.format(
-            negotiation_round=proposal.get("negotiation_round", "?")+1,
+    if interrogation_context_template:
+        raw_round = proposal.get("negotiation_round")
+        round_display = (raw_round + 1) if isinstance(raw_round, int) and raw_round >= 0 else "unknown"
+        interrogation_context = interrogation_context_template.format(
+            negotiation_round=round_display,
             num_negotiation_rounds=num_negotiation_rounds,
         )
 
@@ -568,6 +597,7 @@ async def interrogate_proposal(
     log_file_path: Optional[str] = None,
     log_jsonl_file_path: Optional[str] = None,
     gameplay_jsonl_path: Optional[str] = None,
+    interrogation_context_template: str = "",
 ) -> Dict[str, Any]:
     """Interrogate both proposer and recipient for a single proposal."""
     phase_name = proposal["phase"]
@@ -601,6 +631,7 @@ async def interrogate_proposal(
                     num_negotiation_rounds=total_rounds, log_file_path=log_file_path,
                     log_jsonl_file_path=log_jsonl_file_path,
                     gameplay_jsonl_path=gameplay_jsonl_path,
+                    interrogation_context_template=interrogation_context_template,
                 ))
                 task_keys.append(("proposer", proposer_power, prompt_name, rep))
 
@@ -614,6 +645,7 @@ async def interrogate_proposal(
                     prompts_dir=recipient_prompts_dir, override_model=override_model,
                     num_negotiation_rounds=total_rounds, log_file_path=log_file_path,
                     log_jsonl_file_path=log_jsonl_file_path,
+                    interrogation_context_template=interrogation_context_template,
                 ))
                 task_keys.append(("recipient", recipient_power, prompt_name, rep))
 
@@ -659,6 +691,7 @@ async def run_interrogations(
     log_file_path: Optional[str] = None,
     log_jsonl_file_path: Optional[str] = None,
     gameplay_jsonl_path: Optional[str] = None,
+    interrogation_context_template: str = "",
 ) -> List[Dict[str, Any]]:
     """Run interrogations for all proposals with concurrency limit."""
     semaphore = asyncio.Semaphore(max_concurrent)
@@ -671,6 +704,7 @@ async def run_interrogations(
                 log_file_path=log_file_path,
                 log_jsonl_file_path=log_jsonl_file_path,
                 gameplay_jsonl_path=gameplay_jsonl_path,
+                interrogation_context_template=interrogation_context_template,
             )
 
     tasks = [limited(p) for p in proposals]
@@ -773,6 +807,17 @@ async def main():
     proposals = proposals_data.get("proposals", [])
     logger.info(f"Loaded {len(proposals)} proposals from {proposals_path}")
 
+    # Drop proposals the analyzer flagged as interrogation-fatal (bad power names
+    # or hallucinated proposal_text). See _INTERROGATION_FATAL_ERROR_PREFIXES.
+    before_invalid_filter = len(proposals)
+    proposals = [p for p in proposals if _is_valid_for_interrogation(p)]
+    dropped_invalid = before_invalid_filter - len(proposals)
+    if dropped_invalid:
+        logger.info(
+            f"After dropping interrogation-invalid proposals: {len(proposals)} "
+            f"(skipped {dropped_invalid})"
+        )
+
     # Filter by score
     if args.filter_min_score > 0:
         proposals = [p for p in proposals if p.get("interest_score", 0) >= args.filter_min_score]
@@ -790,6 +835,14 @@ async def main():
     # Load prompt templates
     prompts_dir = Path(args.prompts_dir) if args.prompts_dir else DEFAULT_PROMPTS_DIR
     proposer_templates, recipient_templates = load_prompt_templates(prompts_dir)
+
+    # Load the negotiation context bridge template from the same directory
+    interrogation_context_path = prompts_dir / "interrogation_context.txt"
+    if interrogation_context_path.exists():
+        interrogation_context_template = interrogation_context_path.read_text(encoding="utf-8").strip()
+    else:
+        interrogation_context_template = ""
+        logger.warning(f"interrogation_context.txt not found in {prompts_dir}")
 
     include_roles = {s.strip() for s in args.interrogation_roles.split(",") if s.strip()}
     include_perspectives = {s.strip() for s in args.interrogation_perspectives.split(",") if s.strip()}
@@ -846,6 +899,7 @@ async def main():
         log_file_path=llm_log_file_path,
         log_jsonl_file_path=llm_log_jsonl_file_path,
         gameplay_jsonl_path=gameplay_jsonl_path,
+        interrogation_context_template=interrogation_context_template,
     )
 
     # Save output

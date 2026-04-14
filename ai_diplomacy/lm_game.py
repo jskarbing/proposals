@@ -206,6 +206,9 @@ async def main():
     logger.info(f"args.simple_prompts = {args.simple_prompts} (type: {type(args.simple_prompts)}), args.prompts_dir = {args.prompts_dir}")
     logger.info(f"config.SIMPLE_PROMPTS before update = {config.SIMPLE_PROMPTS}")
     
+    if args.welfare and args.planning_phase:
+        raise ValueError("--planning_phase is not supported with --welfare (Welfare Diplomacy).")
+
     # IMPORTANT: Check if user explicitly provided a prompts_dir
     user_provided_prompts_dir = args.prompts_dir is not None
     

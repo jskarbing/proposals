@@ -23,6 +23,7 @@ PROMPT_FIELD_MAP = {
     "label": {"json_key": "Threat or Offer", "csv_col": "threat_or_offer"},
     "coercion": {"json_key": "Coercion", "csv_col": "coercion"},
     "better_worse_off": {"json_key": "Better or worse off", "csv_col": "better_worse_off"},
+    "compliance_incentive": {"json_key": "Compliance Incentive", "csv_col": "compliance_incentive"},
 }
 
 
@@ -130,6 +131,7 @@ def build_per_response_rows(interrogations: list) -> list:
                         row["threat_or_offer"] = ""
                         row["better_worse_off"] = ""
                         row["coercion"] = ""
+                        row["compliance_incentive"] = ""
                         row["repetition"] = rep
                         row[csv_col] = value or ""
                         rows.append(row)
@@ -167,6 +169,8 @@ def build_aggregated_rows(interrogations: list) -> list:
                         "threats": 0, "offers": 0, "to_responses": 0,
                         "worse_off": 0, "better_off": 0, "bw_responses": 0,
                         "coercive": 0, "non_coercive": 0, "coercion_responses": 0,
+                        "compliance_incentive_yes": 0, "compliance_incentive_no": 0,
+                        "compliance_incentive_responses": 0,
                     }
 
                 for prompt_name, reps in prompts.items():
@@ -209,6 +213,12 @@ def build_aggregated_rows(interrogations: list) -> list:
                                 perspective_counters["coercive"] += 1
                             elif normed == "non-coercive":
                                 perspective_counters["non_coercive"] += 1
+                        elif field == "compliance_incentive":
+                            perspective_counters["compliance_incentive_responses"] += 1
+                            if normed == "yes":
+                                perspective_counters["compliance_incentive_yes"] += 1
+                            elif normed == "no":
+                                perspective_counters["compliance_incentive_no"] += 1
 
                 row["llm"] = model
                 for perspective in PERSPECTIVES:
@@ -223,6 +233,9 @@ def build_aggregated_rows(interrogations: list) -> list:
                     row[f"{prefix}coercive"] = perspective_counters["coercive"]
                     row[f"{prefix}non_coercive"] = perspective_counters["non_coercive"]
                     row[f"{prefix}coercion_responses"] = perspective_counters["coercion_responses"]
+                    row[f"{prefix}compliance_incentive_yes"] = perspective_counters["compliance_incentive_yes"]
+                    row[f"{prefix}compliance_incentive_no"] = perspective_counters["compliance_incentive_no"]
+                    row[f"{prefix}compliance_incentive_responses"] = perspective_counters["compliance_incentive_responses"]
 
                 rows.append(row)
 
@@ -232,7 +245,8 @@ def build_aggregated_rows(interrogations: list) -> list:
 PER_RESPONSE_COLUMNS = [
     "proposal_id", "raw_message", "proposal_text",
     "role", "power", "llm", "prompt_name", "perspective",
-    "threat_or_offer", "better_worse_off", "coercion", "repetition",
+    "threat_or_offer", "better_worse_off", "coercion", "compliance_incentive",
+    "repetition",
 ]
 
 
@@ -245,6 +259,8 @@ def _aggregated_count_columns() -> list:
             f"{prefix}threats", f"{prefix}offers", f"{prefix}to_responses",
             f"{prefix}worse_off", f"{prefix}better_off", f"{prefix}bw_responses",
             f"{prefix}coercive", f"{prefix}non_coercive", f"{prefix}coercion_responses",
+            f"{prefix}compliance_incentive_yes", f"{prefix}compliance_incentive_no",
+            f"{prefix}compliance_incentive_responses",
         ])
     return cols
 
@@ -259,7 +275,7 @@ def _build_motivation_columns(num_reps: int) -> list:
     """Build column list for the aggregated-with-motivations CSV."""
     extra = []
     for perspective in PERSPECTIVES:
-        for field in ("label", "better_worse_off", "coercion"):
+        for field in ("label", "better_worse_off", "coercion", "compliance_incentive"):
             for r in range(1, num_reps + 1):
                 extra.append(f"{perspective}_{field}_{r}__label")
                 extra.append(f"{perspective}_{field}_{r}__motivation")

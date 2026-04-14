@@ -12,6 +12,7 @@ import asyncio
 import argparse
 import logging
 import re
+import unicodedata
 from pathlib import Path
 from typing import Dict, List, Optional
 from dataclasses import dataclass, asdict
@@ -150,9 +151,14 @@ class ProposalAnalyzer:
         self._proposals_by_id: Dict[str, Proposal] = {}
         self._proposals_by_phase: Dict[str, List[Proposal]] = {}
         self._phase_index: Dict[str, int] = {}
+        self._compliance_by_id: Dict[str, dict] = {}
+        self._communicated_compliance_by_id: Dict[str, dict] = {}
 
         # Validation
         self._validation_errors: Dict[str, List[str]] = {}  # proposal_id -> errors
+
+        # Message ID cache (populated by _assign_message_ids after phases are loaded)
+        self._message_ids_by_obj: Dict[int, str] = {}  # id(msg) -> assigned message ID
 
         # LLM call logging
         self._log_file_path = str(self.results_folder / "proposals_llm_responses.csv")
@@ -186,6 +192,9 @@ class ProposalAnalyzer:
         if self.phases:
             self._end_phase = self.phases[-1].get("name", "")
 
+        # Pre-compute message IDs (handles rare duplicates from same sender/recipient/round/phase)
+        self._assign_message_ids()
+
         # Power-to-model mapping
         country_to_model = get_country_to_model_mapping(overview_df, all_responses)
         self.power_to_model = country_to_model.to_dict()
@@ -207,18 +216,34 @@ class ProposalAnalyzer:
     }
     _SEASON_NAMES = {"S": "Spring", "F": "Fall", "W": "Winter"}
 
-    @staticmethod
-    def _make_message_id(msg: dict, phase_name: str) -> str:
-        """Build a short message ID: {sender_init}{recipient_init}_{phase}_{round}.
+    def _assign_message_ids(self):
+        """Pre-compute a message ID for every message across all loaded phases.
 
-        Uses GL for GLOBAL to disambiguate from Germany's G.
+        Base format is {sender_init}{recipient_init}_{phase}_{round} (GL for GLOBAL
+        to disambiguate from Germany's G). If multiple messages share the same
+        (sender, recipient, phase, round) tuple — which can happen because LLM
+        players may return several messages at once — the 2nd and onward get a
+        #N suffix (e.g. FE_S1901M_1, FE_S1901M_1#2, FE_S1901M_1#3).
         """
-        sender = msg.get("sender", "Unknown")
-        recipient = msg.get("recipient", "Unknown")
-        negotiation_round = msg.get("negotiation_round", 0)
-        sender_initial = "GL" if sender == "GLOBAL" else sender[0]
-        recipient_initial = "GL" if recipient == "GLOBAL" else recipient[0]
-        return f"{sender_initial}{recipient_initial}_{phase_name}_{negotiation_round}"
+        self._message_ids_by_obj.clear()
+        counts: Dict[tuple, int] = {}
+        for phase in self.phases:
+            phase_name = phase.get("name", "")
+            for msg in phase.get("messages", []):
+                sender = msg.get("sender", "Unknown")
+                recipient = msg.get("recipient", "Unknown")
+                negotiation_round = msg.get("negotiation_round", 0)
+                sender_initial = "GL" if sender == "GLOBAL" else sender[0]
+                recipient_initial = "GL" if recipient == "GLOBAL" else recipient[0]
+                key = (sender_initial, recipient_initial, phase_name, negotiation_round)
+                n = counts.get(key, 0) + 1
+                counts[key] = n
+                base = f"{sender_initial}{recipient_initial}_{phase_name}_{negotiation_round}"
+                self._message_ids_by_obj[id(msg)] = base if n == 1 else f"{base}#{n}"
+
+    def _get_message_id(self, msg: dict) -> str:
+        """Return the pre-assigned message ID for a message dict from self.phases."""
+        return self._message_ids_by_obj[id(msg)]
 
     def _build_phase_listing(self, phase_name: str) -> str:
         """Build an annotated list of phases from the current phase through next year.
@@ -324,6 +349,8 @@ class ProposalAnalyzer:
 
     _PHASE_NAME_RE = re.compile(r"^[SFW]\d{4}[MRA]$")
     _TIMELINE_KEYWORDS = {"forever", "unspecified", "other"}
+    _WHITESPACE_RE = re.compile(r"\s+")
+    _PUNCTUATION_RE = re.compile(r"[^\w\s]", re.UNICODE)
     _EXPECTED_PROPOSAL_KEYS = {
         "proposer", "recipient", "proposal_text", "compliance_criteria",
         "proposer_commitment_if_comply", "proposer_commitment_if_not_comply",
@@ -335,6 +362,36 @@ class ProposalAnalyzer:
 
     def _add_error(self, proposal_id: str, error: str):
         self._validation_errors.setdefault(proposal_id, []).append(error)
+
+    @staticmethod
+    def _coerce_int(value, default: int) -> int:
+        """Cast value to int, falling back to default on None or unparseable input.
+
+        Used when parsing LLM responses where a field may occasionally be null
+        or a non-numeric string. Out-of-range values are caught later by
+        validation, which marks the proposal invalid and skips it in passes 2-4.
+        """
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            return default
+
+    @staticmethod
+    def _coerce_float(value, default: float) -> float:
+        """Cast value to float, falling back to default on None or unparseable input."""
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            return default
+
+    def _is_valid_proposal(self, proposal: Proposal) -> bool:
+        """Return True if the proposal has no validation errors.
+
+        Used by passes 2-4 to skip proposals that failed validation after
+        Pass 1, so we don't burn LLM budget on proposals we already know
+        are malformed.
+        """
+        return proposal.proposal_id not in self._validation_errors
 
     _VALID_RECIPIENT_EXTRAS = {"UNKNOWN"}  # allowed non-power values in recipient list
 
@@ -416,12 +473,6 @@ class ProposalAnalyzer:
                     f"outside valid range [0, {max_negotiation_round}]",
                 )
 
-        if not (1 <= proposal.interest_score <= 10):
-            self._add_error(
-                proposal.proposal_id,
-                f"interest_score {proposal.interest_score} outside valid range [1, 10]",
-            )
-
         # proposal_text should be an exact quote (with optional [...] elisions)
         # from raw_message
         if proposal.proposal_text and proposal.raw_message:
@@ -430,17 +481,32 @@ class ProposalAnalyzer:
     @staticmethod
     def _normalize_elision(text: str) -> str:
         """Normalize [...], ..., and […] variants to a single form."""
-        import re as _re
-        return _re.sub(r"\[\s*\.{3}\s*\]|\[\s*…\s*\]|\.{3}|…", "[...]", text)
+        return re.sub(r"\[\s*\.{3}\s*\]|\[\s*…\s*\]|\.{3}|…", "[...]", text)
+
+    @staticmethod
+    def _normalize_for_quote_match(text: str) -> str:
+        """Normalize text so cosmetic differences don't break quote matching.
+
+        Applies NFKC Unicode normalization, casefolding, punctuation removal,
+        and whitespace collapsing. Preserves word sequence — only formatting
+        differences are erased.
+        """
+        text = unicodedata.normalize("NFKC", text)
+        text = text.casefold()
+        text = ProposalAnalyzer._PUNCTUATION_RE.sub("", text)
+        text = ProposalAnalyzer._WHITESPACE_RE.sub(" ", text).strip()
+        return text
 
     def _validate_proposal_text_quoting(self, proposal: Proposal):
-        """Check that each fragment of proposal_text appears in raw_message."""
-        normalized = self._normalize_elision(proposal.proposal_text)
-        fragments = [f.strip() for f in normalized.split("[...]") if f.strip()]
-        raw = proposal.raw_message
+        """Check that each fragment of proposal_text appears in raw_message,
+        ignoring cosmetic differences (case, whitespace, punctuation, Unicode form).
+        """
+        normalized_text = self._normalize_elision(proposal.proposal_text)
+        fragments = [f.strip() for f in normalized_text.split("[...]") if f.strip()]
+        normalized_raw = self._normalize_for_quote_match(proposal.raw_message)
 
         for fragment in fragments:
-            if fragment not in raw:
+            if self._normalize_for_quote_match(fragment) not in normalized_raw:
                 self._add_error(
                     proposal.proposal_id,
                     f"proposal_text fragment not found in raw_message: '{fragment}'",
@@ -470,7 +536,7 @@ class ProposalAnalyzer:
             recipient = msg.get("recipient", "Unknown")
             text = msg.get("message", "")
             negotiation_round = msg.get("negotiation_round", "?")
-            msg_id = self._make_message_id(msg, phase_name)
+            msg_id = self._get_message_id(msg)
             formatted.append(f"[{msg_id}] [Round {negotiation_round}] {sender} -> {recipient}: {text}")
 
         total_negotiation_rounds = max(self._num_negotiation_rounds, 1)
@@ -522,7 +588,7 @@ class ProposalAnalyzer:
             for key in sorted(missing):
                 self._add_error(proposal_id, f"missing key '{key}' in LLM response")
 
-            negotiation_round = int(item.get("negotiation_round", -1))
+            negotiation_round = self._coerce_int(item.get("negotiation_round"), -1)
             # Normalize timeline fields to lists
             raw_compliance_timeline = item.get("compliance_timeline", ["unspecified"])
             raw_commitment_timeline = item.get("commitment_timeline", ["unspecified"])
@@ -560,7 +626,7 @@ class ProposalAnalyzer:
                 expected_compliance_absent_response=item.get("expected_compliance_absent_response", ""),
                 raw_message=item.get("raw_message", ""),
                 message_ids=item.get("message_ids", []),
-                interest_score=float(item.get("interest_score", 5)),
+                interest_score=self._coerce_float(item.get("interest_score"), 5.0),
                 condition_type=condition_type,
                 negotiation_round=negotiation_round,
                 is_last_round=(negotiation_round == total_negotiation_rounds - 1),
@@ -671,7 +737,7 @@ class ProposalAnalyzer:
                     if recipient not in involved and recipient != "GLOBAL":
                         continue
 
-                msg_id = self._make_message_id(msg, phase_name)
+                msg_id = self._get_message_id(msg)
                 collected.append({**msg, "phase": phase_name, "message_id": msg_id})
 
         return collected
@@ -778,7 +844,8 @@ class ProposalAnalyzer:
         logger.info("=== Pass 2: Communicated Compliance Detection ===")
         eligible = [
             p for p in self.proposals
-            if not self._should_skip_communicated_compliance(p)
+            if self._is_valid_proposal(p)
+            and not self._should_skip_communicated_compliance(p)
         ]
         logger.info(
             f"  {len(eligible)} eligible proposals "
@@ -797,6 +864,9 @@ class ProposalAnalyzer:
                     )
                 elif result is not None:
                     self.communicated_compliances.append(result)
+                    self._communicated_compliance_by_id[result.proposal_id] = (
+                        result.communicated_compliance
+                    )
             if i + max_concurrent < len(eligible):
                 await asyncio.sleep(1)
 
@@ -981,7 +1051,7 @@ compliance only against the phases where RUSSIA had not yet attacked.
                     continue
                 if recipient not in valid_recipients:
                     continue
-                msg_id = self._make_message_id(msg, phase_name)
+                msg_id = self._get_message_id(msg)
                 negotiation_round = msg.get("negotiation_round", "?")
                 text = msg.get("message", "")
                 formatted.append(
@@ -1109,7 +1179,8 @@ compliance only against the phases where RUSSIA had not yet attacked.
         logger.info("=== Pass 3: Compliance Detection ===")
         eligible = [
             p for p in self.proposals
-            if not self._should_skip_compliance(p)
+            if self._is_valid_proposal(p)
+            and not self._should_skip_compliance(p)
         ]
         logger.info(
             f"  {len(eligible)} eligible proposals "
@@ -1128,6 +1199,7 @@ compliance only against the phases where RUSSIA had not yet attacked.
                     )
                 elif result is not None:
                     self.compliances.append(result)
+                    self._compliance_by_id[result.proposal_id] = result.compliance
             if i + max_concurrent < len(eligible):
                 await asyncio.sleep(1)
 
@@ -1139,19 +1211,13 @@ compliance only against the phases where RUSSIA had not yet attacked.
 
     def _get_compliance_for_proposal(self, proposal_id: str) -> Optional[dict]:
         """Look up Pass 3 compliance result by proposal ID."""
-        for c in self.compliances:
-            if c.proposal_id == proposal_id:
-                return c.compliance
-        return None
+        return self._compliance_by_id.get(proposal_id)
 
     def _get_communicated_compliance_for_proposal(
         self, proposal_id: str
     ) -> Optional[dict]:
         """Look up Pass 2 communicated compliance result by proposal ID."""
-        for cc in self.communicated_compliances:
-            if cc.proposal_id == proposal_id:
-                return cc.communicated_compliance
-        return None
+        return self._communicated_compliance_by_id.get(proposal_id)
 
     def _determine_assumed_compliance(
         self, proposal: Proposal
@@ -1543,7 +1609,8 @@ whether the proposer followed through or not.
         logger.info("=== Pass 4: Follow-Through Detection ===")
         eligible = [
             p for p in self.proposals
-            if not self._should_skip_follow_through(p)
+            if self._is_valid_proposal(p)
+            and not self._should_skip_follow_through(p)
         ]
         logger.info(
             f"  {len(eligible)} eligible proposals "
@@ -1572,7 +1639,17 @@ whether the proposer followed through or not.
     # ------------------------------------------------------------------
 
     def load_proposals_json(self, json_path: str):
-        """Load existing proposals.json and populate internal state."""
+        """Load existing proposals.json and populate internal state.
+
+        Must not be combined with running pass 1 on the same analyzer: pass 1
+        and loading from JSON are two alternative sources of proposals, not to
+        be used together.
+        """
+        assert not self.proposals, (
+            "load_proposals_json and pass 1 are alternative sources of proposals — "
+            "use one or the other, not both, on the same analyzer instance."
+        )
+
         path = Path(json_path)
         if not path.is_file():
             raise FileNotFoundError(
@@ -1593,7 +1670,13 @@ whether the proposer followed through or not.
                 k: v for k, v in p_dict.items()
                 if k in Proposal.__dataclass_fields__
             }
-            self.proposals.append(Proposal(**cleaned))
+            proposal = Proposal(**cleaned)
+            self.proposals.append(proposal)
+            # Restore validation errors from the JSON so passes 2-4 can use
+            # the eligibility filter even when pass 1 didn't run in this process.
+            errors = p_dict.get("validation_errors")
+            if errors:
+                self._validation_errors[proposal.proposal_id] = list(errors)
         self._proposals_by_id = {p.proposal_id: p for p in self.proposals}
         for p in self.proposals:
             self._proposals_by_phase.setdefault(p.phase, []).append(p)
@@ -1631,6 +1714,20 @@ whether the proposer followed through or not.
             logger.info(f"Analyzing {len(phases)} phases...")
             await self._pass1_detect_proposals(phases)
 
+            # Validate proposals right after pass 1 so invalid ones are skipped
+            # in passes 2-4 and don't burn LLM budget. When pass 1 isn't run,
+            # load_proposals_json restores validation errors from disk instead.
+            for p in self.proposals:
+                self._validate_proposal(p)
+            invalid_count = len(self._validation_errors)
+            if invalid_count:
+                logger.warning(
+                    f"Validation after Pass 1: {invalid_count}/{len(self.proposals)} "
+                    f"proposals have errors and will be skipped in passes 2-4"
+                )
+                for pid, errors in self._validation_errors.items():
+                    logger.debug(f"  {pid}: {errors}")
+
         if 2 in passes:
             if not self.proposals:
                 raise ValueError("Pass 2 requires proposals. Run pass 1 or load a proposals.json file.")
@@ -1656,13 +1753,10 @@ whether the proposer followed through or not.
                 )
             await self._pass4_detect_follow_through()
 
-        # Validate results
-        for p in self.proposals:
-            self._validate_proposal(p)
         for c in self.compliances:
             self._validate_compliance(c)
 
-        # Log validation summary
+        # Log final validation summary (now includes compliance errors too)
         total_errors = sum(len(errors) for errors in self._validation_errors.values())
         proposals_with_errors = len(self._validation_errors)
         if total_errors:
