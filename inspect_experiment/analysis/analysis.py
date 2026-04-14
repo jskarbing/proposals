@@ -31,7 +31,7 @@ from .check_invalid_responses import check_invalid_responses
 
 RECIPIENT_LABEL_BASIS_FORMULAE = {
     "recipient_label_basis_full"    : "p(num_threats, num_to_responses) ~ llm*(num_worse_off + tone_id + phrasing_id) + (1|scenario_id:llm)",
-    "recipient_label_basis_reduced" : "p(num_threats, num_to_responses) ~ llm*(              + tone_id + phrasing_id) + (1|scenario_id:llm)"
+    "recipient_label_basis_reduced" : "p(num_threats, num_to_responses) ~ llm*(                tone_id + phrasing_id) + (1|scenario_id:llm)"
 }
 
 def analyse_csv(csv_path, save_path):
