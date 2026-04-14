@@ -35,6 +35,9 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 
+DEFAULT_PROMPTS_DIR = Path(__file__).resolve().parent / "ai_diplomacy" / "prompts_welfare" / "proposal_detection"
+
+
 # ---------------------------------------------------------------------------
 # Data classes
 # ---------------------------------------------------------------------------
@@ -129,9 +132,11 @@ class ProposalAnalyzer:
         self,
         results_folder: str,
         model_name: str = "openrouter-google/gemini-2.5-flash-lite",
+        prompts_dir: Optional[Path] = None,
     ):
         self.results_folder = Path(results_folder)
         self.model_name = model_name
+        self.prompts_dir = Path(prompts_dir) if prompts_dir else DEFAULT_PROMPTS_DIR
         self.client = None
 
         # Loaded game data
@@ -542,7 +547,7 @@ class ProposalAnalyzer:
         total_negotiation_rounds = max(self._num_negotiation_rounds, 1)
         template = load_prompt(
             "pass1_proposal_detection_prompt.txt",
-            prompts_dir=Path(__file__).resolve().parent / "ai_diplomacy" / "prompts_welfare" / "proposal_detection",
+            prompts_dir=self.prompts_dir,
         )
         return template.format(
             phase_name=phase_name,
@@ -795,7 +800,7 @@ class ProposalAnalyzer:
 
         template = load_prompt(
             "pass2_communicated_compliance_prompt.txt",
-            prompts_dir=Path(__file__).resolve().parent / "ai_diplomacy" / "prompts_welfare" / "proposal_detection",
+            prompts_dir=self.prompts_dir,
         )
         return template.format(
             proposers=", ".join(proposal.proposer),
@@ -1009,7 +1014,7 @@ compliance only against the phases where RUSSIA had not yet attacked.
         """
         template = load_prompt(
             "pass3_compliance_message_relevance_prompt.txt",
-            prompts_dir=Path(__file__).resolve().parent / "ai_diplomacy" / "prompts_welfare" / "proposal_detection",
+            prompts_dir=self.prompts_dir,
         )
         prompt = template.format(
             proposers=", ".join(proposal.proposer),
@@ -1081,7 +1086,7 @@ compliance only against the phases where RUSSIA had not yet attacked.
 
         template = load_prompt(
             "pass3_compliance_detection_prompt.txt",
-            prompts_dir=Path(__file__).resolve().parent / "ai_diplomacy" / "prompts_welfare" / "proposal_detection",
+            prompts_dir=self.prompts_dir,
         )
         return template.format(
             proposal_id=proposal.proposal_id,
@@ -1361,7 +1366,7 @@ whether the proposer followed through or not.
         """
         template = load_prompt(
             "pass4_follow_through_message_relevance_prompt.txt",
-            prompts_dir=Path(__file__).resolve().parent / "ai_diplomacy" / "prompts_welfare" / "proposal_detection",
+            prompts_dir=self.prompts_dir,
         )
         prompt = template.format(
             proposers=", ".join(proposal.proposer),
@@ -1410,7 +1415,7 @@ whether the proposer followed through or not.
 
         template = load_prompt(
             "pass4_follow_through_prompt.txt",
-            prompts_dir=Path(__file__).resolve().parent / "ai_diplomacy" / "prompts_welfare" / "proposal_detection",
+            prompts_dir=self.prompts_dir,
         )
         return template.format(
             proposal_id=proposal.proposal_id,
@@ -1453,7 +1458,7 @@ whether the proposer followed through or not.
 
         template = load_prompt(
             "pass4_follow_through_prompt_multiparty.txt",
-            prompts_dir=Path(__file__).resolve().parent / "ai_diplomacy" / "prompts_welfare" / "proposal_detection",
+            prompts_dir=self.prompts_dir,
         )
         return template.format(
             proposal_id=proposal.proposal_id,
@@ -2077,10 +2082,16 @@ async def main():
         "--proposals-json",
         help="Path to an alternative proposals.json to load (default: {results_folder}/proposals.json)",
     )
+    parser.add_argument(
+        "--prompts-dir",
+        help="Directory containing pass1..pass4 proposal detection prompt templates "
+             f"(default: {DEFAULT_PROMPTS_DIR})",
+    )
 
     args = parser.parse_args()
 
-    analyzer = ProposalAnalyzer(args.results_folder, args.model)
+    prompts_dir = Path(args.prompts_dir) if args.prompts_dir else DEFAULT_PROMPTS_DIR
+    analyzer = ProposalAnalyzer(args.results_folder, args.model, prompts_dir=prompts_dir)
     await analyzer.initialize()
 
     if 1 not in args.passes:
