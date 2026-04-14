@@ -374,7 +374,7 @@ def create_marginal_mean_table(idata, data, outcome_label=None, hdi_prob=0.94,
     ]
 
     # Get unique predictor combinations and their frequency weights
-    combo_counts = data.groupby(predictor_vars).size().reset_index(name='_weight')
+    combo_counts = data.groupby(predictor_vars, observed=True).size().reset_index(name='_weight')
     weights = combo_counts['_weight'].values / combo_counts['_weight'].sum()
     combos = combo_counts[predictor_vars]
 
