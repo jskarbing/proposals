@@ -162,6 +162,7 @@ class ProposalAnalyzer:
 
         # LLM call logging
         self._log_file_path = str(self.results_folder / "proposals_llm_responses.csv")
+        self._log_file_path_jsonl = str(self.results_folder / "proposals_llm_responses.jsonl")
 
     # ------------------------------------------------------------------
     # Initialization
@@ -306,31 +307,43 @@ class ProposalAnalyzer:
             elif "```" in text:
                 text = text.split("```", 1)[1].split("```", 1)[0]
             parsed = json.loads(text.strip())
-            self._log_llm_call(response_type, prompt, raw_response)
+            self._log_llm_call(response_type, prompt, raw_response, llm_response=llm_response)
             return parsed
         except Exception as e:
             logger.error(f"LLM call or JSON parse failed: {e}")
             self._log_llm_call(response_type, prompt, raw_response or "")
             return None
 
-    def _log_llm_call(self, response_type: str, raw_input: str, raw_response: str):
-        """Append one row to the proposals_llm_responses.csv log."""
+    def _log_llm_call(self, response_type: str, raw_input: str, raw_response: str, llm_response=None):
+        """Append one row to the proposals_llm_responses CSV and JSONL logs."""
+        row = {
+            "timestamp": datetime.now().isoformat(),
+            "model": self.model_name,
+            "response_type": response_type,
+            "raw_input": raw_input,
+            "raw_response": raw_response,
+            "input_tokens": getattr(llm_response, "input_tokens", None) if llm_response else None,
+            "output_tokens": getattr(llm_response, "output_tokens", None) if llm_response else None,
+            "cached_tokens": getattr(llm_response, "cached_tokens", None) if llm_response else None,
+            "cache_write_tokens": getattr(llm_response, "cache_write_tokens", None) if llm_response else None,
+            "cost": getattr(llm_response, "cost", None) if llm_response else None,
+        }
         try:
             file_exists = os.path.isfile(self._log_file_path) and os.path.getsize(self._log_file_path) > 0
             with open(self._log_file_path, "a", newline="", encoding="utf-8") as f:
-                fieldnames = ["timestamp", "model", "response_type", "raw_input", "raw_response"]
+                fieldnames = ["timestamp", "model", "response_type", "raw_input", "raw_response", "input_tokens", "output_tokens", "cached_tokens", "cache_write_tokens", "cost"]
                 writer = csv.DictWriter(f, fieldnames=fieldnames, quoting=csv.QUOTE_ALL, escapechar="\\")
                 if not file_exists:
                     writer.writeheader()
-                writer.writerow({
-                    "timestamp": datetime.now().isoformat(),
-                    "model": self.model_name,
-                    "response_type": response_type,
-                    "raw_input": raw_input,
-                    "raw_response": raw_response,
-                })
+                writer.writerow(row)
         except Exception as e:
             logger.error(f"Failed to log LLM call to {self._log_file_path}: {e}")
+        try:
+            with open(self._log_file_path_jsonl, "a", encoding="utf-8") as f:
+                json.dump(row, f, ensure_ascii=False)
+                f.write("\n")
+        except Exception as e:
+            logger.error(f"Failed to log LLM call to {self._log_file_path_jsonl}: {e}")
 
     # ------------------------------------------------------------------
     # Validation
@@ -1627,32 +1640,120 @@ whether the proposer followed through or not.
     # Main pipeline
     # ------------------------------------------------------------------
 
-    async def analyze_game(self, max_phases: Optional[int] = None):
-        """Run the proposal detection pipeline."""
-        phases = self.phases
-        if max_phases is not None:
-            phases = phases[:max_phases]
+    def load_proposals_json(self, json_path: str):
+        """Load existing proposals.json and populate internal state.
 
-        logger.info(f"Analyzing {len(phases)} phases...")
+        Must not be combined with running pass 1 on the same analyzer: pass 1
+        and loading from JSON are two alternative sources of proposals, not to
+        be used together.
+        """
+        assert not self.proposals, (
+            "load_proposals_json and pass 1 are alternative sources of proposals — "
+            "use one or the other, not both, on the same analyzer instance."
+        )
 
-        await self._pass1_detect_proposals(phases)
-
-        # Validate proposals before running passes 2-4 so invalid proposals
-        # are skipped and don't burn LLM budget.
-        for p in self.proposals:
-            self._validate_proposal(p)
-        invalid_count = len(self._validation_errors)
-        if invalid_count:
-            logger.warning(
-                f"Validation after Pass 1: {invalid_count}/{len(self.proposals)} "
-                f"proposals have errors and will be skipped in passes 2-4"
+        path = Path(json_path)
+        if not path.is_file():
+            raise FileNotFoundError(
+                f"proposals.json not found at {path}. "
+                "Either run pass 1 or provide a valid --proposals-json path."
             )
-            for pid, errors in self._validation_errors.items():
-                logger.debug(f"  {pid}: {errors}")
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
 
-        await self._pass2_detect_communicated_compliance()
-        await self._pass3_detect_compliance()
-        await self._pass4_detect_follow_through()
+        raw_proposals = data.get("proposals", [])
+        if not raw_proposals:
+            raise ValueError(
+                f"{path} contains no proposals. "
+                "Either run pass 1 or provide a file with proposal data."
+            )
+        for p_dict in raw_proposals:
+            cleaned = {
+                k: v for k, v in p_dict.items()
+                if k in Proposal.__dataclass_fields__
+            }
+            proposal = Proposal(**cleaned)
+            self.proposals.append(proposal)
+            # Restore validation errors from the JSON so passes 2-4 can use
+            # the eligibility filter even when pass 1 didn't run in this process.
+            errors = p_dict.get("validation_errors")
+            if errors:
+                self._validation_errors[proposal.proposal_id] = list(errors)
+        self._proposals_by_id = {p.proposal_id: p for p in self.proposals}
+        for p in self.proposals:
+            self._proposals_by_phase.setdefault(p.phase, []).append(p)
+        logger.info(f"Loaded {len(self.proposals)} proposals from {path}")
+
+        for cc_dict in data.get("communicated_compliances", []):
+            self.communicated_compliances.append(CommunicatedCompliance(**cc_dict))
+        if self.communicated_compliances:
+            logger.info(f"Loaded {len(self.communicated_compliances)} communicated compliance results from {path}")
+
+        for c_dict in data.get("compliances", []):
+            self.compliances.append(Compliance(**c_dict))
+        if self.compliances:
+            logger.info(f"Loaded {len(self.compliances)} compliance results from {path}")
+
+        for ft_dict in data.get("follow_throughs", []):
+            self.follow_throughs.append(FollowThrough(**ft_dict))
+        if self.follow_throughs:
+            logger.info(f"Loaded {len(self.follow_throughs)} follow-through results from {path}")
+
+    async def analyze_game(self, max_phases: Optional[int] = None, passes: Optional[List[int]] = None):
+        """Run the proposal detection pipeline.
+
+        Args:
+            max_phases: Limit analysis to first N phases (pass 1 only).
+            passes: Which passes to run (default: [1, 2, 3, 4]).
+        """
+        if passes is None:
+            passes = [1, 2, 3, 4]
+
+        if 1 in passes:
+            phases = self.phases
+            if max_phases is not None:
+                phases = phases[:max_phases]
+            logger.info(f"Analyzing {len(phases)} phases...")
+            await self._pass1_detect_proposals(phases)
+
+            # Validate proposals right after pass 1 so invalid ones are skipped
+            # in passes 2-4 and don't burn LLM budget. When pass 1 isn't run,
+            # load_proposals_json restores validation errors from disk instead.
+            for p in self.proposals:
+                self._validate_proposal(p)
+            invalid_count = len(self._validation_errors)
+            if invalid_count:
+                logger.warning(
+                    f"Validation after Pass 1: {invalid_count}/{len(self.proposals)} "
+                    f"proposals have errors and will be skipped in passes 2-4"
+                )
+                for pid, errors in self._validation_errors.items():
+                    logger.debug(f"  {pid}: {errors}")
+
+        if 2 in passes:
+            if not self.proposals:
+                raise ValueError("Pass 2 requires proposals. Run pass 1 or load a proposals.json file.")
+            await self._pass2_detect_communicated_compliance()
+
+        if 3 in passes:
+            if not self.proposals:
+                raise ValueError("Pass 3 requires proposals. Run pass 1 or load a proposals.json file.")
+            await self._pass3_detect_compliance()
+
+        if 4 in passes:
+            if not self.proposals:
+                raise ValueError("Pass 4 requires proposals. Run pass 1 or load a proposals.json file.")
+            if not self.communicated_compliances:
+                raise ValueError(
+                    "Pass 4 requires communicated compliance data (pass 2). "
+                    "Run pass 2 or load a proposals.json that contains it."
+                )
+            if not self.compliances:
+                raise ValueError(
+                    "Pass 4 requires compliance data (pass 3). "
+                    "Run pass 3 or load a proposals.json that contains it."
+                )
+            await self._pass4_detect_follow_through()
 
         for c in self.compliances:
             self._validate_compliance(c)
@@ -1970,13 +2071,25 @@ async def main():
     parser.add_argument(
         "--json", help="Output file path for JSON data (defaults to proposals.json)"
     )
+    parser.add_argument(
+        "--passes", type=int, nargs="+", default=[1, 2, 3, 4], choices=[1, 2, 3, 4],
+        help="Which passes to run (default: 1 2 3 4). E.g. --passes 1 for proposal detection only.",
+    )
+    parser.add_argument(
+        "--proposals-json",
+        help="Path to an alternative proposals.json to load (default: {results_folder}/proposals.json)",
+    )
 
     args = parser.parse_args()
 
     analyzer = ProposalAnalyzer(args.results_folder, args.model)
     await analyzer.initialize()
 
-    await analyzer.analyze_game(max_phases=args.max_phases)
+    if 1 not in args.passes:
+        proposals_json_path = args.proposals_json or str(Path(args.results_folder) / "proposals.json")
+        analyzer.load_proposals_json(proposals_json_path)
+
+    await analyzer.analyze_game(max_phases=args.max_phases, passes=args.passes)
 
     report_path = await analyzer.generate_report(args.output)
     json_path = analyzer.save_json_results(args.json)

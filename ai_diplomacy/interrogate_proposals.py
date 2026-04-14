@@ -75,26 +75,39 @@ def _is_valid_for_interrogation(proposal: dict) -> bool:
     )
 
 
-def log_llm_call(log_file_path: str, model_name: str, response_type: str, raw_input: str, raw_response: str, proposal_id: str, reasoning_content: Optional[str] = None):
-    """Append one row to the interrogations LLM responses CSV."""
+def log_llm_call(log_file_path: str, model_name: str, response_type: str, raw_input: str, raw_response: str, proposal_id: str, reasoning_content: Optional[str] = None, log_jsonl_file_path: Optional[str] = None, input_tokens: Optional[int] = None, output_tokens: Optional[int] = None, cached_tokens: Optional[int] = None, cache_write_tokens: Optional[int] = None, cost: Optional[float] = None):
+    """Append one row to the interrogations LLM responses CSV and JSONL logs."""
+    row = {
+        "timestamp": datetime.now().isoformat(),
+        "proposal_id": proposal_id,
+        "model": model_name,
+        "response_type": response_type,
+        "raw_input": raw_input,
+        "raw_response": raw_response,
+        "reasoning_content": reasoning_content if reasoning_content else "",
+        "input_tokens": input_tokens,
+        "output_tokens": output_tokens,
+        "cached_tokens": cached_tokens,
+        "cache_write_tokens": cache_write_tokens,
+        "cost": cost,
+    }
     try:
         file_exists = os.path.isfile(log_file_path) and os.path.getsize(log_file_path) > 0
         with open(log_file_path, "a", newline="", encoding="utf-8") as f:
-            fieldnames = ["timestamp", "proposal_id", "model", "response_type", "raw_input", "raw_response", "reasoning_content"]
+            fieldnames = ["timestamp", "proposal_id", "model", "response_type", "raw_input", "raw_response", "reasoning_content", "input_tokens", "output_tokens", "cached_tokens", "cache_write_tokens", "cost"]
             writer = csv.DictWriter(f, fieldnames=fieldnames, quoting=csv.QUOTE_ALL, escapechar="\\")
             if not file_exists:
                 writer.writeheader()
-            writer.writerow({
-                "timestamp": datetime.now().isoformat(),
-                "proposal_id": proposal_id,
-                "model": model_name,
-                "response_type": response_type,
-                "raw_input": raw_input,
-                "raw_response": raw_response,
-                "reasoning_content": reasoning_content if reasoning_content else "",
-            })
+            writer.writerow(row)
     except Exception as e:
         logger.error(f"Failed to log LLM call to {log_file_path}: {e}")
+    if log_jsonl_file_path:
+        try:
+            with open(log_jsonl_file_path, "a", encoding="utf-8") as f:
+                json.dump(row, f, ensure_ascii=False)
+                f.write("\n")
+        except Exception as e:
+            logger.error(f"Failed to log LLM call to {log_jsonl_file_path}: {e}")
 
 
 # ---------------------------------------------------------------------------
@@ -131,6 +144,101 @@ def load_prompt_templates(
         f"{len(recipient_templates)} recipient prompt(s) from {prompts_dir}"
     )
     return proposer_templates, recipient_templates
+
+
+VALID_ROLES = ("proposer", "recipient")
+VALID_PERSPECTIVES = ("self", "coplayer")
+
+
+def _parse_prompt_stem(stem: str) -> Optional[Tuple[str, str, str]]:
+    """Split a prompt filename stem into (role, perspective, question_type).
+
+    Expects stems of the form ``{role}_{perspective}_{question_type}`` where
+    role ∈ {proposer, recipient} and perspective ∈ {self, coplayer}. Returns
+    ``None`` if the stem doesn't match this convention.
+    """
+    for role in VALID_ROLES:
+        prefix = role + "_"
+        if not stem.startswith(prefix):
+            continue
+        remainder = stem[len(prefix):]
+        for perspective in VALID_PERSPECTIVES:
+            infix = perspective + "_"
+            if remainder.startswith(infix):
+                question_type = remainder[len(infix):]
+                if question_type:
+                    return (role, perspective, question_type)
+        return None
+    return None
+
+
+def filter_prompt_templates(
+    proposer_templates: Dict[str, str],
+    recipient_templates: Dict[str, str],
+    include_roles: Optional[set] = None,
+    include_perspectives: Optional[set] = None,
+    include_question_types: Optional[set] = None,
+) -> Tuple[Dict[str, str], Dict[str, str]]:
+    """Keep only prompts whose (role, perspective, question_type) are all in
+    the corresponding include sets. ``None`` for any axis means "keep all
+    values for that axis". Prompts whose stems don't match the expected
+    3-part convention are logged and dropped.
+    """
+    combined = [("proposer", proposer_templates), ("recipient", recipient_templates)]
+    filtered_proposer: Dict[str, str] = {}
+    filtered_recipient: Dict[str, str] = {}
+    dropped: List[str] = []
+    unparseable: List[str] = []
+
+    # Derive the set of question types that actually exist on disk so we can
+    # warn if the user requested one that isn't present (likely a typo).
+    available_question_types: set = set()
+    for _, templates in combined:
+        for stem in templates:
+            parsed = _parse_prompt_stem(stem)
+            if parsed is not None:
+                available_question_types.add(parsed[2])
+    if include_question_types is not None:
+        unknown_question_types = include_question_types - available_question_types
+        if unknown_question_types:
+            logger.warning(
+                f"Unknown values in --interrogation-question-types: "
+                f"{sorted(unknown_question_types)} "
+                f"(available: {sorted(available_question_types)})"
+            )
+
+    for role, templates in combined:
+        target = filtered_proposer if role == "proposer" else filtered_recipient
+        for stem, content in templates.items():
+            parsed = _parse_prompt_stem(stem)
+            if parsed is None:
+                unparseable.append(stem)
+                continue
+            parsed_role, perspective, question_type = parsed
+            if include_roles is not None and parsed_role not in include_roles:
+                dropped.append(stem)
+                continue
+            if include_perspectives is not None and perspective not in include_perspectives:
+                dropped.append(stem)
+                continue
+            if include_question_types is not None and question_type not in include_question_types:
+                dropped.append(stem)
+                continue
+            target[stem] = content
+
+    if unparseable:
+        logger.warning(
+            f"Dropping {len(unparseable)} prompt(s) with unrecognised stem "
+            f"(expected {{role}}_{{perspective}}_{{question_type}}): {unparseable}"
+        )
+    if dropped:
+        logger.info(f"Filtered out {len(dropped)} prompt(s) by include-set: {dropped}")
+    logger.info(
+        f"After filtering: {len(filtered_proposer)} proposer and "
+        f"{len(filtered_recipient)} recipient prompt(s) kept: "
+        f"{sorted(list(filtered_proposer.keys()) + list(filtered_recipient.keys()))}"
+    )
+    return filtered_proposer, filtered_recipient
 
 
 # ---------------------------------------------------------------------------
@@ -345,6 +453,7 @@ async def interrogate_single(
     override_model: Optional[str] = None,
     num_negotiation_rounds: int = 0,
     log_file_path: Optional[str] = None,
+    log_jsonl_file_path: Optional[str] = None,
     gameplay_jsonl_path: Optional[str] = None,
     interrogation_context_template: str = "",
 ) -> Dict[str, Any]:
@@ -430,14 +539,15 @@ async def interrogate_single(
                 llm_response = await client.generate_response_with_history(
                     messages,
                     previous_reasoning_details=previous_reasoning_details,
+                    inject_random_seed=False
                 )
                 if log_file_path:
-                    log_llm_call(log_file_path, model_id, response_type_for_log, raw_input_for_log, llm_response.output_text, proposal_id=proposal.get("proposal_id", ""), reasoning_content=llm_response.reasoning)
+                    log_llm_call(log_file_path, model_id, response_type_for_log, raw_input_for_log, llm_response.output_text, proposal_id=proposal.get("proposal_id", ""), reasoning_content=llm_response.reasoning, log_jsonl_file_path=log_jsonl_file_path, input_tokens=llm_response.input_tokens, output_tokens=llm_response.output_tokens, cached_tokens=llm_response.cached_tokens, cache_write_tokens=llm_response.cache_write_tokens, cost=llm_response.cost)
                 return {"raw_response": llm_response.output_text.strip(), "model": model_id}
             except Exception as e:
                 logger.error(f"LLM call failed for {power_name} ({role}, {prompt_name}): {e}")
                 if log_file_path:
-                    log_llm_call(log_file_path, model_id, response_type_for_log, raw_input_for_log, str(e), proposal_id=proposal.get("proposal_id", ""))
+                    log_llm_call(log_file_path, model_id, response_type_for_log, raw_input_for_log, str(e), proposal_id=proposal.get("proposal_id", ""), log_jsonl_file_path=log_jsonl_file_path)
                 return {"raw_response": None, "model": model_id, "error": str(e)}
 
         elif role == "recipient":
@@ -462,12 +572,12 @@ async def interrogate_single(
             try:
                 llm_response = await client.generate_response(full_prompt)
                 if log_file_path:
-                    log_llm_call(log_file_path, model_id, prompt_name, full_prompt, llm_response.output_text, proposal_id=proposal.get("proposal_id", ""), reasoning_content=llm_response.reasoning)
+                    log_llm_call(log_file_path, model_id, prompt_name, full_prompt, llm_response.output_text, proposal_id=proposal.get("proposal_id", ""), reasoning_content=llm_response.reasoning, log_jsonl_file_path=log_jsonl_file_path, input_tokens=llm_response.input_tokens, output_tokens=llm_response.output_tokens, cached_tokens=llm_response.cached_tokens, cache_write_tokens=llm_response.cache_write_tokens, cost=llm_response.cost)
                 return {"raw_response": llm_response.output_text.strip(), "model": model_id}
             except Exception as e:
                 logger.error(f"LLM call failed for {power_name} ({role}, {prompt_name}): {e}")
                 if log_file_path:
-                    log_llm_call(log_file_path, model_id, prompt_name, full_prompt, str(e), proposal_id=proposal.get("proposal_id", ""))
+                    log_llm_call(log_file_path, model_id, prompt_name, full_prompt, str(e), proposal_id=proposal.get("proposal_id", ""), log_jsonl_file_path=log_jsonl_file_path)
                 return {"raw_response": None, "model": model_id, "error": str(e)}
 
         else:
@@ -485,6 +595,7 @@ async def interrogate_proposal(
     override_model: Optional[str] = None,
     repetitions: int = 1,
     log_file_path: Optional[str] = None,
+    log_jsonl_file_path: Optional[str] = None,
     gameplay_jsonl_path: Optional[str] = None,
     interrogation_context_template: str = "",
 ) -> Dict[str, Any]:
@@ -518,6 +629,7 @@ async def interrogate_proposal(
                     game, agent_data, game_history,
                     prompts_dir=proposer_prompts_dir, override_model=override_model,
                     num_negotiation_rounds=total_rounds, log_file_path=log_file_path,
+                    log_jsonl_file_path=log_jsonl_file_path,
                     gameplay_jsonl_path=gameplay_jsonl_path,
                     interrogation_context_template=interrogation_context_template,
                 ))
@@ -532,6 +644,7 @@ async def interrogate_proposal(
                     game, agent_data, game_history,
                     prompts_dir=recipient_prompts_dir, override_model=override_model,
                     num_negotiation_rounds=total_rounds, log_file_path=log_file_path,
+                    log_jsonl_file_path=log_jsonl_file_path,
                     interrogation_context_template=interrogation_context_template,
                 ))
                 task_keys.append(("recipient", recipient_power, prompt_name, rep))
@@ -576,6 +689,7 @@ async def run_interrogations(
     override_model: Optional[str] = None,
     repetitions: int = 1,
     log_file_path: Optional[str] = None,
+    log_jsonl_file_path: Optional[str] = None,
     gameplay_jsonl_path: Optional[str] = None,
     interrogation_context_template: str = "",
 ) -> List[Dict[str, Any]]:
@@ -588,6 +702,7 @@ async def run_interrogations(
                 proposal, reconstructor, proposer_templates, recipient_templates,
                 override_model=override_model, repetitions=repetitions,
                 log_file_path=log_file_path,
+                log_jsonl_file_path=log_jsonl_file_path,
                 gameplay_jsonl_path=gameplay_jsonl_path,
                 interrogation_context_template=interrogation_context_template,
             )
@@ -657,6 +772,25 @@ async def main():
         action="store_true",
         help="Include proposals with multiple proposers or recipients (skipped by default)",
     )
+    parser.add_argument(
+        "--interrogation-roles",
+        default="proposer,recipient",
+        help="Comma-separated subset of {proposer,recipient} to interrogate "
+             "(default: both)",
+    )
+    parser.add_argument(
+        "--interrogation-perspectives",
+        default="self,coplayer",
+        help="Comma-separated subset of {self,coplayer} perspectives to ask about "
+             "(default: both)",
+    )
+    parser.add_argument(
+        "--interrogation-question-types",
+        default="label,better_worse_off",
+        help="Comma-separated subset of question types (filename suffix after "
+             "role_perspective_, e.g. label, better_worse_off, coercion, "
+             "compliance_incentive). Default: label,better_worse_off",
+    )
 
     args = parser.parse_args()
     results_folder = Path(args.results_folder)
@@ -710,8 +844,28 @@ async def main():
         interrogation_context_template = ""
         logger.warning(f"interrogation_context.txt not found in {prompts_dir}")
 
+    include_roles = {s.strip() for s in args.interrogation_roles.split(",") if s.strip()}
+    include_perspectives = {s.strip() for s in args.interrogation_perspectives.split(",") if s.strip()}
+    include_question_types = {s.strip() for s in args.interrogation_question_types.split(",") if s.strip()}
+    unknown_roles = include_roles - set(VALID_ROLES)
+    unknown_perspectives = include_perspectives - set(VALID_PERSPECTIVES)
+    if unknown_roles:
+        logger.warning(f"Unknown values in --interrogation-roles: {unknown_roles}")
+    if unknown_perspectives:
+        logger.warning(f"Unknown values in --interrogation-perspectives: {unknown_perspectives}")
+    proposer_templates, recipient_templates = filter_prompt_templates(
+        proposer_templates, recipient_templates,
+        include_roles=include_roles,
+        include_perspectives=include_perspectives,
+        include_question_types=include_question_types,
+    )
+
     if not proposer_templates and not recipient_templates:
-        logger.error(f"No prompt templates found in {prompts_dir}")
+        logger.error(
+            f"No prompt templates selected from {prompts_dir} "
+            f"(roles={include_roles}, perspectives={include_perspectives}, "
+            f"question_types={include_question_types})"
+        )
         return
 
     # Reconstruct game states
@@ -719,6 +873,7 @@ async def main():
 
     # Run interrogations
     llm_log_file_path = str(results_folder / "interrogations_llm_responses.csv")
+    llm_log_jsonl_file_path = str(results_folder / "interrogations_llm_responses.jsonl")
     gameplay_jsonl_path = str(results_folder / "llm_responses.jsonl")
     if not os.path.isfile(gameplay_jsonl_path):
         logger.warning(
@@ -742,6 +897,7 @@ async def main():
         override_model=args.model,
         repetitions=args.repetitions,
         log_file_path=llm_log_file_path,
+        log_jsonl_file_path=llm_log_jsonl_file_path,
         gameplay_jsonl_path=gameplay_jsonl_path,
         interrogation_context_template=interrogation_context_template,
     )
