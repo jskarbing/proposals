@@ -96,7 +96,6 @@ class BaseModelClient:
         game_history_obj = conversation_text
 
         prompt = construct_order_generation_prompt(
-            system_prompt=self.system_prompt,
             game=game,
             board_state=board_state,
             power_name=power_name,
