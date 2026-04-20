@@ -3,7 +3,7 @@ import logging
 import os
 import json
 import asyncio
-from typing import Dict, Tuple, Optional, Any
+from typing import Dict, List, Tuple, Optional, Any
 from argparse import Namespace
 from pathlib import Path
 import re
@@ -386,13 +386,23 @@ async def initialize_new_game(
     initialization_results = await asyncio.gather(*initialization_tasks, return_exceptions=True)
 
     initialized_powers = list(agents.keys())
+    state_init_failures: List[str] = []
     for i, result in enumerate(initialization_results):
         if i < len(initialized_powers):
             power_name = initialized_powers[i]
             if isinstance(result, Exception):
                 logger.error(f"Failed to initialize agent state for {power_name}: {result}", exc_info=result)
+                state_init_failures.append(power_name)
             else:
                 logger.info(f"Successfully initialized agent state for {power_name}.")
+
+    missing_client = set(game.power_model_map) - set(agents.keys())
+    if missing_client or state_init_failures:
+        raise RuntimeError(
+            f"Agent initialization failed. Missing client for: {sorted(missing_client) or 'none'}. "
+            f"State init failed for: {sorted(state_init_failures) or 'none'}. "
+            "Check the log above for the underlying errors (e.g. bad model IDs)."
+        )
 
     return agents
 
