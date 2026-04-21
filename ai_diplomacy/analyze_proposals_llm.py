@@ -2393,20 +2393,17 @@ whether the proposer followed through or not.
             lines.append("")
 
         # ---- Condition type -----------------------------------------------
-        lines.extend([
-            "## Condition type",
-            "",
-            "| | Count | Percent |",
-            "|---|---:|---:|",
-        ])
-        for ctype in ("biconditional", "conditional", "unconditional"):
-            n = stats["condition_type_counts"].get(ctype, 0)
-            lines.append(f"| {ctype} | {n} | {_pct(n)}% |")
-        # Surface any unexpected condition_type values (shouldn't happen with
-        # the current derivation, but safer to flag than hide).
-        for ctype, n in stats["condition_type_counts"].items():
-            if ctype not in {"biconditional", "conditional", "unconditional"}:
-                lines.append(f"| {ctype} (unexpected) | {n} | {_pct(n)}% |")
+        # Uses the shared _render_counter_table helper so unexpected values
+        # (shouldn't happen with the current derivation, but safer to flag
+        # than hide) are collapsed into a single '(unexpected)' row with the
+        # same preview line format as the categorical tables below.
+        lines.extend(["## Condition type", ""])
+        lines.extend(_render_counter_table(
+            stats["condition_type_counts"],
+            value_order=["biconditional", "conditional", "unconditional"],
+            value_label="",
+            total=total,
+        ))
         lines.append("")
 
         return lines
