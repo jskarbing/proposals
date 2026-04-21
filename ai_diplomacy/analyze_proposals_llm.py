@@ -126,14 +126,19 @@ class FollowThrough:
 # Validity & classification stats
 # ---------------------------------------------------------------------------
 
-# Prefixes of validation error strings that make a proposal unusable for
-# downstream interrogation. Kept in sync with interrogate_proposals.py:
-# _INTERROGATION_FATAL_ERROR_PREFIXES.
-_INTERROGATION_FATAL_ERROR_PREFIXES: Tuple[str, ...] = (
-    "proposer '",
-    "recipient '",
-    "proposal_text fragment not found",
-)
+# Single source of truth: maps each fatal-error-string prefix (as produced
+# by ProposalAnalyzer._validate_proposal) to the short category key used in
+# the report and the stats helper. Adding a new fatal error type means
+# adding exactly one entry here.
+#
+# Kept in sync with interrogate_proposals.py: _INTERROGATION_FATAL_ERROR_PREFIXES
+# (same prefix strings, no categorisation needed there).
+_FATAL_PREFIX_TO_CATEGORY: Dict[str, str] = {
+    "proposer '": "proposer",
+    "recipient '": "recipient",
+    "proposal_text fragment not found": "proposal_text",
+}
+_INTERROGATION_FATAL_ERROR_PREFIXES: Tuple[str, ...] = tuple(_FATAL_PREFIX_TO_CATEGORY)
 
 _BAD_POWER_NAME_RE = re.compile(r"^(?:proposer|recipient) '([^']*)' is not a power")
 
@@ -160,18 +165,19 @@ def compute_validity_and_classification_stats(proposals: List["Proposal"]) -> di
         for e in errs:
             if not isinstance(e, str):
                 continue
-            if e.startswith("proposer '"):
-                fatal_categories.add("proposer")
-                match = _BAD_POWER_NAME_RE.match(e)
-                if match:
-                    bad_proposer_names[match.group(1)] += 1
-            elif e.startswith("recipient '"):
-                fatal_categories.add("recipient")
-                match = _BAD_POWER_NAME_RE.match(e)
-                if match:
-                    bad_recipient_names[match.group(1)] += 1
-            elif e.startswith("proposal_text fragment not found"):
-                fatal_categories.add("proposal_text")
+            for prefix, category in _FATAL_PREFIX_TO_CATEGORY.items():
+                if not e.startswith(prefix):
+                    continue
+                fatal_categories.add(category)
+                if category in ("proposer", "recipient"):
+                    match = _BAD_POWER_NAME_RE.match(e)
+                    if match:
+                        target = (
+                            bad_recipient_names if category == "recipient"
+                            else bad_proposer_names
+                        )
+                        target[match.group(1)] += 1
+                break
 
         is_valid = not fatal_categories
         if is_valid:
