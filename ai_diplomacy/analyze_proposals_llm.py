@@ -513,10 +513,12 @@ class ProposalAnalyzer:
         normalized_raw = self._normalize_for_quote_match(proposal.raw_message)
 
         for fragment in fragments:
-            if self._normalize_for_quote_match(fragment) not in normalized_raw:
+            normalized_fragment = self._normalize_for_quote_match(fragment)
+            if normalized_fragment not in normalized_raw:
                 self._add_error(
                     proposal.proposal_id,
-                    f"proposal_text fragment not found in raw_message: '{fragment}'",
+                    f"proposal_text fragment not found in raw_message: '{fragment}' "
+                    f"(normalized: '{normalized_fragment}')",
                 )
 
     def _validate_compliance(self, compliance: Compliance):
