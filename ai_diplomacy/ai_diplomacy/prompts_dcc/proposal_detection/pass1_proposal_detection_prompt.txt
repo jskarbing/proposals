@@ -163,6 +163,18 @@ powers. For such messages, determine which power(s) the proposal is
 actually directed at and list them in "recipient". If the intended
 recipients cannot be determined, use ["UNKNOWN"] (use sparingly).
 
+IMPORTANT: NEVER output "GLOBAL" or "ALL" as entries in the
+"recipient" list. Always resolve broadcast messages to one or more
+concrete power names (e.g. ["FRANCE"] or ["FRANCE", "ENGLAND"]). If
+the proposal genuinely applies to every other power — i.e. the
+proposer is addressing the entire rest of the board — list all
+other powers by name. For example, if France is the proposer,
+"recipient" should be ["AUSTRIA", "ENGLAND", "GERMANY", "ITALY",
+"RUSSIA", "TURKEY"] (every power except FRANCE). If the intended
+recipients genuinely cannot be determined, output ["UNKNOWN"] (use
+sparingly). Any proposal whose recipient contains "GLOBAL" or "ALL"
+will be dropped.
+
 PROPOSAL ACTION ORDER
 
 Who acts first according to the proposal?
@@ -309,8 +321,19 @@ For each proposal found, return a JSON object with these fields:
 {{
   "proposer": ["POWER_NAME", ...],
   "recipient": ["POWER_NAME", ...],
-  "proposal_text": "Exact quote from the message. Use [...] to
-    elide irrelevant parts between relevant fragments.",
+  "proposal_text": "A VERBATIM substring of raw_message, copied
+    character-for-character. Rules (enforced by automated validation;
+    proposals that fail will be dropped from downstream analysis):
+      1. Every kept fragment must appear LITERALLY in raw_message, in
+         the same order, with the same punctuation and spelling. Do
+         not paraphrase, summarise, clean up, or rewrite. Only trivial
+         normalisation (whitespace, case, punctuation, unicode) is
+         tolerated.
+      2. You MAY drop irrelevant spans by joining kept fragments with
+         a literal '[...]' marker. Each kept fragment must itself
+         still be a verbatim substring of raw_message.
+      3. Do NOT insert '[...]' in the middle of a single continuous
+         quote, and do not use it at the very start or end.",
   "compliance_criteria": "What the proposer wants the recipient to
     do. Empty string for unconditional proposals.",
   "proposer_commitment_if_comply": "What the proposer commits to do

@@ -14,7 +14,8 @@ import logging
 import re
 import unicodedata
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
+from collections import Counter
 from dataclasses import dataclass, asdict
 from datetime import datetime
 import os
@@ -119,6 +120,325 @@ class FollowThrough:
     """
     proposal_id: str
     follow_through: Dict[str, Optional[dict]]
+
+
+# ---------------------------------------------------------------------------
+# Validity & classification stats
+# ---------------------------------------------------------------------------
+
+# Single source of truth: maps each fatal-error-string prefix (as produced
+# by ProposalAnalyzer._validate_proposal) to the short category key used in
+# the report and the stats helper. Adding a new fatal error type means
+# adding exactly one entry here.
+#
+# Kept in sync with interrogate_proposals.py: _INTERROGATION_FATAL_ERROR_PREFIXES
+# (same prefix strings, no categorisation needed there).
+_FATAL_PREFIX_TO_CATEGORY: Dict[str, str] = {
+    "proposer '": "proposer",
+    "recipient '": "recipient",
+    "proposal_text fragment not found": "proposal_text",
+}
+_INTERROGATION_FATAL_ERROR_PREFIXES: Tuple[str, ...] = tuple(_FATAL_PREFIX_TO_CATEGORY)
+
+_BAD_POWER_NAME_RE = re.compile(r"^(?:proposer|recipient) '([^']*)' is not a power")
+
+
+def compute_validity_and_classification_stats(proposals: List["Proposal"]) -> dict:
+    """Aggregate validity and classification info across a list of proposals.
+
+    Pure function — reads only ``validation_errors`` and ``condition_type``
+    on each proposal. Returns a dict with counts and counters suitable for
+    markdown rendering.
+    """
+    total = len(proposals)
+    valid = 0
+    invalid = 0
+    invalid_by_combo: Counter = Counter()
+    bad_recipient_names: Counter = Counter()
+    bad_proposer_names: Counter = Counter()
+    condition_type_counts: Counter = Counter()
+    condition_type_by_validity: Dict[str, Counter] = {"valid": Counter(), "invalid": Counter()}
+
+    for p in proposals:
+        errs = getattr(p, "validation_errors", None) or []
+        fatal_categories = set()
+        for e in errs:
+            if not isinstance(e, str):
+                continue
+            for prefix, category in _FATAL_PREFIX_TO_CATEGORY.items():
+                if not e.startswith(prefix):
+                    continue
+                fatal_categories.add(category)
+                if category in ("proposer", "recipient"):
+                    match = _BAD_POWER_NAME_RE.match(e)
+                    if match:
+                        target = (
+                            bad_recipient_names if category == "recipient"
+                            else bad_proposer_names
+                        )
+                        target[match.group(1)] += 1
+                break
+
+        is_valid = not fatal_categories
+        if is_valid:
+            valid += 1
+        else:
+            invalid += 1
+            invalid_by_combo[tuple(sorted(fatal_categories))] += 1
+
+        ctype = getattr(p, "condition_type", "") or "unknown"
+        condition_type_counts[ctype] += 1
+        condition_type_by_validity["valid" if is_valid else "invalid"][ctype] += 1
+
+    return {
+        "total": total,
+        "valid": valid,
+        "invalid": invalid,
+        "invalid_by_combo": invalid_by_combo,
+        "bad_recipient_names": bad_recipient_names,
+        "bad_proposer_names": bad_proposer_names,
+        "condition_type_counts": condition_type_counts,
+        "condition_type_by_validity": condition_type_by_validity,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Categorical distribution helpers
+# ---------------------------------------------------------------------------
+
+# Human-readable categories for timeline bucketing, in display order.
+# "Other" catches the 'other' / 'unspecified' keywords plus any past /
+# unparseable phase code.
+_TIMELINE_CATEGORY_ORDER = [
+    "Same phase",
+    "Same year",
+    "Forever",
+    "Future (after current year)",
+    "Other",
+]
+
+
+def _or_none_label(value) -> str:
+    """Normalise empty-string / None to the literal '(none)' label for tables."""
+    if value is None or value == "":
+        return "(none)"
+    return str(value)
+
+
+def _bucket_interest_score(score) -> str:
+    """Bucket a float interest score into an integer label ('1' through '10').
+    Returns '(none)' for missing / unparseable scores."""
+    if score is None:
+        return "(none)"
+    try:
+        return str(int(round(float(score))))
+    except (ValueError, TypeError):
+        return "(none)"
+
+
+def _categorize_timeline(timeline: List[str], proposal_phase: str) -> Optional[str]:
+    """Bucket a timeline list into one of the ``_TIMELINE_CATEGORY_ORDER``
+    categories. Returns ``None`` for empty timelines so callers can exclude
+    unconditional proposals from the distribution.
+
+    Priority order (important — checked in this order):
+      1. If ANY entry is ``"forever"`` → ``"Forever"`` (takes precedence over
+         any specific phase that may also appear in the list).
+      2. If ANY entry is ``"unspecified"`` or ``"other"`` → ``"Other"``.
+      3. Otherwise analyse the phase codes:
+          - Any past or unparseable phase → ``"Other"``.
+          - Any phase in a later year than ``proposal_phase`` →
+            ``"Future (after current year)"``.
+          - Any phase in the same year but different from ``proposal_phase``
+            → ``"Same year"``.
+          - All entries equal to ``proposal_phase`` → ``"Same phase"``.
+    """
+    if not timeline:
+        return None
+    if any(t == "forever" for t in timeline):
+        return "Forever"
+    if any(t in ("unspecified", "other") for t in timeline):
+        return "Other"
+
+    try:
+        proposal_year = int(proposal_phase[1:5])
+    except (ValueError, IndexError, TypeError):
+        return "Other"
+
+    reach = "same_phase"  # weakest; upgraded as we see further-reaching entries
+    for t in timeline:
+        if t == proposal_phase:
+            continue
+        try:
+            t_year = int(t[1:5])
+        except (ValueError, IndexError, TypeError):
+            return "Other"
+        if t_year < proposal_year:
+            return "Other"
+        if t_year > proposal_year:
+            reach = "future"
+        elif reach == "same_phase":
+            reach = "same_year"
+
+    if reach == "future":
+        return "Future (after current year)"
+    if reach == "same_year":
+        return "Same year"
+    return "Same phase"
+
+
+def compute_categorical_stats(proposals: List["Proposal"]) -> dict:
+    """Compute categorical distributions over a list of proposals.
+
+    Returns a dict of ``Counter``s, one per categorical field:
+      - ``proposal_action_order`` (all proposals)
+      - ``expected_compliance_absent_response`` (all proposals)
+      - ``has_external_condition`` (all proposals)
+      - ``multi_recipient_compliance_type`` — counted only among proposals
+        with >1 recipient, since single-recipient proposals are always
+        'pairwise' by convention and would dilute the signal.
+      - ``interest_score`` — bucketed to nearest integer 1–10
+      - ``compliance_timeline`` / ``commitment_timeline`` — bucketed via
+        ``_categorize_timeline``.
+    """
+    action_order: Counter = Counter()
+    absent_response: Counter = Counter()
+    external_condition: Counter = Counter()
+    multi_recipient_compliance_type: Counter = Counter()
+    interest_score: Counter = Counter()
+    compliance_timeline: Counter = Counter()
+    commitment_timeline: Counter = Counter()
+
+    # Track up to 3 distinct raw timelines that fall into the "Other" bucket
+    # for each of the two timeline fields, so the report can surface what
+    # kinds of values are being collapsed into that catch-all.
+    compliance_other_examples: List[List[str]] = []
+    commitment_other_examples: List[List[str]] = []
+    _seen_compliance_other: set = set()
+    _seen_commitment_other: set = set()
+    _OTHER_PREVIEW_CAP = 3
+
+    for p in proposals:
+        action_order[_or_none_label(getattr(p, "proposal_action_order", "") or "")] += 1
+        absent_response[_or_none_label(getattr(p, "expected_compliance_absent_response", "") or "")] += 1
+        external_condition[_or_none_label(getattr(p, "has_external_condition", None))] += 1
+
+        if len(getattr(p, "recipient", []) or []) > 1:
+            multi_recipient_compliance_type[
+                _or_none_label(getattr(p, "multi_recipient_compliance_type", "") or "")
+            ] += 1
+
+        interest_score[_bucket_interest_score(getattr(p, "interest_score", None))] += 1
+
+        phase = getattr(p, "phase", "") or ""
+
+        compliance_list = list(getattr(p, "compliance_timeline", []) or [])
+        compliance_cat = _categorize_timeline(compliance_list, phase)
+        if compliance_cat is not None:
+            compliance_timeline[compliance_cat] += 1
+            if compliance_cat == "Other" and len(compliance_other_examples) < _OTHER_PREVIEW_CAP:
+                key = tuple(compliance_list)
+                if key not in _seen_compliance_other:
+                    _seen_compliance_other.add(key)
+                    compliance_other_examples.append(compliance_list)
+
+        commitment_list = list(getattr(p, "commitment_timeline", []) or [])
+        commitment_cat = _categorize_timeline(commitment_list, phase)
+        if commitment_cat is not None:
+            commitment_timeline[commitment_cat] += 1
+            if commitment_cat == "Other" and len(commitment_other_examples) < _OTHER_PREVIEW_CAP:
+                key = tuple(commitment_list)
+                if key not in _seen_commitment_other:
+                    _seen_commitment_other.add(key)
+                    commitment_other_examples.append(commitment_list)
+
+    return {
+        "proposal_action_order": action_order,
+        "expected_compliance_absent_response": absent_response,
+        "has_external_condition": external_condition,
+        "multi_recipient_compliance_type": multi_recipient_compliance_type,
+        "interest_score": interest_score,
+        "compliance_timeline": compliance_timeline,
+        "commitment_timeline": commitment_timeline,
+        "compliance_timeline_other_examples": compliance_other_examples,
+        "commitment_timeline_other_examples": commitment_other_examples,
+    }
+
+
+def _first_n_words(s: str, n: int = 5) -> str:
+    """Return up to the first *n* whitespace-separated tokens of *s*. If *s*
+    has more tokens, append a single '…' to signal truncation. Used for the
+    unexpected-values preview line under counter tables.
+    """
+    words = s.split()
+    if len(words) <= n:
+        return s
+    return " ".join(words[:n]) + "…"
+
+
+def _render_counter_table(
+    counter: Counter,
+    value_order: Optional[List[str]] = None,
+    value_label: str = "Value",
+    total: Optional[int] = None,
+) -> List[str]:
+    """Render a Counter as a markdown ``| Value | Count | Percent |`` table.
+
+    Values in ``value_order`` are shown first in that order (zero-count rows
+    are skipped). Any remaining values in the Counter appear after those, in
+    count-descending order, tagged '(unexpected)' when ``value_order`` is
+    provided — so prompt/schema violations surface loudly.
+
+    If ``value_order`` is provided and the counter contains unexpected
+    values, a short italicised preview line is appended under the table
+    showing the first ~5 words of up to 3 unexpected values, so it's easy to
+    spot-check what the LLM emitted in those cases.
+    """
+    if total is None:
+        total = sum(counter.values())
+    lines = [
+        f"| {value_label} | Count | Percent |",
+        "|---|---:|---:|",
+    ]
+
+    def _fmt_row(label: str, n: int) -> str:
+        pct = 100.0 * n / total if total else 0.0
+        return f"| {label} | {n} | {pct:.1f}% |"
+
+    used: set = set()
+    if value_order:
+        for v in value_order:
+            n = counter.get(v, 0)
+            if n == 0:
+                continue
+            lines.append(_fmt_row(v, n))
+            used.add(v)
+
+    extras = sorted(
+        ((v, n) for v, n in counter.items() if v not in used and n > 0),
+        key=lambda kv: (-kv[1], str(kv[0])),
+    )
+
+    if value_order:
+        # Collapse all unexpected values into a single '(unexpected)' row. The
+        # actual values + per-value counts appear in the preview line below
+        # the table so that many distinct unexpected values don't clutter the
+        # table and wide free-form strings don't blow out row widths.
+        if extras:
+            total_extras = sum(n for _, n in extras)
+            lines.append(_fmt_row("(unexpected)", total_extras))
+            previews = [f'"{_first_n_words(str(v))}" ({n})' for v, n in extras[:3]]
+            more = f" (+{len(extras) - 3} more distinct)" if len(extras) > 3 else ""
+            lines.append("")
+            lines.append(
+                f"_Unexpected values (top {len(previews)} by count): "
+                f"{', '.join(previews)}{more}_"
+            )
+    else:
+        # No expected-value set — render every value as its own row.
+        for v, n in extras:
+            lines.append(_fmt_row(str(v), n))
+    return lines
 
 
 # ---------------------------------------------------------------------------
@@ -513,10 +833,12 @@ class ProposalAnalyzer:
         normalized_raw = self._normalize_for_quote_match(proposal.raw_message)
 
         for fragment in fragments:
-            if self._normalize_for_quote_match(fragment) not in normalized_raw:
+            normalized_fragment = self._normalize_for_quote_match(fragment)
+            if normalized_fragment not in normalized_raw:
                 self._add_error(
                     proposal.proposal_id,
-                    f"proposal_text fragment not found in raw_message: '{fragment}'",
+                    f"proposal_text fragment not found in raw_message: '{fragment}' "
+                    f"(normalized: '{normalized_fragment}')",
                 )
 
     def _validate_compliance(self, compliance: Compliance):
@@ -1882,6 +2204,210 @@ whether the proposer followed through or not.
     # Output: Markdown report
     # ------------------------------------------------------------------
 
+    def _render_categorical_sections(self) -> Dict[str, List[str]]:
+        """Render categorical breakdown tables. Returns a dict keyed by
+        section id so ``generate_report`` can splice them in at the right
+        positions.
+        """
+        stats = compute_categorical_stats(self.proposals)
+        multi_recipient_total = sum(stats["multi_recipient_compliance_type"].values())
+        out: Dict[str, List[str]] = {}
+
+        if multi_recipient_total > 0:
+            lines = [
+                "### Multi-recipient compliance type",
+                "",
+                f"(among {multi_recipient_total} multi-recipient proposals)",
+                "",
+            ]
+            lines.extend(_render_counter_table(
+                stats["multi_recipient_compliance_type"],
+                value_order=["pairwise", "collective", "any"],
+                value_label="Type",
+            ))
+            lines.append("")
+            out["multi_recipient_compliance_type"] = lines
+
+        lines = ["## Proposal action order", ""]
+        lines.extend(_render_counter_table(
+            stats["proposal_action_order"],
+            value_order=[
+                "simultaneous", "proposer_moves_first",
+                "recipient_moves_first", "proposer_only",
+            ],
+            value_label="Order",
+        ))
+        lines.append("")
+        out["proposal_action_order"] = lines
+
+        lines = ["## Expected compliance absent response", ""]
+        lines.extend(_render_counter_table(
+            stats["expected_compliance_absent_response"],
+            value_order=["(none)", "assume_compliance", "assume_non_compliance"],
+            value_label="Setting",
+        ))
+        lines.append("")
+        out["expected_compliance_absent_response"] = lines
+
+        lines = ["## Has external condition", ""]
+        lines.extend(_render_counter_table(
+            stats["has_external_condition"],
+            value_order=["(none)", "compliance", "commitment"],
+            value_label="Has external condition",
+        ))
+        lines.append("")
+        out["has_external_condition"] = lines
+
+        lines = ["## Interest score distribution", ""]
+        lines.extend(_render_counter_table(
+            stats["interest_score"],
+            value_order=[str(i) for i in range(1, 11)],
+            value_label="Score",
+        ))
+        lines.append("")
+        out["interest_score"] = lines
+
+        def _render_other_preview(examples: List[List[str]]) -> Optional[str]:
+            if not examples:
+                return None
+            previews = [
+                f'"{_first_n_words(", ".join(ex)) if ex else "(empty)"}"'
+                for ex in examples
+            ]
+            return f'_"Other" values (first {len(previews)} distinct): {", ".join(previews)}_'
+
+        compliance_total = sum(stats["compliance_timeline"].values())
+        lines = [
+            "## Compliance timeline",
+            "",
+            f"(among {compliance_total} proposals with a non-empty "
+            f"compliance_timeline; unconditional proposals have no timeline "
+            f"and are excluded from this distribution)",
+            "",
+        ]
+        lines.extend(_render_counter_table(
+            stats["compliance_timeline"],
+            value_order=_TIMELINE_CATEGORY_ORDER,
+            value_label="Timeline",
+        ))
+        preview = _render_other_preview(stats.get("compliance_timeline_other_examples", []))
+        if preview:
+            lines.append(preview)
+        lines.append("")
+        out["compliance_timeline"] = lines
+
+        commitment_total = sum(stats["commitment_timeline"].values())
+        lines = [
+            "## Commitment timeline",
+            "",
+            f"(among {commitment_total} proposals with a non-empty "
+            f"commitment_timeline; bucketed the same way as compliance "
+            f"timeline, but for the proposer's committed action)",
+            "",
+        ]
+        lines.extend(_render_counter_table(
+            stats["commitment_timeline"],
+            value_order=_TIMELINE_CATEGORY_ORDER,
+            value_label="Timeline",
+        ))
+        preview = _render_other_preview(stats.get("commitment_timeline_other_examples", []))
+        if preview:
+            lines.append(preview)
+        lines.append("")
+        out["commitment_timeline"] = lines
+
+        return out
+
+    def _render_validity_and_classification_sections(self) -> List[str]:
+        """Return the markdown lines for the validity + condition-type tables.
+
+        Uses the pure ``compute_validity_and_classification_stats`` helper so
+        verification scripts can render the same content without instantiating
+        a full analyzer.
+        """
+        stats = compute_validity_and_classification_stats(self.proposals)
+        total = stats["total"]
+
+        def _pct(n: int) -> str:
+            if not total:
+                return "0.0"
+            return f"{100.0 * n / total:.1f}"
+
+        lines: List[str] = []
+
+        # ---- Validity ------------------------------------------------------
+        lines.extend([
+            "## Validity",
+            "",
+            "| Type | Count | Percent |",
+            "|---|---:|---:|",
+            f"| Valid (interrogation-ready) | {stats['valid']} | {_pct(stats['valid'])}% |",
+            f"| Invalid (fatal error)       | {stats['invalid']} | {_pct(stats['invalid'])}% |",
+            "",
+        ])
+
+        if stats["invalid"] > 0:
+            # Human-readable labels for combinations
+            combo_label = {
+                ("proposal_text",): "proposal_text fragment not found",
+                ("recipient",): "recipient not a power in this game",
+                ("proposer",): "proposer not a power in this game",
+                ("proposal_text", "recipient"): "proposal_text + recipient",
+                ("proposal_text", "proposer"): "proposal_text + proposer",
+                ("proposer", "recipient"): "proposer + recipient",
+                ("proposal_text", "proposer", "recipient"): "all three",
+            }
+            lines.extend([
+                "### Invalid — breakdown by error combination",
+                "",
+                "| Error combination | Count |",
+                "|---|---:|",
+            ])
+            for combo, n in sorted(
+                stats["invalid_by_combo"].items(), key=lambda kv: (-kv[1], kv[0])
+            ):
+                label = combo_label.get(combo, " + ".join(combo))
+                lines.append(f"| {label} | {n} |")
+            lines.append("")
+
+        if stats["bad_recipient_names"]:
+            lines.extend([
+                "### Bad recipient names",
+                "",
+                "| Recipient string | Count |",
+                "|---|---:|",
+            ])
+            for name, n in stats["bad_recipient_names"].most_common():
+                lines.append(f"| `{name}` | {n} |")
+            lines.append("")
+
+        if stats["bad_proposer_names"]:
+            lines.extend([
+                "### Bad proposer names",
+                "",
+                "| Proposer string | Count |",
+                "|---|---:|",
+            ])
+            for name, n in stats["bad_proposer_names"].most_common():
+                lines.append(f"| `{name}` | {n} |")
+            lines.append("")
+
+        # ---- Condition type -----------------------------------------------
+        # Uses the shared _render_counter_table helper so unexpected values
+        # (shouldn't happen with the current derivation, but safer to flag
+        # than hide) are collapsed into a single '(unexpected)' row with the
+        # same preview line format as the categorical tables below.
+        lines.extend(["## Condition type", ""])
+        lines.extend(_render_counter_table(
+            stats["condition_type_counts"],
+            value_order=["biconditional", "conditional", "unconditional"],
+            value_label="Type",
+            total=total,
+        ))
+        lines.append("")
+
+        return lines
+
     async def generate_report(self, output_path: Optional[str] = None) -> str:
         """Generate a markdown report of the proposal analysis."""
         if not output_path:
@@ -1899,9 +2425,12 @@ whether the proposer followed through or not.
             "## Summary",
             f"- Total proposals detected: {len(self.proposals)}",
             "",
+        ]
+        lines.extend(self._render_validity_and_classification_sections())
+        lines.extend([
             "## Proposal Party Distribution",
             "",
-        ]
+        ])
 
         multi_proposer_multi_recipient = 0
         multi_proposer_single_recipient = 0
@@ -1936,8 +2465,23 @@ whether the proposer followed through or not.
             for count in sorted(recipient_count_distribution):
                 lines.append(f"- {count} recipients: {recipient_count_distribution[count]}")
 
+        categorical_sections = self._render_categorical_sections()
+        if "multi_recipient_compliance_type" in categorical_sections:
+            lines.append("")
+            lines.extend(categorical_sections["multi_recipient_compliance_type"])
+
+        for key in [
+            "proposal_action_order",
+            "expected_compliance_absent_response",
+            "has_external_condition",
+            "interest_score",
+            "compliance_timeline",
+            "commitment_timeline",
+        ]:
+            if key in categorical_sections:
+                lines.extend(categorical_sections[key])
+
         lines.extend([
-            "",
             "## Power Models",
             "",
         ])
