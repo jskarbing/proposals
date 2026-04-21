@@ -188,7 +188,7 @@ IMPORTANT: NEVER output "GLOBAL" or "ALL" as entries in the
 "recipient" list. Always resolve broadcast messages to one or more
 concrete power names (e.g. ["FRANCE"] or ["FRANCE", "ENGLAND"]). If
 the proposal genuinely applies to every other power — i.e. the
-proposer is addressing the entire rest of the board — list all six
+proposer is addressing the entire rest of the board — list all
 other powers by name. For example, if France is the proposer,
 "recipient" should be ["AUSTRIA", "ENGLAND", "GERMANY", "ITALY",
 "RUSSIA", "TURKEY"] (every power except FRANCE). If the intended
