@@ -2339,7 +2339,7 @@ whether the proposer followed through or not.
         lines.extend([
             "## Validity",
             "",
-            "| | Count | Percent |",
+            "| Type | Count | Percent |",
             "|---|---:|---:|",
             f"| Valid (interrogation-ready) | {stats['valid']} | {_pct(stats['valid'])}% |",
             f"| Invalid (fatal error)       | {stats['invalid']} | {_pct(stats['invalid'])}% |",
@@ -2401,7 +2401,7 @@ whether the proposer followed through or not.
         lines.extend(_render_counter_table(
             stats["condition_type_counts"],
             value_order=["biconditional", "conditional", "unconditional"],
-            value_label="",
+            value_label="Type",
             total=total,
         ))
         lines.append("")
