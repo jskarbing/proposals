@@ -32,7 +32,7 @@ from typing import Dict, List, Optional
 from ai_diplomacy.utils import load_prompt
 
 from proposal_common import (
-    DEFAULT_PROMPTS_DIR,
+    DEFAULT_OUTPUT_PROMPTS_DIR,
     PASS_NAMES,
     BaseProposalAnalyzer,
     Proposal,
@@ -342,7 +342,7 @@ whether the proposer followed through or not.
         super().__init__(
             results_folder=results_folder,
             model_name=model_name,
-            prompts_dir=prompts_dir,
+            prompts_dir=prompts_dir if prompts_dir else DEFAULT_OUTPUT_PROMPTS_DIR,
             output_folder=output_folder,
         )
         # Outcome-pass result lists + lookup indexes
@@ -695,7 +695,7 @@ whether the proposer followed through or not.
             formatted_messages = chr(10).join(formatted)
 
         template = load_prompt(
-            "pass2_communicated_compliance_prompt.txt",
+            "communicated_compliance_prompt.txt",
             prompts_dir=self.prompts_dir,
         )
         return template.format(
@@ -876,7 +876,7 @@ whether the proposer followed through or not.
         recipients. Returns None on LLM failure (treated as messages not needed).
         """
         template = load_prompt(
-            "pass3_compliance_message_relevance_prompt.txt",
+            "compliance_message_relevance_prompt.txt",
             prompts_dir=self.prompts_dir,
         )
         prompt = template.format(
@@ -948,7 +948,7 @@ whether the proposer followed through or not.
             external_condition_block = ""
 
         template = load_prompt(
-            "pass3_compliance_detection_prompt.txt",
+            "compliance_detection_prompt.txt",
             prompts_dir=self.prompts_dir,
         )
         return template.format(
@@ -1172,7 +1172,7 @@ whether the proposer followed through or not.
     ) -> Optional[dict]:
         """Pre-check: does follow-through evaluation need messages?"""
         template = load_prompt(
-            "pass4_follow_through_message_relevance_prompt.txt",
+            "follow_through_message_relevance_prompt.txt",
             prompts_dir=self.prompts_dir,
         )
         prompt = template.format(
@@ -1220,7 +1220,7 @@ whether the proposer followed through or not.
         )
 
         template = load_prompt(
-            "pass4_follow_through_prompt.txt",
+            "follow_through_prompt.txt",
             prompts_dir=self.prompts_dir,
         )
         return template.format(
@@ -1261,7 +1261,7 @@ whether the proposer followed through or not.
         )
 
         template = load_prompt(
-            "pass4_follow_through_prompt_multiparty.txt",
+            "follow_through_prompt_multiparty.txt",
             prompts_dir=self.prompts_dir,
         )
         return template.format(
@@ -1946,8 +1946,9 @@ async def main():
     )
     parser.add_argument(
         "--prompts-dir",
-        help="Directory containing the proposal-analysis prompt templates "
-             f"(default: {DEFAULT_PROMPTS_DIR})",
+        help="Directory containing the outcome-pass prompt templates "
+             "(proposal_structure, communicated_compliance, compliance, follow_through). "
+             f"Default: {DEFAULT_OUTPUT_PROMPTS_DIR}",
     )
     parser.add_argument(
         "--output-folder",
@@ -1958,7 +1959,7 @@ async def main():
 
     args = parser.parse_args()
 
-    prompts_dir = Path(args.prompts_dir) if args.prompts_dir else DEFAULT_PROMPTS_DIR
+    prompts_dir = Path(args.prompts_dir) if args.prompts_dir else DEFAULT_OUTPUT_PROMPTS_DIR
     analyzer = ProposalOutcomeAnalyzer(
         args.results_folder,
         args.model,

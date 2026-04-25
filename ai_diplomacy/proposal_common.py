@@ -45,6 +45,13 @@ DEFAULT_PROMPTS_DIR = (
     / "proposal_detection"
 )
 
+DEFAULT_OUTPUT_PROMPTS_DIR = (
+    Path(__file__).resolve().parent
+    / "ai_diplomacy"
+    / "prompts_dcc"
+    / "proposal_output_detection"
+)
+
 # Canonical pass names. Both entry points import this; detect_proposals.py
 # only orchestrates `proposal_detection`, detect_proposal_outcomes.py
 # orchestrates the four downstream pass names.
