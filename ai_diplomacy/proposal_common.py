@@ -127,7 +127,6 @@ class Proposal:
     # Code-derived (populated after detection)
     raw_message: str = ""                   # Concatenation of cited message texts (looked up from message_ids)
     negotiation_round: int = -1             # Max round across cited messages (-1 = unknown)
-    is_last_round: bool = False             # Was this proposed in the final negotiation round?
     condition_type: str = ""                # "unconditional", "conditional", or "biconditional"
 
     # Filled by the compliance pass

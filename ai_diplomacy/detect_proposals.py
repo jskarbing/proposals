@@ -123,7 +123,6 @@ class ProposalDetector(BaseProposalAnalyzer):
                 )
             return []
 
-        total_negotiation_rounds = max(self._num_negotiation_rounds, 1)
         proposals = []
         for idx, item in enumerate(result):
             # Normalize proposer/recipient: string -> single-element list
@@ -176,7 +175,6 @@ class ProposalDetector(BaseProposalAnalyzer):
                 concreteness_score=self._coerce_float(item.get("concreteness_score"), 5.0),
                 raw_message=raw_message,
                 negotiation_round=negotiation_round,
-                is_last_round=(negotiation_round == total_negotiation_rounds - 1),
                 condition_type=condition_type,
             )
             proposals.append(proposal)
