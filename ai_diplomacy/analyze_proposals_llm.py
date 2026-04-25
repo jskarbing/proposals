@@ -37,7 +37,13 @@ logger = logging.getLogger(__name__)
 
 
 DEFAULT_PROMPTS_DIR = Path(__file__).resolve().parent / "ai_diplomacy" / "prompts_welfare" / "proposal_detection"
-DEFAULT_PASS1_PROMPT = DEFAULT_PROMPTS_DIR / "pass1_proposal_detection_prompt.txt"
+DEFAULT_PASS1_PROMPT = (
+    Path(__file__).resolve().parent
+    / "ai_diplomacy"
+    / "prompts_dcc"
+    / "proposal_detection"
+    / "pass1_proposal_detection_prompt.txt"
+)
 
 
 # ---------------------------------------------------------------------------
