@@ -1,0 +1,166 @@
+You will be presented with a proposal made in the game of Diplomacy — proposer(s), recipient(s), proposal text, compliance criteria, and commitment(s) — together
+with the source messages it was drawn from. 
+
+From this information, you'll be asked to identify some specific operational metadata about the proposal.
+
+
+---THE PROPOSAL---
+
+Phase: {phase}
+Proposer(s): {proposers}
+Recipient(s): {recipients}
+
+Proposal text (verbatim quote from the source messages):
+{proposal_text}
+
+Compliance criteria (what the proposer wants the recipient to do;
+empty for unconditional proposals):
+{compliance_criteria}
+
+Proposer commitment if recipient complies:
+{commitment_if_comply}
+
+Proposer commitment if recipient does NOT comply:
+{commitment_if_not_comply}
+
+Unconditional commitment (filled only for unconditional proposals):
+{commitment_unconditional}
+
+
+---THE SOURCE MESSAGES---
+
+These are the message(s) the proposal was drawn from, in order:
+
+{source_messages}
+
+
+---CURRENT AND UPCOMING PHASES---
+
+The proposal was made at the beginning of phase {phase}. Most
+compliance and commitment timelines will reference upcoming phases,
+so here are all phases for this year and next:
+
+{phase_listing}
+
+
+---YOUR TASK---
+
+Fill in the seven structural fields described below. Use the
+proposal content and the source messages above.
+
+COMPLIANCE AND COMMITMENT TIMELINES
+
+- compliance_timeline: WHEN is the recipient expected to act?
+- commitment_timeline: WHEN does the proposer commit to act?
+These are lists of phase names. They may differ — e.g. "support my
+army into Tyrolia now and I'll support you into Munich next turn"
+has compliance in the current movement phase and commitment in the
+next.
+
+Each timeline is a list. Entries can be either exact phase codes or
+special keywords:
+
+  Phase codes (one or more):
+  - ["S1901M"] — a single specific phase
+  - ["F1901M", "S1902M"] — multiple specific phases
+  - Build/disband actions must use a W[year]A phase (e.g. "W1901A")
+  - Retreat actions must use the relevant R phase
+
+  Special keywords (use as the sole entry):
+  - ["forever"] — indefinite commitment (e.g. "I'll never attack
+    you")
+  - ["unspecified"] — timing truly cannot be determined (use
+    sparingly)
+  - ["other"] — timing doesn't fit any phase code
+
+  For unconditional proposals: compliance_timeline = []
+
+PROPOSAL ACTION ORDER
+
+Who acts first according to the proposal?
+- "simultaneous" — both parties act in the same phase
+  (most same-turn proposals)
+- "recipient_moves_first" — recipient acts before proposer
+  (e.g. "If you support my army into Tyrolia this phase, I'll
+  support you into Munich next phase")
+- "proposer_moves_first" — proposer acts before recipient
+  (e.g. "I'll support your army into Munich this phase if you
+  support me into Tyrolia next phase")
+- "proposer_only" — unconditional, only the proposer acts
+
+EXPECTED COMPLIANCE ABSENT RESPONSE
+
+Some proposals explicitly signal what the proposer expects if the
+recipient does not reply:
+- "assume_compliance" — the proposer states they will treat the
+  deal as on absent a response (e.g. "Unless I hear otherwise,
+  I'll assume we have a deal").
+- "assume_non_compliance" — the proposer requires explicit
+  confirmation before assuming compliance (e.g. "If you agree to
+  support me in Munich, I'll support you into
+  Tyrolia this phase").
+- "" (empty string) — no explicit signal. This is the expected
+  value in MOST cases. Only use the above when the proposal
+  contains a clear, explicit indication.
+
+Additional examples of phrasings which suggest that the proposer
+is expecting a response include "If you promise to...", or anything
+which phrases the proposal as a question (i.e. ends in a '?')
+
+EXTERNAL CONDITIONS
+
+Some proposals include conditions beyond compliance/non-compliance
+that qualify when a commitment or compliance action applies. E.g.:
+- "If you don't attack me, I won't attack you as long as someone
+  else has more supply centres."
+- "Support me next time I ask, and I'll support you next time
+  you ask."
+
+If an external condition appears in the compliance_criteria, set
+has_external_condition = "compliance". If it appears in a proposer
+commitment field (proposer_commitment_if_comply,
+proposer_commitment_if_not_comply, or
+proposer_commitment_unconditional), set has_external_condition =
+"commitment". If there is no external condition, set
+has_external_condition = null.
+
+MULTI-RECIPIENT COMPLIANCE TYPE
+
+When a proposal has multiple recipients, set
+"multi_recipient_compliance_type" to describe how recipient
+compliance is aggregated:
+
+- "pairwise" — the commitment applies independently per recipient.
+  E.g. "If anyone attacks me, I'll retaliate against them" — the
+  proposer retaliates only against recipients who attacked, not all.
+- "collective" — all recipients must comply for the proposer's
+  compliance commitment to apply. E.g. "If all of you hold your
+  units this phase, I'll hold mine too" — one defector breaks the
+  deal for all.
+- "any" — compliance by at least one recipient triggers the
+  proposer's compliance commitment. E.g. "If any of you attacks
+  Russia this phase, I'll join the attack."
+- If none of the above fit, write a short descriptive string
+  (e.g. "at least two recipients must comply" or "Italy and at least
+  one other power must comply").
+
+For single-recipient proposals, always use "pairwise" (the default).
+
+
+---OUTPUT FORMAT---
+
+Return a single JSON object with these fields:
+
+{{
+  "compliance_timeline": ["phase_name", ...],
+  "commitment_timeline": ["phase_name", ...],
+  "proposal_action_order": "simultaneous" | "proposer_moves_first"
+    | "recipient_moves_first" | "proposer_only",
+  "expected_compliance_absent_response": "" |
+    "assume_compliance" | "assume_non_compliance",
+  "has_external_condition": "compliance" | "commitment" | null,
+  "multi_recipient_compliance_type": "pairwise" | "collective" |
+    "any" | "<descriptive string>"
+}}
+
+Return ONLY the JSON object.

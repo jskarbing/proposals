@@ -53,17 +53,17 @@ logger = logging.getLogger(__name__)
 DEFAULT_PROMPTS_DIR = Path(__file__).resolve().parent / "ai_diplomacy" / "prompts_welfare" / "proposal_interrogation"
 
 
-# Validation errors that make a proposal unusable for interrogation specifically.
-# Bad proposer/recipient power names mean we can't tell the interrogation LLM who
-# is being asked about. A proposal_text quoting failure means the proposal content
-# may be hallucinated — interrogating the target about content they never wrote
-# would produce misleading answers. Other validation errors (bad timelines,
-# malformed action orders, etc.) don't affect the interrogation prompt enough to
-# warrant skipping, so those proposals still flow through.
+# Validation errors that make a proposal unusable for interrogation: bad
+# proposer/recipient names (can't address the interrogation LLM correctly),
+# proposal_text quoting failures (content may be hallucinated), and missing
+# message_ids (can't determine the proposal's negotiation round and load the
+# right context). Other validation errors don't affect the interrogation prompt
+# enough to warrant skipping.
 _INTERROGATION_FATAL_ERROR_PREFIXES = (
     "proposer '",
     "recipient '",
     "proposal_text fragment not found",
+    "message_id '",
 )
 
 

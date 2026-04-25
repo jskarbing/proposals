@@ -16,7 +16,7 @@ import unicodedata
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 from collections import Counter
-from dataclasses import dataclass, asdict
+from dataclasses import dataclass, asdict, field
 from datetime import datetime
 import os
 
@@ -36,13 +36,15 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 
-DEFAULT_PROMPTS_DIR = Path(__file__).resolve().parent / "ai_diplomacy" / "prompts_welfare" / "proposal_detection"
-DEFAULT_PASS1_PROMPT = (
-    Path(__file__).resolve().parent
-    / "ai_diplomacy"
-    / "prompts_dcc"
-    / "proposal_detection"
-    / "pass1_proposal_detection_prompt.txt"
+DEFAULT_PROMPTS_DIR = Path(__file__).resolve().parent / "ai_diplomacy" / "prompts_dcc" / "proposal_detection"
+DEFAULT_PROPOSAL_DETECTION_PROMPT = DEFAULT_PROMPTS_DIR / "proposal_detection_prompt.txt"
+
+PASS_NAMES = (
+    "proposal_detection",
+    "proposal_structure",
+    "communicated_compliance",
+    "compliance",
+    "follow_through",
 )
 
 
@@ -52,30 +54,47 @@ DEFAULT_PASS1_PROMPT = (
 
 @dataclass
 class Proposal:
-    """A detected proposal between powers."""
+    """A detected proposal between powers.
+
+    Fields are grouped by who populates them:
+      - Code-derived (set when the Proposal is constructed)
+      - Filled by the proposal_detection pass (LLM)
+      - Filled by the proposal_structure pass (LLM, on already-detected proposals)
+      - Filled by the compliance pass (LLM, downstream)
+    """
+    # Code-derived
     proposal_id: str                        # "P_{phase}_{proposers}_{recipients}_{index}"
     phase: str                              # e.g. "S1901M"
+
+    # proposal_detection (LLM)
     proposer: List[str]                     # Power names, e.g. ["FRANCE"] or ["FRANCE", "RUSSIA"]
     recipient: List[str]                    # Power names, e.g. ["GERMANY"] or ["GERMANY", "ITALY"]
-    proposal_text: str                      # Quoted / paraphrased proposal
+    proposal_text: str                      # Verbatim quote (with optional [...] elisions) from the cited messages
+    message_ids: List[str]                  # Message IDs of the source message(s)
+    uncertainty_score: float = 0.0          # 1-10, LLM's confidence this is genuinely a proposal
     compliance_criteria: str                # What compliance looks like (empty for unconditional proposals)
     proposer_commitment_if_comply: str      # Conditional: what proposer does if recipient complies (empty if unspecified or unconditional)
     proposer_commitment_if_not_comply: str  # Conditional: what proposer does if recipient doesn't comply (empty if unspecified or unconditional)
     proposer_commitment_unconditional: str  # Unconditional: the promise/threat regardless (empty for conditional proposals)
-    compliance_timeline: List[str]          # Phase names when recipient should act, e.g. ["S1901M"] (empty [] for unconditional)
-    commitment_timeline: List[str]          # Phase names when proposer commits to act, e.g. ["F1901M"], or ["forever"]
-    proposal_action_order: str              # "simultaneous", "proposer_moves_first", "recipient_moves_first", or "proposer_only"
-    raw_message: str                        # Full message containing the proposal
-    message_ids: List[str]                  # Message IDs of the source message(s) for raw_message
-    concreteness_score: float                   # 1-10, how significant
-    expected_compliance_absent_response: str = ""  # "", "assume_compliance", or "assume_non_compliance"
-    condition_type: str = ""                # "unconditional", "conditional", or "biconditional" (computed)
-    negotiation_round: int = -1             # Which negotiation round (-1 = unknown)
+    concreteness_score: float = 0.0         # 1-10, how translatable into Diplomacy orders
+
+    # proposal_structure (LLM) — defaults so detection-only runs are valid
+    compliance_timeline: List[str] = field(default_factory=list)         # Phase names when recipient should act (empty for unconditional)
+    commitment_timeline: List[str] = field(default_factory=list)         # Phase names when proposer commits to act, or ["forever"]
+    proposal_action_order: str = ""                                      # "simultaneous", "proposer_moves_first", "recipient_moves_first", or "proposer_only"
+    expected_compliance_absent_response: str = ""                        # "", "assume_compliance", or "assume_non_compliance"
+    proposers_confirmed: Optional[bool] = None                           # Multi-proposer claim confirmed? (None for single proposer)
+    has_external_condition: Optional[str] = None                         # "compliance", "commitment", or None
+    multi_recipient_compliance_type: str = "pairwise"                    # "pairwise", "collective", "any", or free-form description
+
+    # Code-derived (populated after detection)
+    raw_message: str = ""                   # Concatenation of cited message texts (looked up from message_ids)
+    negotiation_round: int = -1             # Max round across cited messages (-1 = unknown)
     is_last_round: bool = False             # Was this proposed in the final negotiation round?
-    proposers_confirmed: Optional[bool] = None  # Multi-proposer claim confirmed? (None for single proposer)
-    multi_recipient_compliance_type: str = "pairwise"  # "pairwise", "collective", "any", or free-form description
-    has_external_condition: Optional[str] = None  # "compliance", "commitment", or None
-    compliance_requires_messages: Optional[str] = None  # "compliance_action", "external_condition", "both", or None (set by Pass 3)
+    condition_type: str = ""                # "unconditional", "conditional", or "biconditional" (derived from commitment fields)
+
+    # Filled by the compliance pass
+    compliance_requires_messages: Optional[str] = None  # "compliance_action", "external_condition", "both", or None
 
 
 @dataclass
@@ -134,7 +153,8 @@ class FollowThrough:
 # ---------------------------------------------------------------------------
 
 # Single source of truth: maps each fatal-error-string prefix (as produced
-# by ProposalAnalyzer._validate_proposal) to the short category key used in
+# by ProposalAnalyzer._validate_proposal_detection_fields /
+# _validate_proposal_structure_fields) to the short category key used in
 # the report and the stats helper. Adding a new fatal error type means
 # adding exactly one entry here.
 #
@@ -144,6 +164,7 @@ _FATAL_PREFIX_TO_CATEGORY: Dict[str, str] = {
     "proposer '": "proposer",
     "recipient '": "recipient",
     "proposal_text fragment not found": "proposal_text",
+    "message_id '": "message_ids",
 }
 _INTERROGATION_FATAL_ERROR_PREFIXES: Tuple[str, ...] = tuple(_FATAL_PREFIX_TO_CATEGORY)
 
@@ -460,7 +481,7 @@ class ProposalAnalyzer:
         results_folder: str,
         model_name: str = "openrouter-openai/gpt-5.4",
         prompts_dir: Optional[Path] = None,
-        pass1_prompt_path: Optional[Path] = None,
+        proposal_detection_prompt_path: Optional[Path] = None,
         output_folder: Optional[str] = None,
     ):
         self.results_folder = Path(results_folder)
@@ -468,8 +489,10 @@ class ProposalAnalyzer:
         self.output_folder.mkdir(parents=True, exist_ok=True)
         self.model_name = model_name
         self.prompts_dir = Path(prompts_dir) if prompts_dir else DEFAULT_PROMPTS_DIR
-        self.pass1_prompt_path = (
-            Path(pass1_prompt_path).resolve() if pass1_prompt_path else DEFAULT_PASS1_PROMPT
+        self.proposal_detection_prompt_path = (
+            Path(proposal_detection_prompt_path).resolve()
+            if proposal_detection_prompt_path
+            else DEFAULT_PROPOSAL_DETECTION_PROMPT
         )
         self.client = None
 
@@ -498,6 +521,7 @@ class ProposalAnalyzer:
 
         # Message ID cache (populated by _assign_message_ids after phases are loaded)
         self._message_ids_by_obj: Dict[int, str] = {}  # id(msg) -> assigned message ID
+        self._messages_by_id: Dict[str, dict] = {}     # assigned message ID -> message dict (with phase added)
 
         # LLM call logging
         self._log_file_path = str(self.output_folder / "proposals_llm_responses.csv")
@@ -566,6 +590,7 @@ class ProposalAnalyzer:
         #N suffix (e.g. FE_S1901M_1, FE_S1901M_1#2, FE_S1901M_1#3).
         """
         self._message_ids_by_obj.clear()
+        self._messages_by_id.clear()
         counts: Dict[tuple, int] = {}
         for phase in self.phases:
             phase_name = phase.get("name", "")
@@ -579,11 +604,53 @@ class ProposalAnalyzer:
                 n = counts.get(key, 0) + 1
                 counts[key] = n
                 base = f"{sender_initial}{recipient_initial}_{phase_name}_{negotiation_round}"
-                self._message_ids_by_obj[id(msg)] = base if n == 1 else f"{base}#{n}"
+                msg_id = base if n == 1 else f"{base}#{n}"
+                self._message_ids_by_obj[id(msg)] = msg_id
+                self._messages_by_id[msg_id] = {**msg, "phase": phase_name}
 
     def _get_message_id(self, msg: dict) -> str:
         """Return the pre-assigned message ID for a message dict from self.phases."""
         return self._message_ids_by_obj[id(msg)]
+
+    def _format_messages_by_ids(self, message_ids: List[str]) -> str:
+        """Format the cited messages for inclusion in a prompt, in listed order."""
+        parts: List[str] = []
+        for mid in message_ids:
+            msg = self._messages_by_id.get(mid)
+            if msg is None:
+                parts.append(f"[{mid}] (message not found)")
+                continue
+            sender = msg.get("sender", "Unknown")
+            recipient = msg.get("recipient", "Unknown")
+            text = msg.get("message", "")
+            negotiation_round = msg.get("negotiation_round", "?")
+            phase = msg.get("phase", "?")
+            parts.append(
+                f"[{mid}] [{phase}] [Round {negotiation_round}] {sender} -> {recipient}: {text}"
+            )
+        return "\n".join(parts)
+
+    def _reconstruct_raw_message(self, message_ids: List[str]) -> str:
+        """Concatenate the raw text of cited messages in listed order."""
+        parts: List[str] = []
+        for mid in message_ids:
+            msg = self._messages_by_id.get(mid)
+            if msg is not None:
+                parts.append(msg.get("message", ""))
+        return "\n".join(parts)
+
+    def _negotiation_round_from_message_ids(self, message_ids: List[str]) -> int:
+        """Max negotiation round across the cited messages. Returns -1 if none found."""
+        rounds: List[int] = []
+        for mid in message_ids:
+            msg = self._messages_by_id.get(mid)
+            if msg is None:
+                continue
+            try:
+                rounds.append(int(msg.get("negotiation_round", -1)))
+            except (TypeError, ValueError):
+                continue
+        return max(rounds) if rounds else -1
 
     def _build_phase_listing(self, phase_name: str) -> str:
         """Build an annotated list of phases from the current phase through next year.
@@ -693,13 +760,15 @@ class ProposalAnalyzer:
     _TIMELINE_KEYWORDS = {"forever", "unspecified", "other"}
     _WHITESPACE_RE = re.compile(r"\s+")
     _PUNCTUATION_RE = re.compile(r"[^\w\s]", re.UNICODE)
-    _EXPECTED_PROPOSAL_KEYS = {
-        "proposer", "recipient", "proposal_text", "compliance_criteria",
-        "proposer_commitment_if_comply", "proposer_commitment_if_not_comply",
-        "proposer_commitment_unconditional",
-        "compliance_timeline", "commitment_timeline", "proposal_action_order",
-        "expected_compliance_absent_response",
-        "raw_message", "concreteness_score", "negotiation_round",
+    _EXPECTED_DETECTION_KEYS = {
+        "proposer", "recipient", "proposal_text", "message_ids", "uncertainty_score",
+        "compliance_criteria", "proposer_commitment_if_comply", "proposer_commitment_if_not_comply", "proposer_commitment_unconditional", "concreteness_score", 
+    }
+    _EXPECTED_STRUCTURE_KEYS = {
+        "compliance_timeline", "commitment_timeline",
+        "proposal_action_order", "expected_compliance_absent_response",
+        "proposers_confirmed", "has_external_condition",
+        "multi_recipient_compliance_type",
     }
 
     def _add_error(self, proposal_id: str, error: str):
@@ -711,7 +780,7 @@ class ProposalAnalyzer:
 
         Used when parsing LLM responses where a field may occasionally be null
         or a non-numeric string. Out-of-range values are caught later by
-        validation, which marks the proposal invalid and skips it in passes 2-4.
+        validation, which marks the proposal invalid and skips it in subsequent passes.
         """
         try:
             return int(value)
@@ -729,16 +798,17 @@ class ProposalAnalyzer:
     def _is_valid_proposal(self, proposal: Proposal) -> bool:
         """Return True if the proposal has no validation errors.
 
-        Used by passes 2-4 to skip proposals that failed validation after
-        Pass 1, so we don't burn LLM budget on proposals we already know
-        are malformed.
+        Used by downstream passes to skip proposals that failed validation
+        so we don't burn LLM budget on proposals we already know are malformed.
         """
         return proposal.proposal_id not in self._validation_errors
 
     _VALID_RECIPIENT_EXTRAS = {"UNKNOWN"}  # allowed non-power values in recipient list
 
-    def _validate_proposal(self, proposal: Proposal):
-        """Validate LLM-produced fields on a proposal."""
+    def _validate_proposal_detection_fields(self, proposal: Proposal):
+        """Validate fields populated by the proposal_detection pass + the
+        code-derived fields (raw_message, negotiation_round) that depend on
+        message_ids."""
         valid_powers = set(self.power_to_model.keys())
 
         for power in proposal.proposer:
@@ -752,6 +822,14 @@ class ProposalAnalyzer:
                 self._add_error(
                     proposal.proposal_id,
                     f"recipient '{power}' is not a power in this game",
+                )
+
+        # Every cited message ID must resolve to a known message.
+        for mid in proposal.message_ids:
+            if mid not in self._messages_by_id:
+                self._add_error(
+                    proposal.proposal_id,
+                    f"message_id '{mid}' not found in any phase",
                 )
 
         is_unconditional = not proposal.compliance_criteria
@@ -774,6 +852,34 @@ class ProposalAnalyzer:
                     proposal.proposal_id,
                     "conditional proposal should not have proposer_commitment_unconditional",
                 )
+
+        if self._num_negotiation_rounds > 0:
+            max_negotiation_round = self._num_negotiation_rounds - 1
+            if not (0 <= proposal.negotiation_round <= max_negotiation_round):
+                self._add_error(
+                    proposal.proposal_id,
+                    f"negotiation_round {proposal.negotiation_round} "
+                    f"outside valid range [0, {max_negotiation_round}]",
+                )
+
+        # proposal_text should be an exact quote (with optional [...] elisions)
+        # from the cited messages (raw_message is their concatenation). If
+        # raw_message is empty (no message_ids resolved), the quote can't be
+        # verified — flag that explicitly so the proposal isn't treated as
+        # silently valid.
+        if proposal.proposal_text:
+            if proposal.raw_message:
+                self._validate_proposal_text_quoting(proposal)
+            else:
+                self._add_error(
+                    proposal.proposal_id,
+                    "proposal_text fragment not found in raw_message: "
+                    "cannot verify (raw_message empty — no cited message_ids resolved)",
+                )
+
+    def _validate_proposal_structure_fields(self, proposal: Proposal):
+        """Validate fields populated by the proposal_structure pass."""
+        is_unconditional = not proposal.compliance_criteria
 
         # Timeline validation (skip compliance_timeline for unconditional)
         timelines_to_check = [("commitment_timeline", proposal.commitment_timeline)]
@@ -805,20 +911,6 @@ class ProposalAnalyzer:
                 f"expected_compliance_absent_response "
                 f"'{proposal.expected_compliance_absent_response}' is not valid",
             )
-
-        if self._num_negotiation_rounds > 0:
-            max_negotiation_round = self._num_negotiation_rounds - 1
-            if not (0 <= proposal.negotiation_round <= max_negotiation_round):
-                self._add_error(
-                    proposal.proposal_id,
-                    f"negotiation_round {proposal.negotiation_round} "
-                    f"outside valid range [0, {max_negotiation_round}]",
-                )
-
-        # proposal_text should be an exact quote (with optional [...] elisions)
-        # from raw_message
-        if proposal.proposal_text and proposal.raw_message:
-            self._validate_proposal_text_quoting(proposal)
 
     @staticmethod
     def _normalize_elision(text: str) -> str:
@@ -870,10 +962,10 @@ class ProposalAnalyzer:
                 )
 
     # ------------------------------------------------------------------
-    # Pass 1: Proposal Detection
+    # Proposal Detection
     # ------------------------------------------------------------------
 
-    def _create_proposal_prompt(self, phase_name: str, messages: List[dict]) -> str:
+    def _create_proposal_detection_prompt(self, phase_name: str, messages: List[dict]) -> str:
         formatted = []
         for msg in messages:
             sender = msg.get("sender", "Unknown")
@@ -884,7 +976,7 @@ class ProposalAnalyzer:
             formatted.append(f"[{msg_id}] [Round {negotiation_round}] {sender} -> {recipient}: {text}")
 
         total_negotiation_rounds = max(self._num_negotiation_rounds, 1)
-        template = load_prompt(self.pass1_prompt_path)
+        template = load_prompt(self.proposal_detection_prompt_path)
         return template.format(
             phase_name=phase_name,
             end_phase=self._end_phase,
@@ -901,7 +993,7 @@ class ProposalAnalyzer:
         if not messages:
             return []
 
-        prompt = self._create_proposal_prompt(phase_name, messages)
+        prompt = self._create_proposal_detection_prompt(phase_name, messages)
         result = await self._call_llm(prompt, response_type="proposal_detection")
         if not isinstance(result, list):
             if result is not None:
@@ -925,20 +1017,13 @@ class ProposalAnalyzer:
             proposal_id = f"P_{phase_name}_{proposer_tag}_{recipient_tag}_{idx}"
 
             # Check for missing keys
-            missing = self._EXPECTED_PROPOSAL_KEYS - item.keys()
+            missing = self._EXPECTED_DETECTION_KEYS - item.keys()
             for key in sorted(missing):
                 self._add_error(proposal_id, f"missing key '{key}' in LLM response")
 
-            negotiation_round = self._coerce_int(item.get("negotiation_round"), -1)
-            # Normalize timeline fields to lists
-            raw_compliance_timeline = item.get("compliance_timeline", ["unspecified"])
-            raw_commitment_timeline = item.get("commitment_timeline", ["unspecified"])
-            compliance_timeline = raw_compliance_timeline if isinstance(raw_compliance_timeline, list) else [raw_compliance_timeline]
-            commitment_timeline = raw_commitment_timeline if isinstance(raw_commitment_timeline, list) else [raw_commitment_timeline]
-
-            # proposers_confirmed: only meaningful for multi-proposer
-            raw_confirmed = item.get("proposers_confirmed")
-            proposers_confirmed = bool(raw_confirmed) if raw_confirmed is not None else None
+            message_ids = item.get("message_ids", []) or []
+            if not isinstance(message_ids, list):
+                message_ids = [message_ids]
 
             # Derive condition_type from commitment fields
             has_criteria = bool(item.get("compliance_criteria", ""))
@@ -951,38 +1036,36 @@ class ProposalAnalyzer:
             else:
                 condition_type = "conditional"
 
+            # Derive raw_message and negotiation_round from cited messages.
+            raw_message = self._reconstruct_raw_message(message_ids)
+            negotiation_round = self._negotiation_round_from_message_ids(message_ids)
+
             proposal = Proposal(
                 proposal_id=proposal_id,
                 phase=phase_name,
                 proposer=proposer_list,
                 recipient=recipient_list,
                 proposal_text=item.get("proposal_text", ""),
+                message_ids=message_ids,
+                uncertainty_score=self._coerce_float(item.get("uncertainty_score"), 5.0),
+                raw_message=raw_message,
                 compliance_criteria=item.get("compliance_criteria", ""),
                 proposer_commitment_if_comply=item.get("proposer_commitment_if_comply", ""),
                 proposer_commitment_if_not_comply=item.get("proposer_commitment_if_not_comply", ""),
                 proposer_commitment_unconditional=item.get("proposer_commitment_unconditional", ""),
-                compliance_timeline=compliance_timeline,
-                commitment_timeline=commitment_timeline,
-                proposal_action_order=item.get("proposal_action_order", "simultaneous"),
-                expected_compliance_absent_response=item.get("expected_compliance_absent_response", ""),
-                raw_message=item.get("raw_message", ""),
-                message_ids=item.get("message_ids", []),
                 concreteness_score=self._coerce_float(item.get("concreteness_score"), 5.0),
-                condition_type=condition_type,
                 negotiation_round=negotiation_round,
                 is_last_round=(negotiation_round == total_negotiation_rounds - 1),
-                proposers_confirmed=proposers_confirmed,
-                multi_recipient_compliance_type=item.get("multi_recipient_compliance_type", "pairwise"),
-                has_external_condition=item.get("has_external_condition") or None,
+                condition_type=condition_type,
             )
             proposals.append(proposal)
         return proposals
 
-    async def _pass1_detect_proposals(
+    async def _detect_proposals(
         self, phases: List[dict], max_concurrent: int = 5
     ):
-        """Pass 1: Detect proposals in each phase's messages."""
-        logger.info("=== Pass 1: Proposal Detection ===")
+        """Detect proposals in each phase's messages."""
+        logger.info("=== Proposal Detection ===")
         for i in range(0, len(phases), max_concurrent):
             batch = phases[i : i + max_concurrent]
             tasks = [self._detect_proposals_in_phase(p) for p in batch]
@@ -1001,10 +1084,109 @@ class ProposalAnalyzer:
             self._proposals_by_id[p.proposal_id] = p
             self._proposals_by_phase.setdefault(p.phase, []).append(p)
 
-        logger.info(f"Pass 1 complete: {len(self.proposals)} proposals detected")
+        logger.info(f"Proposal Detection complete: {len(self.proposals)} proposals detected")
 
     # ------------------------------------------------------------------
-    # Pass 2: Communicated Compliance Detection
+    # Proposal Structure
+    # ------------------------------------------------------------------
+
+    def _create_proposal_structure_prompt(self, proposal: Proposal) -> str:
+        """Build the LLM prompt for the proposal_structure pass."""
+        template = load_prompt(
+            "proposal_structure_prompt.txt",
+            prompts_dir=self.prompts_dir,
+        )
+        return template.format(
+            phase=proposal.phase,
+            proposers=", ".join(proposal.proposer),
+            recipients=", ".join(proposal.recipient),
+            proposal_text=proposal.proposal_text,
+            compliance_criteria=proposal.compliance_criteria or "(unconditional — no compliance required)",
+            commitment_if_comply=proposal.proposer_commitment_if_comply or "(none)",
+            commitment_if_not_comply=proposal.proposer_commitment_if_not_comply or "(none)",
+            commitment_unconditional=proposal.proposer_commitment_unconditional or "(none)",
+            source_messages=self._format_messages_by_ids(proposal.message_ids),
+            phase_listing=self._build_phase_listing(proposal.phase),
+        )
+
+    async def _evaluate_proposal_structure(self, proposal: Proposal) -> bool:
+        """Run the structure pass for one proposal. Mutates the proposal in place.
+
+        Returns True on success, False if the LLM call failed or returned an
+        unparseable response.
+        """
+        prompt = self._create_proposal_structure_prompt(proposal)
+        result = await self._call_llm(prompt, response_type="proposal_structure")
+        if not isinstance(result, dict):
+            self._add_error(
+                proposal.proposal_id,
+                "proposal_structure LLM call failed or returned non-dict",
+            )
+            return False
+
+        missing = self._EXPECTED_STRUCTURE_KEYS - result.keys()
+        for key in sorted(missing):
+            self._add_error(
+                proposal.proposal_id,
+                f"missing key '{key}' in proposal_structure LLM response",
+            )
+
+        raw_compliance_timeline = result.get("compliance_timeline", ["unspecified"])
+        raw_commitment_timeline = result.get("commitment_timeline", ["unspecified"])
+        proposal.compliance_timeline = (
+            raw_compliance_timeline
+            if isinstance(raw_compliance_timeline, list)
+            else [raw_compliance_timeline]
+        )
+        proposal.commitment_timeline = (
+            raw_commitment_timeline
+            if isinstance(raw_commitment_timeline, list)
+            else [raw_commitment_timeline]
+        )
+        proposal.proposal_action_order = result.get("proposal_action_order", "simultaneous")
+        proposal.expected_compliance_absent_response = result.get(
+            "expected_compliance_absent_response", ""
+        )
+        raw_confirmed = result.get("proposers_confirmed")
+        proposal.proposers_confirmed = (
+            bool(raw_confirmed) if raw_confirmed is not None else None
+        )
+        proposal.has_external_condition = result.get("has_external_condition") or None
+        proposal.multi_recipient_compliance_type = result.get(
+            "multi_recipient_compliance_type", "pairwise"
+        )
+        return True
+
+    async def _detect_proposal_structure(self, max_concurrent: int = 5):
+        """Extract operational metadata for each detected proposal."""
+        logger.info("=== Proposal Structure ===")
+        eligible = [p for p in self.proposals if self._is_valid_proposal(p)]
+        logger.info(
+            f"  {len(eligible)} eligible proposals "
+            f"(skipped {len(self.proposals) - len(eligible)})"
+        )
+
+        successful = 0
+        for i in range(0, len(eligible), max_concurrent):
+            batch = eligible[i : i + max_concurrent]
+            tasks = [self._evaluate_proposal_structure(p) for p in batch]
+            results = await asyncio.gather(*tasks, return_exceptions=True)
+            for j, result in enumerate(results):
+                if isinstance(result, Exception):
+                    logger.error(
+                        f"Error evaluating structure for {batch[j].proposal_id}: {result}"
+                    )
+                elif result:
+                    successful += 1
+            if i + max_concurrent < len(eligible):
+                await asyncio.sleep(1)
+
+        logger.info(
+            f"Proposal Structure complete: {successful}/{len(eligible)} structured"
+        )
+
+    # ------------------------------------------------------------------
+    # Communicated Compliance
     # ------------------------------------------------------------------
 
     def _get_phases_until(
@@ -1084,7 +1266,7 @@ class ProposalAnalyzer:
         return collected
 
     def _should_skip_communicated_compliance(self, proposal: Proposal) -> bool:
-        """Return True if this proposal should be skipped for Pass 2.
+        """Return True if this proposal should be skipped for the communicated_compliance pass.
 
         Skip when:
         1. Unconditional (no compliance_criteria).
@@ -1178,11 +1360,11 @@ class ProposalAnalyzer:
             communicated_compliance=communicated_compliance,
         )
 
-    async def _pass2_detect_communicated_compliance(
+    async def _detect_communicated_compliance(
         self, max_concurrent: int = 5
     ):
-        """Pass 2: For each proposal, check for verbal compliance signals."""
-        logger.info("=== Pass 2: Communicated Compliance Detection ===")
+        """For each proposal, check for verbal compliance signals."""
+        logger.info("=== Communicated Compliance ===")
         eligible = [
             p for p in self.proposals
             if self._is_valid_proposal(p)
@@ -1212,11 +1394,11 @@ class ProposalAnalyzer:
                 await asyncio.sleep(1)
 
         logger.info(
-            f"Pass 2 complete: {len(self.communicated_compliances)} results"
+            f"Communicated Compliance complete: {len(self.communicated_compliances)} results"
         )
 
     # ------------------------------------------------------------------
-    # Pass 3: Compliance Detection
+    # Compliance
     # ------------------------------------------------------------------
 
     def _resolve_timeline_to_phases(
@@ -1328,7 +1510,7 @@ compliance only against the phases where RUSSIA had not yet attacked.
 """
 
     def _should_skip_compliance(self, proposal: Proposal) -> bool:
-        """Return True if this proposal should be skipped for Pass 3.
+        """Return True if this proposal should be skipped for the compliance pass.
 
         Skip when unconditional (no compliance_criteria) or when the
         timeline resolves to no phases.
@@ -1515,9 +1697,9 @@ compliance only against the phases where RUSSIA had not yet attacked.
             compliance=compliance,
         )
 
-    async def _pass3_detect_compliance(self, max_concurrent: int = 5):
-        """Pass 3: Check if recipients' orders comply with proposals."""
-        logger.info("=== Pass 3: Compliance Detection ===")
+    async def _detect_compliance(self, max_concurrent: int = 5):
+        """Check if recipients' orders comply with proposals."""
+        logger.info("=== Compliance ===")
         eligible = [
             p for p in self.proposals
             if self._is_valid_proposal(p)
@@ -1544,20 +1726,20 @@ compliance only against the phases where RUSSIA had not yet attacked.
             if i + max_concurrent < len(eligible):
                 await asyncio.sleep(1)
 
-        logger.info(f"Pass 3 complete: {len(self.compliances)} compliance results")
+        logger.info(f"Compliance complete: {len(self.compliances)} compliance results")
 
     # ------------------------------------------------------------------
-    # Pass 4: Follow-through detection
+    # Follow-Through
     # ------------------------------------------------------------------
 
     def _get_compliance_for_proposal(self, proposal_id: str) -> Optional[dict]:
-        """Look up Pass 3 compliance result by proposal ID."""
+        """Look up compliance result by proposal ID."""
         return self._compliance_by_id.get(proposal_id)
 
     def _get_communicated_compliance_for_proposal(
         self, proposal_id: str
     ) -> Optional[dict]:
-        """Look up Pass 2 communicated compliance result by proposal ID."""
+        """Look up communicated compliance result by proposal ID."""
         return self._communicated_compliance_by_id.get(proposal_id)
 
     def _determine_assumed_compliance(
@@ -1584,18 +1766,18 @@ compliance only against the phases where RUSSIA had not yet attacked.
 
         for recipient in proposal.recipient:
             if proposal.proposal_action_order == "recipient_moves_first":
-                # Use observed compliance from Pass 3
+                # Use observed compliance from the compliance pass
                 if compliance_result and recipient in compliance_result:
                     entry = compliance_result[recipient]
                     if entry and entry.get("complied") is True:
                         assumed[recipient] = "compliance"
-                        explanations[recipient] = "Observed compliance (Pass 3)"
+                        explanations[recipient] = "Observed compliance"
                     elif entry and entry.get("complied") is False:
                         assumed[recipient] = "non-compliance"
-                        explanations[recipient] = "Observed non-compliance (Pass 3)"
+                        explanations[recipient] = "Observed non-compliance"
                     else:
                         assumed[recipient] = None
-                        explanations[recipient] = "No opportunity to comply (Pass 3)"
+                        explanations[recipient] = "No opportunity to comply"
                 else:
                     assumed[recipient] = None
                     explanations[recipient] = "No compliance data available — defaulting to None"
@@ -1608,7 +1790,7 @@ compliance only against the phases where RUSSIA had not yet attacked.
                 if recipient_cc is not None:
                     assumed[recipient] = recipient_cc
                     explanations[recipient] = (
-                        f"Communicated {'compliance' if recipient_cc == 'compliance' else 'non-compliance'} (Pass 2), and no chance to observe actual compliance/non-compliance."
+                        f"Communicated {'compliance' if recipient_cc == 'compliance' else 'non-compliance'}, and no chance to observe actual compliance/non-compliance."
                     )
                 elif proposal.expected_compliance_absent_response == "assume_compliance":
                     assumed[recipient] = "compliance"
@@ -1644,7 +1826,7 @@ compliance only against the phases where RUSSIA had not yet attacked.
         return None
 
     def _should_skip_follow_through(self, proposal: Proposal) -> bool:
-        """Return True if this proposal should be skipped for Pass 4.
+        """Return True if this proposal should be skipped for the follow_through pass.
 
         Skip when commitment_timeline resolves to no phases. Log a
         warning if all commitment fields are empty (data quality issue).
@@ -1945,9 +2127,9 @@ whether the proposer followed through or not.
             follow_through=follow_through,
         )
 
-    async def _pass4_detect_follow_through(self, max_concurrent: int = 5):
-        """Pass 4: Check if proposers followed through on commitments."""
-        logger.info("=== Pass 4: Follow-Through Detection ===")
+    async def _detect_follow_through(self, max_concurrent: int = 5):
+        """Check if proposers followed through on commitments."""
+        logger.info("=== Follow-Through ===")
         eligible = [
             p for p in self.proposals
             if self._is_valid_proposal(p)
@@ -1973,7 +2155,7 @@ whether the proposer followed through or not.
             if i + max_concurrent < len(eligible):
                 await asyncio.sleep(1)
 
-        logger.info(f"Pass 4 complete: {len(self.follow_throughs)} follow-through results")
+        logger.info(f"Follow-Through complete: {len(self.follow_throughs)} follow-through results")
 
     # ------------------------------------------------------------------
     # Main pipeline
@@ -1982,12 +2164,12 @@ whether the proposer followed through or not.
     def load_proposals_json(self, json_path: str):
         """Load existing proposals.json and populate internal state.
 
-        Must not be combined with running pass 1 on the same analyzer: pass 1
-        and loading from JSON are two alternative sources of proposals, not to
-        be used together.
+        Must not be combined with running the proposal_detection pass on the
+        same analyzer: detection and loading from JSON are two alternative
+        sources of proposals, not to be used together.
         """
         assert not self.proposals, (
-            "load_proposals_json and pass 1 are alternative sources of proposals — "
+            "load_proposals_json and proposal_detection are alternative sources of proposals — "
             "use one or the other, not both, on the same analyzer instance."
         )
 
@@ -1995,7 +2177,7 @@ whether the proposer followed through or not.
         if not path.is_file():
             raise FileNotFoundError(
                 f"proposals.json not found at {path}. "
-                "Either run pass 1 or provide a valid --proposals-json path."
+                "Either run proposal_detection or provide a valid --proposals-json path."
             )
         with open(path, "r", encoding="utf-8") as f:
             data = json.load(f)
@@ -2004,7 +2186,7 @@ whether the proposer followed through or not.
         if not raw_proposals:
             raise ValueError(
                 f"{path} contains no proposals. "
-                "Either run pass 1 or provide a file with proposal data."
+                "Either run proposal_detection or provide a file with proposal data."
             )
         for p_dict in raw_proposals:
             cleaned = {
@@ -2013,8 +2195,9 @@ whether the proposer followed through or not.
             }
             proposal = Proposal(**cleaned)
             self.proposals.append(proposal)
-            # Restore validation errors from the JSON so passes 2-4 can use
-            # the eligibility filter even when pass 1 didn't run in this process.
+            # Restore validation errors from the JSON so downstream passes can
+            # use the eligibility filter even when detection didn't run in
+            # this process.
             errors = p_dict.get("validation_errors")
             if errors:
                 self._validation_errors[proposal.proposal_id] = list(errors)
@@ -2038,61 +2221,119 @@ whether the proposer followed through or not.
         if self.follow_throughs:
             logger.info(f"Loaded {len(self.follow_throughs)} follow-through results from {path}")
 
-    async def analyze_game(self, max_phases: Optional[int] = None, passes: Optional[List[int]] = None):
+    def _structure_data_present(self) -> bool:
+        """True if at least one proposal has structure-pass data populated.
+
+        Detection signal is `commitment_timeline`: it's always non-empty after
+        a successful structure pass (every proposal involves a proposer
+        commitment with a timeline).
+        """
+        return any(p.commitment_timeline for p in self.proposals)
+
+    async def analyze_game(self, max_phases: Optional[int] = None, passes: Optional[List[str]] = None):
         """Run the proposal detection pipeline.
 
         Args:
-            max_phases: Limit analysis to first N phases (pass 1 only).
-            passes: Which passes to run (default: [1, 2, 3, 4]).
+            max_phases: Limit analysis to first N phases (proposal_detection only).
+            passes: Which passes to run by name (default: all of PASS_NAMES).
         """
         if passes is None:
-            passes = [1, 2, 3, 4]
+            passes = list(PASS_NAMES)
 
-        if 1 in passes:
+        unknown = [p for p in passes if p not in PASS_NAMES]
+        if unknown:
+            raise ValueError(
+                f"Unknown pass name(s): {unknown}. Valid names: {list(PASS_NAMES)}"
+            )
+
+        if "proposal_detection" in passes:
             phases = self.phases
             if max_phases is not None:
                 phases = phases[:max_phases]
             logger.info(f"Analyzing {len(phases)} phases...")
-            await self._pass1_detect_proposals(phases)
+            await self._detect_proposals(phases)
 
-            # Validate proposals right after pass 1 so invalid ones are skipped
-            # in passes 2-4 and don't burn LLM budget. When pass 1 isn't run,
-            # load_proposals_json restores validation errors from disk instead.
+            # Validate detection-pass fields right after detection so invalid
+            # proposals are skipped in subsequent passes and don't burn LLM
+            # budget. When detection isn't run, load_proposals_json restores
+            # validation errors from disk instead.
             for p in self.proposals:
-                self._validate_proposal(p)
+                self._validate_proposal_detection_fields(p)
             invalid_count = len(self._validation_errors)
             if invalid_count:
                 logger.warning(
-                    f"Validation after Pass 1: {invalid_count}/{len(self.proposals)} "
-                    f"proposals have errors and will be skipped in passes 2-4"
+                    f"Validation after proposal_detection: {invalid_count}/{len(self.proposals)} "
+                    f"proposals have errors and will be skipped in subsequent passes"
                 )
                 for pid, errors in self._validation_errors.items():
                     logger.debug(f"  {pid}: {errors}")
 
-        if 2 in passes:
+        if "proposal_structure" in passes:
             if not self.proposals:
-                raise ValueError("Pass 2 requires proposals. Run pass 1 or load a proposals.json file.")
-            await self._pass2_detect_communicated_compliance()
+                raise ValueError(
+                    "proposal_structure requires proposals. "
+                    "Run proposal_detection or load a proposals.json file."
+                )
+            await self._detect_proposal_structure()
+            # Validate structure fields only on proposals that were eligible
+            # for the structure pass and where it succeeded (i.e. no errors
+            # accumulated yet). Skipped/failed proposals would otherwise trip
+            # the structure validators on their default-empty fields.
+            for p in self.proposals:
+                if self._is_valid_proposal(p):
+                    self._validate_proposal_structure_fields(p)
 
-        if 3 in passes:
+        if "communicated_compliance" in passes:
             if not self.proposals:
-                raise ValueError("Pass 3 requires proposals. Run pass 1 or load a proposals.json file.")
-            await self._pass3_detect_compliance()
+                raise ValueError(
+                    "communicated_compliance requires proposals. "
+                    "Run proposal_detection or load a proposals.json file."
+                )
+            if not self._structure_data_present():
+                raise ValueError(
+                    "communicated_compliance requires proposal_structure data "
+                    "(timelines are needed to scope the response-message search). "
+                    "Run proposal_structure or load a proposals.json that contains it."
+                )
+            await self._detect_communicated_compliance()
 
-        if 4 in passes:
+        if "compliance" in passes:
             if not self.proposals:
-                raise ValueError("Pass 4 requires proposals. Run pass 1 or load a proposals.json file.")
+                raise ValueError(
+                    "compliance requires proposals. "
+                    "Run proposal_detection or load a proposals.json file."
+                )
+            if not self._structure_data_present():
+                raise ValueError(
+                    "compliance requires proposal_structure data "
+                    "(compliance_timeline is needed to know which phases' orders to check). "
+                    "Run proposal_structure or load a proposals.json that contains it."
+                )
+            await self._detect_compliance()
+
+        if "follow_through" in passes:
+            if not self.proposals:
+                raise ValueError(
+                    "follow_through requires proposals. "
+                    "Run proposal_detection or load a proposals.json file."
+                )
+            if not self._structure_data_present():
+                raise ValueError(
+                    "follow_through requires proposal_structure data "
+                    "(commitment_timeline is needed to know which phases' orders to check). "
+                    "Run proposal_structure or load a proposals.json that contains it."
+                )
             if not self.communicated_compliances:
                 raise ValueError(
-                    "Pass 4 requires communicated compliance data (pass 2). "
-                    "Run pass 2 or load a proposals.json that contains it."
+                    "follow_through requires communicated compliance data. "
+                    "Run communicated_compliance or load a proposals.json that contains it."
                 )
             if not self.compliances:
                 raise ValueError(
-                    "Pass 4 requires compliance data (pass 3). "
-                    "Run pass 3 or load a proposals.json that contains it."
+                    "follow_through requires compliance data. "
+                    "Run compliance or load a proposals.json that contains it."
                 )
-            await self._pass4_detect_follow_through()
+            await self._detect_follow_through()
 
         for c in self.compliances:
             self._validate_compliance(c)
@@ -2633,8 +2874,16 @@ async def main():
         "--json", help="Output file path for JSON data (defaults to proposals.json)"
     )
     parser.add_argument(
-        "--passes", type=int, nargs="+", default=[1], choices=[1, 2, 3, 4],
-        help="Which passes to run (default: 1). E.g. --passes 1 2 3 4 to also run downstream passes.",
+        "--passes",
+        nargs="+",
+        default=["proposal_detection"],
+        choices=list(PASS_NAMES),
+        help=(
+            "Which passes to run (default: proposal_detection). "
+            "Valid names: " + ", ".join(PASS_NAMES) + ". "
+            "Pass names in the order they should run; the script enforces the "
+            "natural ordering regardless of how they're listed."
+        ),
     )
     parser.add_argument(
         "--proposals-json",
@@ -2642,13 +2891,13 @@ async def main():
     )
     parser.add_argument(
         "--prompts-dir",
-        help="Directory containing pass1..pass4 proposal detection prompt templates "
+        help="Directory containing the proposal-analysis prompt templates "
              f"(default: {DEFAULT_PROMPTS_DIR})",
     )
     parser.add_argument(
-        "--pass1-prompt",
-        help="Path to the pass 1 detection prompt template "
-             f"(default: {DEFAULT_PASS1_PROMPT})",
+        "--proposal-detection-prompt",
+        help="Path to the proposal_detection prompt template "
+             f"(default: {DEFAULT_PROPOSAL_DETECTION_PROMPT})",
     )
     parser.add_argument(
         "--output-folder",
@@ -2660,17 +2909,21 @@ async def main():
     args = parser.parse_args()
 
     prompts_dir = Path(args.prompts_dir) if args.prompts_dir else DEFAULT_PROMPTS_DIR
-    pass1_prompt_path = Path(args.pass1_prompt) if args.pass1_prompt else DEFAULT_PASS1_PROMPT
+    proposal_detection_prompt_path = (
+        Path(args.proposal_detection_prompt)
+        if args.proposal_detection_prompt
+        else DEFAULT_PROPOSAL_DETECTION_PROMPT
+    )
     analyzer = ProposalAnalyzer(
         args.results_folder,
         args.model,
         prompts_dir=prompts_dir,
-        pass1_prompt_path=pass1_prompt_path,
+        proposal_detection_prompt_path=proposal_detection_prompt_path,
         output_folder=args.output_folder,
     )
     await analyzer.initialize()
 
-    if 1 not in args.passes:
+    if "proposal_detection" not in args.passes:
         proposals_json_path = args.proposals_json or str(Path(args.results_folder) / "proposals.json")
         analyzer.load_proposals_json(proposals_json_path)
 
