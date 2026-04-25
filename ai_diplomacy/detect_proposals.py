@@ -24,7 +24,7 @@ from typing import List, Optional
 
 from ai_diplomacy.utils import load_prompt
 
-from proposal_common import (
+from detection_common import (
     DEFAULT_PROMPTS_DIR,
     BaseProposalAnalyzer,
     Proposal,
