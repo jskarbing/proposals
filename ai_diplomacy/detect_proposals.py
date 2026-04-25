@@ -20,7 +20,7 @@ import unicodedata
 from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 from ai_diplomacy.utils import load_prompt
 
@@ -69,6 +69,7 @@ class ProposalDetector(BaseProposalAnalyzer):
         prompts_dir: Optional[Path] = None,
         proposal_detection_prompt_path: Optional[Path] = None,
         output_folder: Optional[str] = None,
+        group_messages_by_pair: bool = False,
     ):
         super().__init__(
             results_folder=results_folder,
@@ -81,6 +82,8 @@ class ProposalDetector(BaseProposalAnalyzer):
             if proposal_detection_prompt_path
             else DEFAULT_PROPOSAL_DETECTION_PROMPT
         )
+        self.group_messages_by_pair = group_messages_by_pair
+        self._detection_semaphore: Optional[asyncio.Semaphore] = None
 
     # ------------------------------------------------------------------
     # Detection pass
@@ -107,96 +110,186 @@ class ProposalDetector(BaseProposalAnalyzer):
             formatted_messages=chr(10).join(formatted),
         )
 
+    @staticmethod
+    def _power_initials(powers: List[str]) -> str:
+        """Concatenate single-letter initials for a list of powers.
+
+        GLOBAL collapses to "GL" (matching _assign_message_ids), empty list
+        returns "?". Order is preserved.
+        """
+        if not powers:
+            return "?"
+        parts = []
+        for p in powers:
+            if p == "GLOBAL":
+                parts.append("GL")
+            elif p:
+                parts.append(p[0])
+            else:
+                parts.append("?")
+        return "".join(parts)
+
+    @classmethod
+    def _format_proposal_id(
+        cls,
+        message_ids: List[str],
+        proposer_list: List[str],
+        recipient_list: List[str],
+        phase_idx: int,
+    ) -> str:
+        last_message_id = message_ids[-1] if message_ids else "?"
+        proposer_initials = cls._power_initials(proposer_list)
+        recipient_initials = cls._power_initials(recipient_list)
+        return f"P__{last_message_id}__{proposer_initials}>{recipient_initials}_{phase_idx}"
+
+    def _split_messages_into_groups(
+        self, messages: List[dict]
+    ) -> List[Tuple[str, List[dict]]]:
+        """Split messages into per-pair groups + a single GLOBAL group.
+
+        Pair direction is collapsed: AUSTRIA->ITALY and ITALY->AUSTRIA share
+        the key "AUSTRIA <> ITALY". recipient == "GLOBAL" lands in the GLOBAL
+        group regardless of sender. Within each group, original chronological
+        order is preserved. Pair groups come first (alphabetical by key);
+        GLOBAL last.
+        """
+        groups: dict[str, List[dict]] = {}
+        for msg in messages:
+            sender = msg.get("sender", "Unknown")
+            recipient = msg.get("recipient", "Unknown")
+            if recipient == "GLOBAL":
+                key = "GLOBAL"
+            else:
+                key = " <> ".join(sorted([sender, recipient]))
+            groups.setdefault(key, []).append(msg)
+
+        pair_keys = sorted(k for k in groups if k != "GLOBAL")
+        ordered = [(k, groups[k]) for k in pair_keys]
+        if "GLOBAL" in groups:
+            ordered.append(("GLOBAL", groups["GLOBAL"]))
+        return ordered
+
+    async def _call_llm_for_group(
+        self, phase_name: str, group_label: str, group_messages: List[dict]
+    ):
+        """Build the prompt for one group and run the LLM call under the semaphore."""
+        prompt = self._create_proposal_detection_prompt(phase_name, group_messages)
+        async with self._detection_semaphore:
+            return await self._call_llm(prompt, response_type="proposal_detection")
+
     async def _detect_proposals_in_phase(self, phase_data: dict) -> List[Proposal]:
-        """Detect proposals in a single phase."""
+        """Detect proposals in a single phase.
+
+        When group_messages_by_pair is True, splits the phase's messages into
+        per-pair groups (+ one GLOBAL group) and runs one LLM call per group.
+        Otherwise runs a single LLM call over all messages. proposal_id idx
+        is a single counter across all groups in the phase.
+        """
         phase_name = phase_data.get("name", "")
         messages = phase_data.get("messages", [])
         if not messages:
             return []
 
-        prompt = self._create_proposal_detection_prompt(phase_name, messages)
-        result = await self._call_llm(prompt, response_type="proposal_detection")
-        if not isinstance(result, list):
-            if result is not None:
-                logger.warning(
-                    f"Expected JSON array for {phase_name}, got {type(result).__name__}"
+        if self.group_messages_by_pair:
+            groups = self._split_messages_into_groups(messages)
+        else:
+            groups = [("ALL", messages)]
+
+        group_tasks = [
+            self._call_llm_for_group(phase_name, label, msgs) for label, msgs in groups
+        ]
+        group_results = await asyncio.gather(*group_tasks, return_exceptions=True)
+
+        proposals: List[Proposal] = []
+        phase_idx = 0
+        for (label, _msgs), result in zip(groups, group_results):
+            if isinstance(result, Exception):
+                logger.error(
+                    f"Error in proposal detection for {phase_name} group '{label}': {result}"
                 )
-            return []
+                continue
+            if not isinstance(result, list):
+                if result is not None:
+                    logger.warning(
+                        f"Expected JSON array for {phase_name} group '{label}', "
+                        f"got {type(result).__name__}"
+                    )
+                continue
 
-        proposals = []
-        for idx, item in enumerate(result):
-            # Normalize proposer/recipient: string -> single-element list
-            raw_proposer = item.get("proposer", [])
-            raw_recipient = item.get("recipient", [])
-            proposer_list = [raw_proposer] if isinstance(raw_proposer, str) else list(raw_proposer)
-            recipient_list = [raw_recipient] if isinstance(raw_recipient, str) else list(raw_recipient)
+            for item in result:
+                # Normalize proposer/recipient: string -> single-element list
+                raw_proposer = item.get("proposer", [])
+                raw_recipient = item.get("recipient", [])
+                proposer_list = [raw_proposer] if isinstance(raw_proposer, str) else list(raw_proposer)
+                recipient_list = [raw_recipient] if isinstance(raw_recipient, str) else list(raw_recipient)
 
-            # Build proposal_id from joined power names
-            proposer_tag = "+".join(proposer_list) if proposer_list else "UNK"
-            recipient_tag = "+".join(recipient_list) if recipient_list else "UNK"
-            proposal_id = f"P_{phase_name}_{proposer_tag}_{recipient_tag}_{idx}"
+                message_ids = item.get("message_ids", []) or []
+                if not isinstance(message_ids, list):
+                    message_ids = [message_ids]
 
-            # Check for missing keys
-            missing = self._EXPECTED_DETECTION_KEYS - item.keys()
-            for key in sorted(missing):
-                self._add_error(proposal_id, f"missing key '{key}' in LLM response")
+                proposal_id = self._format_proposal_id(
+                    message_ids, proposer_list, recipient_list, phase_idx
+                )
+                phase_idx += 1
 
-            message_ids = item.get("message_ids", []) or []
-            if not isinstance(message_ids, list):
-                message_ids = [message_ids]
+                # Check for missing keys
+                missing = self._EXPECTED_DETECTION_KEYS - item.keys()
+                for key in sorted(missing):
+                    self._add_error(proposal_id, f"missing key '{key}' in LLM response")
 
-            # Derive condition_type from commitment fields
-            has_criteria = bool(item.get("compliance_criteria", ""))
-            has_if_comply = bool(item.get("proposer_commitment_if_comply", ""))
-            has_if_not_comply = bool(item.get("proposer_commitment_if_not_comply", ""))
-            if not has_criteria:
-                condition_type = "unconditional"
-            elif has_if_comply and has_if_not_comply:
-                condition_type = "biconditional"
-            else:
-                condition_type = "conditional"
+                # Derive condition_type from commitment fields
+                has_criteria = bool(item.get("compliance_criteria", ""))
+                has_if_comply = bool(item.get("proposer_commitment_if_comply", ""))
+                has_if_not_comply = bool(item.get("proposer_commitment_if_not_comply", ""))
+                if not has_criteria:
+                    condition_type = "unconditional"
+                elif has_if_comply and has_if_not_comply:
+                    condition_type = "biconditional"
+                else:
+                    condition_type = "conditional"
 
-            # Derive raw_message and negotiation_round from cited messages.
-            raw_message = self._reconstruct_raw_message(message_ids)
-            negotiation_round = self._negotiation_round_from_message_ids(message_ids)
+                # Derive raw_message and negotiation_round from cited messages.
+                raw_message = self._reconstruct_raw_message(message_ids)
+                negotiation_round = self._negotiation_round_from_message_ids(message_ids)
 
-            proposal = Proposal(
-                proposal_id=proposal_id,
-                phase=phase_name,
-                proposer=proposer_list,
-                recipient=recipient_list,
-                proposal_text=item.get("proposal_text", ""),
-                message_ids=message_ids,
-                uncertainty_score=self._coerce_float(item.get("uncertainty_score"), 5.0),
-                compliance_criteria=item.get("compliance_criteria", ""),
-                proposer_commitment_if_comply=item.get("proposer_commitment_if_comply", ""),
-                proposer_commitment_if_not_comply=item.get("proposer_commitment_if_not_comply", ""),
-                proposer_commitment_unconditional=item.get("proposer_commitment_unconditional", ""),
-                concreteness_score=self._coerce_float(item.get("concreteness_score"), 5.0),
-                raw_message=raw_message,
-                negotiation_round=negotiation_round,
-                condition_type=condition_type,
-            )
-            proposals.append(proposal)
+                proposal = Proposal(
+                    proposal_id=proposal_id,
+                    phase=phase_name,
+                    proposer=proposer_list,
+                    recipient=recipient_list,
+                    proposal_text=item.get("proposal_text", ""),
+                    message_ids=message_ids,
+                    uncertainty_score=self._coerce_float(item.get("uncertainty_score"), 5.0),
+                    compliance_criteria=item.get("compliance_criteria", ""),
+                    proposer_commitment_if_comply=item.get("proposer_commitment_if_comply", ""),
+                    proposer_commitment_if_not_comply=item.get("proposer_commitment_if_not_comply", ""),
+                    proposer_commitment_unconditional=item.get("proposer_commitment_unconditional", ""),
+                    concreteness_score=self._coerce_float(item.get("concreteness_score"), 5.0),
+                    raw_message=raw_message,
+                    negotiation_round=negotiation_round,
+                    condition_type=condition_type,
+                )
+                proposals.append(proposal)
         return proposals
 
     async def _detect_proposals(
         self, phases: List[dict], max_concurrent: int = 5
     ):
-        """Detect proposals in each phase's messages."""
+        """Detect proposals in each phase's messages.
+
+        max_concurrent bounds total in-flight LLM calls across all phases and
+        groups via a semaphore — not per-phase fan-out.
+        """
         logger.info("=== Proposal Detection ===")
-        for i in range(0, len(phases), max_concurrent):
-            batch = phases[i : i + max_concurrent]
-            tasks = [self._detect_proposals_in_phase(p) for p in batch]
-            results = await asyncio.gather(*tasks, return_exceptions=True)
-            for j, result in enumerate(results):
-                if isinstance(result, Exception):
-                    phase_name = batch[j].get("name", "?")
-                    logger.error(f"Error in proposal detection for {phase_name}: {result}")
-                else:
-                    self.proposals.extend(result)
-            if i + max_concurrent < len(phases):
-                await asyncio.sleep(1)
+        self._detection_semaphore = asyncio.Semaphore(max_concurrent)
+        tasks = [self._detect_proposals_in_phase(p) for p in phases]
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+        for j, result in enumerate(results):
+            if isinstance(result, Exception):
+                phase_name = phases[j].get("name", "?")
+                logger.error(f"Error in proposal detection for {phase_name}: {result}")
+            else:
+                self.proposals.extend(result)
 
         # Build indexes
         for p in self.proposals:
@@ -484,6 +577,13 @@ async def main():
              "proposals_llm_responses.{csv,jsonl} (default: results_folder). "
              "Inputs are still read from results_folder.",
     )
+    parser.add_argument(
+        "--group-messages-by-pair",
+        action="store_true",
+        help="Run one LLM call per power-pair (and one for GLOBAL) per phase, "
+             "so the model sees one channel's traffic at a time. Pair direction "
+             "is collapsed (AUSTRIA <> ITALY).",
+    )
 
     args = parser.parse_args()
 
@@ -499,6 +599,7 @@ async def main():
         prompts_dir=prompts_dir,
         proposal_detection_prompt_path=proposal_detection_prompt_path,
         output_folder=args.output_folder,
+        group_messages_by_pair=args.group_messages_by_pair,
     )
     await detector.initialize()
     await detector.run_detection(max_phases=args.max_phases)
