@@ -353,7 +353,7 @@ For each proposal found, return a JSON object with these fields:
   "raw_message": "The full original message containing this
     proposal.",
   "message_ids": ["msg_id", ...],
-  "interest_score": <1-10>,
+  "concreteness_score": <1-10>,
   "negotiation_round": <int>,
   "proposers_confirmed": true/false/null,
   "has_external_condition": "compliance" | "commitment" | null,

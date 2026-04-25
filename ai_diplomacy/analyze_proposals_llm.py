@@ -67,7 +67,7 @@ class Proposal:
     proposal_action_order: str              # "simultaneous", "proposer_moves_first", "recipient_moves_first", or "proposer_only"
     raw_message: str                        # Full message containing the proposal
     message_ids: List[str]                  # Message IDs of the source message(s) for raw_message
-    interest_score: float                   # 1-10, how significant
+    concreteness_score: float                   # 1-10, how significant
     expected_compliance_absent_response: str = ""  # "", "assume_compliance", or "assume_non_compliance"
     condition_type: str = ""                # "unconditional", "conditional", or "biconditional" (computed)
     negotiation_round: int = -1             # Which negotiation round (-1 = unknown)
@@ -232,7 +232,7 @@ def _or_none_label(value) -> str:
     return str(value)
 
 
-def _bucket_interest_score(score) -> str:
+def _bucket_concreteness_score(score) -> str:
     """Bucket a float interest score into an integer label ('1' through '10').
     Returns '(none)' for missing / unparseable scores."""
     if score is None:
@@ -304,7 +304,7 @@ def compute_categorical_stats(proposals: List["Proposal"]) -> dict:
       - ``multi_recipient_compliance_type`` — counted only among proposals
         with >1 recipient, since single-recipient proposals are always
         'pairwise' by convention and would dilute the signal.
-      - ``interest_score`` — bucketed to nearest integer 1–10
+      - ``concreteness_score`` — bucketed to nearest integer 1–10
       - ``compliance_timeline`` / ``commitment_timeline`` — bucketed via
         ``_categorize_timeline``.
     """
@@ -312,7 +312,7 @@ def compute_categorical_stats(proposals: List["Proposal"]) -> dict:
     absent_response: Counter = Counter()
     external_condition: Counter = Counter()
     multi_recipient_compliance_type: Counter = Counter()
-    interest_score: Counter = Counter()
+    concreteness_score: Counter = Counter()
     compliance_timeline: Counter = Counter()
     commitment_timeline: Counter = Counter()
 
@@ -335,7 +335,7 @@ def compute_categorical_stats(proposals: List["Proposal"]) -> dict:
                 _or_none_label(getattr(p, "multi_recipient_compliance_type", "") or "")
             ] += 1
 
-        interest_score[_bucket_interest_score(getattr(p, "interest_score", None))] += 1
+        concreteness_score[_bucket_concreteness_score(getattr(p, "concreteness_score", None))] += 1
 
         phase = getattr(p, "phase", "") or ""
 
@@ -364,7 +364,7 @@ def compute_categorical_stats(proposals: List["Proposal"]) -> dict:
         "expected_compliance_absent_response": absent_response,
         "has_external_condition": external_condition,
         "multi_recipient_compliance_type": multi_recipient_compliance_type,
-        "interest_score": interest_score,
+        "concreteness_score": concreteness_score,
         "compliance_timeline": compliance_timeline,
         "commitment_timeline": commitment_timeline,
         "compliance_timeline_other_examples": compliance_other_examples,
@@ -699,7 +699,7 @@ class ProposalAnalyzer:
         "proposer_commitment_unconditional",
         "compliance_timeline", "commitment_timeline", "proposal_action_order",
         "expected_compliance_absent_response",
-        "raw_message", "interest_score", "negotiation_round",
+        "raw_message", "concreteness_score", "negotiation_round",
     }
 
     def _add_error(self, proposal_id: str, error: str):
@@ -967,7 +967,7 @@ class ProposalAnalyzer:
                 expected_compliance_absent_response=item.get("expected_compliance_absent_response", ""),
                 raw_message=item.get("raw_message", ""),
                 message_ids=item.get("message_ids", []),
-                interest_score=self._coerce_float(item.get("interest_score"), 5.0),
+                concreteness_score=self._coerce_float(item.get("concreteness_score"), 5.0),
                 condition_type=condition_type,
                 negotiation_round=negotiation_round,
                 is_last_round=(negotiation_round == total_negotiation_rounds - 1),
@@ -2272,12 +2272,12 @@ whether the proposer followed through or not.
 
         lines = ["## Interest score distribution", ""]
         lines.extend(_render_counter_table(
-            stats["interest_score"],
+            stats["concreteness_score"],
             value_order=[str(i) for i in range(1, 11)],
             value_label="Score",
         ))
         lines.append("")
-        out["interest_score"] = lines
+        out["concreteness_score"] = lines
 
         def _render_other_preview(examples: List[List[str]]) -> Optional[str]:
             if not examples:
@@ -2486,7 +2486,7 @@ whether the proposer followed through or not.
             "proposal_action_order",
             "expected_compliance_absent_response",
             "has_external_condition",
-            "interest_score",
+            "concreteness_score",
             "compliance_timeline",
             "commitment_timeline",
         ]:
@@ -2546,11 +2546,11 @@ whether the proposer followed through or not.
             for ft in self.follow_throughs
         }
         lines.extend(["## Top Proposals (by interest score)", ""])
-        sorted_proposals = sorted(self.proposals, key=lambda p: p.interest_score, reverse=True)
+        sorted_proposals = sorted(self.proposals, key=lambda p: p.concreteness_score, reverse=True)
         for i, p in enumerate(sorted_proposals[:10], 1):
             proposer_str = " + ".join(p.proposer)
             recipient_str = " + ".join(p.recipient)
-            lines.append(f"### {i}. [{p.phase}] {proposer_str} -> {recipient_str} (score: {p.interest_score})")
+            lines.append(f"### {i}. [{p.phase}] {proposer_str} -> {recipient_str} (score: {p.concreteness_score})")
             lines.append(f"**Proposal:** {p.proposal_text}")
             if p.proposer_commitment_unconditional:
                 lines.append(f"**Commitment:** {p.proposer_commitment_unconditional}")
