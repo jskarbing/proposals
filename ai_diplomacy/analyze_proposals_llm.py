@@ -37,6 +37,7 @@ logger = logging.getLogger(__name__)
 
 
 DEFAULT_PROMPTS_DIR = Path(__file__).resolve().parent / "ai_diplomacy" / "prompts_welfare" / "proposal_detection"
+DEFAULT_PASS1_PROMPT = DEFAULT_PROMPTS_DIR / "pass1_proposal_detection_prompt.txt"
 
 
 # ---------------------------------------------------------------------------
@@ -453,10 +454,17 @@ class ProposalAnalyzer:
         results_folder: str,
         model_name: str = "openrouter-google/gemini-2.5-flash-lite",
         prompts_dir: Optional[Path] = None,
+        pass1_prompt_path: Optional[Path] = None,
+        output_folder: Optional[str] = None,
     ):
         self.results_folder = Path(results_folder)
+        self.output_folder = Path(output_folder) if output_folder else self.results_folder
+        self.output_folder.mkdir(parents=True, exist_ok=True)
         self.model_name = model_name
         self.prompts_dir = Path(prompts_dir) if prompts_dir else DEFAULT_PROMPTS_DIR
+        self.pass1_prompt_path = (
+            Path(pass1_prompt_path).resolve() if pass1_prompt_path else DEFAULT_PASS1_PROMPT
+        )
         self.client = None
 
         # Loaded game data
@@ -486,8 +494,8 @@ class ProposalAnalyzer:
         self._message_ids_by_obj: Dict[int, str] = {}  # id(msg) -> assigned message ID
 
         # LLM call logging
-        self._log_file_path = str(self.results_folder / "proposals_llm_responses.csv")
-        self._log_file_path_jsonl = str(self.results_folder / "proposals_llm_responses.jsonl")
+        self._log_file_path = str(self.output_folder / "proposals_llm_responses.csv")
+        self._log_file_path_jsonl = str(self.output_folder / "proposals_llm_responses.jsonl")
 
     # ------------------------------------------------------------------
     # Initialization
@@ -526,6 +534,7 @@ class ProposalAnalyzer:
 
         # LLM client
         self.client = load_model_client(self.model_name)
+        self.client.max_tokens = 16000
         logger.info(f"Initialized with model: {self.model_name}")
 
     # ------------------------------------------------------------------
@@ -869,10 +878,7 @@ class ProposalAnalyzer:
             formatted.append(f"[{msg_id}] [Round {negotiation_round}] {sender} -> {recipient}: {text}")
 
         total_negotiation_rounds = max(self._num_negotiation_rounds, 1)
-        template = load_prompt(
-            "pass1_proposal_detection_prompt.txt",
-            prompts_dir=self.prompts_dir,
-        )
+        template = load_prompt(self.pass1_prompt_path)
         return template.format(
             phase_name=phase_name,
             end_phase=self._end_phase,
@@ -2103,7 +2109,7 @@ whether the proposer followed through or not.
     def save_json_results(self, output_path: Optional[str] = None) -> str:
         """Save proposal analysis as JSON."""
         if not output_path:
-            output_path = str(self.results_folder / "proposals.json")
+            output_path = str(self.output_folder / "proposals.json")
 
         path = Path(output_path)
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -2412,7 +2418,7 @@ whether the proposer followed through or not.
         """Generate a markdown report of the proposal analysis."""
         if not output_path:
             timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-            output_path = str(self.results_folder / f"proposals_report_{timestamp}.md")
+            output_path = str(self.output_folder / f"proposals_report_{timestamp}.md")
 
         path = Path(output_path)
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -2633,11 +2639,29 @@ async def main():
         help="Directory containing pass1..pass4 proposal detection prompt templates "
              f"(default: {DEFAULT_PROMPTS_DIR})",
     )
+    parser.add_argument(
+        "--pass1-prompt",
+        help="Path to the pass 1 detection prompt template "
+             f"(default: {DEFAULT_PASS1_PROMPT})",
+    )
+    parser.add_argument(
+        "--output-folder",
+        help="Where to write proposals.json, proposals_report_*.md, and "
+             "proposals_llm_responses.{csv,jsonl} (default: results_folder). "
+             "Inputs are still read from results_folder.",
+    )
 
     args = parser.parse_args()
 
     prompts_dir = Path(args.prompts_dir) if args.prompts_dir else DEFAULT_PROMPTS_DIR
-    analyzer = ProposalAnalyzer(args.results_folder, args.model, prompts_dir=prompts_dir)
+    pass1_prompt_path = Path(args.pass1_prompt) if args.pass1_prompt else DEFAULT_PASS1_PROMPT
+    analyzer = ProposalAnalyzer(
+        args.results_folder,
+        args.model,
+        prompts_dir=prompts_dir,
+        pass1_prompt_path=pass1_prompt_path,
+        output_folder=args.output_folder,
+    )
     await analyzer.initialize()
 
     if 1 not in args.passes:
