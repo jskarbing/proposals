@@ -452,7 +452,7 @@ class ProposalAnalyzer:
     def __init__(
         self,
         results_folder: str,
-        model_name: str = "openrouter-google/gemini-2.5-flash-lite",
+        model_name: str = "openrouter-openai/gpt-5.4",
         prompts_dir: Optional[Path] = None,
         pass1_prompt_path: Optional[Path] = None,
         output_folder: Optional[str] = None,
@@ -2618,7 +2618,7 @@ async def main():
     parser.add_argument("results_folder", help="Path to the game results folder")
     parser.add_argument(
         "--model",
-        default="openrouter-google/gemini-2.5-flash-lite",
+        default="openrouter-openai/gpt-5.4",
         help="Model to use for analysis",
     )
     parser.add_argument("--max-phases", type=int, help="Maximum number of phases to analyze")
