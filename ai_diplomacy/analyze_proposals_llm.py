@@ -2627,8 +2627,8 @@ async def main():
         "--json", help="Output file path for JSON data (defaults to proposals.json)"
     )
     parser.add_argument(
-        "--passes", type=int, nargs="+", default=[1, 2, 3, 4], choices=[1, 2, 3, 4],
-        help="Which passes to run (default: 1 2 3 4). E.g. --passes 1 for proposal detection only.",
+        "--passes", type=int, nargs="+", default=[1], choices=[1, 2, 3, 4],
+        help="Which passes to run (default: 1). E.g. --passes 1 2 3 4 to also run downstream passes.",
     )
     parser.add_argument(
         "--proposals-json",
