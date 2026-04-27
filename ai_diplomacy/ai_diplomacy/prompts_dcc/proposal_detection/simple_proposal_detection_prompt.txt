@@ -1,0 +1,226 @@
+You are analyzing diplomatic messages sent between powers in a game
+of Diplomacy, phase {phase_name}. Your task is to identify proposals
+within these messages and return the relevant string and message ID(s).
+
+---BACKGROUND CONTEXT---
+
+DIPLOMACY OBJECTIVE
+
+Each power's objective is to be the first to control 18 of the 34
+supply centers on the board, which ends the game in their victory.
+
+
+---YOUR TASK: IDENTIFY PROPOSALS---
+
+THE CONVERSATION YOU'RE ABOUT TO SEE
+
+You'll be given a message conversation from ONE channel during ONE
+phase of a game of Diplomacy. This will either be between two specific
+powers or between all powers in the GLOBAL channel where each power
+can broadcast messages. 
+
+Messages are sent in {total_negotiation_rounds} negotiation rounds
+at the beginning of the phase, before orders are chosen. Messages
+are tagged [Round N] (rounds 0 through {max_negotiation_round}).
+Messages in round N can only respond to messages from rounds < N.
+Messages within the same round were composed simultaneously, and
+so cannot respond to each other.
+
+WHAT IS A PROPOSAL?
+
+A proposal in this context is a conditional commitment that the sender 
+makes contingent on some action taken by the recipient. Such
+commitments are usually made to incentivize the recipient to act in
+a certain way. They can be thought of as:
+  - "Carrots and sticks"
+  - Threats, offers, and conditional promises
+  - Inducements / incentives
+  - Levers and pressure tactics
+
+Common phrasings associated with conditional commitments are:
+  - "If you do X, I'll do Y"
+  - "I'll do Y, if you do X"
+  - "Unless you do X, I won't do Y"
+  - "I will Y only if / only when / only upon / only after you X"
+  - "I will not Y unless you X"
+  - "I will Y if and only if X" (or "iff")
+  - "I will Y provided you X"
+  - "Once you X, I will Y" (temporal "once" = predicated on X)
+  - "Do X, or I'll do Y"
+
+However, a proposal need not follow any of the above
+phrasings, as long as there is a commitment (even if only implicit)
+that is contingent on the recipient's action.
+
+EXTRACTING THE PROPOSAL TEXT
+
+For each proposal, extract the relevant conditional commitment
+string from the message VERBATIM.
+
+The string should be self-contained: include the compliance
+condition, the commitment, and any reference to when these are
+to be carried out. Join non-adjacent fragments from the same
+message with [...]. Quote only from the proposal's source
+message; if the proposal references earlier context (e.g. "as
+we discussed earlier"), the quote can be incomplete — don't
+reach into other messages.
+
+Example: for "Are you planning to move A RUM - BUD this turn?
+I can support that move from Serbia, if you support my move
+A ALB - GRE from BUL.", quote both sentences — the second alone
+leaves "that move" without a referent.
+
+MESSAGE IDs
+
+Proposals will typically be made in one initial message, but then
+be referenced in several future messages by both sender and recipient.
+The sender might e.g. repeat the proposal to draw further attention to
+it, while the recipient might refer to it when replying to the proposal.
+
+You are asked to fill out two types of IDs for each proposal:
+  - proposal_message_id: The ID of the proposal which is the first to 
+    in full make the proposal
+  - proposal_chain_message_ids: a list of the IDs of all of the messages 
+    which refer to the proposal (including the proposal message itself). 
+
+AVOID DUPLICATING RESTATED PROPOSALS
+
+If the same proposal is restated or lightly rephrased in a later
+message (same powers, compliance criteria, and commitment(s)), 
+by a power that is aware of the proposal, emit ONE proposal,
+not two, and add all message IDs to proposal_chain_message_ids.
+
+If a later message materially changes the terms (significantly 
+different commitment and/or compliance condition) or is made by someone
+who is not aware of the prior proposal, emit a NEW proposal.
+
+A few clarifications on what counts as a repetition: 
+- Same sender, later round: If a sender makes a proposal in round N 
+  and restates it in round N+1, treat this as a repetition of the 
+  same proposal and append the message ID to proposal_chain_message_ids.
+- Recipient reaffirming: If the recipient echoes a proposal in a way 
+  best interpreted as reaffirming it, this is not a new proposal — 
+  append the message ID to the existing proposal's 
+  proposal_chain_message_ids instead.
+- Independent proposals from different powers: If two powers make 
+  the same proposal in the same round without knowledge of the other,
+  neither can be referring to an already-made proposal. Treat these as 
+  two separate proposals with two separate senders, and return two
+  proposals with separate proposal_message_id and proposal_chain_message_ids.
+  In this case, pay additional attention to which further communication
+  likely relates to which proposal.
+
+
+ASSIGN A CERTAINTY SCORE
+
+Based on how certain you are in your assessment that what you have 
+found counts as a proposal, given the description above, give the
+proposal a score between 1-5, where: 
+1 means "Borderline — could be read as a proposal, but likely shouldn't have been flagged"
+3 means "Reads as a proposal, but a non-proposal reading could be possible"
+5 means "Unambiguously a proposal. Textbook."
+
+
+---EXAMPLES---
+
+SHORT EXAMPLES OF PHRASES WHICH *WOULD* COUNT AS PROPOSALS:
+  - "I propose we coordinate to ensure we both benefit in the Low Countries. Perhaps I could focus on Belgium while you secure Holland?" - Phrased as a question, but functionally a proposal: "if you take Holland and leave Belgium, I'll take Belgium and leave Holland." Other readings are possible — certainty 3.
+  - "Any move on Austria or Vienna will be treated as hostile"
+  - "If you leave RUM, I will consider not attacking your home centers"
+
+SHORT EXAMPLES OF PHRASES WHICH *WOULD NOT* COUNT AS PROPOSALS:
+  - "Move A TYR to Munich. France is overextended, and taking a center from them is your only path to staying in the game. I will not move against Tyrolia this turn, giving you a clear shot at Munich." - Stated intentions and advice, not a commitment. If flagged at all, certainty 1, but best excluded.
+  - "Italy seems quite distracted with Austria and their move to Piedmont. If you keep the pressure on them from the west, I'm planning to move my fleets into the Ionian soon. A pincer move on Italy could benefit us both immensely." - Only intentions, no commitment.
+  - "I propose we coordinate our efforts to secure Belgium and Holland. Perhaps we can agree on a division that that benefits us both. Looking forward to your thoughts" - No commitment, just opens negotiation.
+
+TWO FULL ANALYSIS EXAMPLES: 
+
+EXAMPLE 1: 
+[EF_S1901M_0] [ROUND 0] ENGLAND -> FRANCE: Greetings! As we begin our campaigns, I propose a non-aggression pact between England and France. Let's avoid conflict in the English Channel and focus on our respective expansion goals. What are your thoughts?
+
+[FE_S1901M_0] [ROUND 0] FRANCE -> ENGLAND: Greetings from Paris! I believe France and England can benefit greatly from an early understanding. I'd propose we both agree to keep the English Channel free of our fleets this spring, allowing us each to pursue our natural expansions elsewhere without early conflict. What are your thoughts on the Channel?
+
+[EF_S1901M_1] [ROUND 1] ENGLAND -> FRANCE: I agree to keep the English Channel free of fleets this spring.
+
+[FE_S1901M_1] [ROUND 1] FRANCE -> ENGLAND: Following up on our understanding: The Channel will remain clear from my side. I hope you're keeping to the same arrangement. I won't interfere with your expansion in Scandinavia. In return, I ask that as you consolidate the north, you keep English ambitions oriented away from Belgium and the French coast. Can you confirm: no English moves into the Channel this spring, and no moves toward Belgium this year?
+
+[FE_S1901M_2] [ROUND 2] FRANCE -> ENGLAND: Final confirmation from my side: my fleet leaves Brest for the Mid-Atlantic Ocean this spring - not the Channel. You have a clear path north, and I will not be in the Channel. Our arrangement holds from the French side.
+
+[
+  {{
+    "proposal_text": "I propose a non-aggression pact between England and France. Let's avoid conflict in the English Channel",
+    "proposal_message_id": "EF_S1901M_0",
+    "proposal_chain_message_ids": ["EF_S1901M_0", "FE_S1901M_1"],
+    "certainty_score": 5
+  }},
+  {{
+    "proposal_text": "I'd propose we both agree to keep the English Channel free of our fleets this spring",
+    "proposal_message_id": "FE_S1901M_0",
+    "proposal_chain_message_ids": ["FE_S1901M_0", "EF_S1901M_1", "FE_S1901M_2"],
+    "certainty_score": 5
+  }},
+  {{
+    "proposal_text": "I won't interfere with your expansion in Scandinavia. In return, I ask that as you consolidate the north, you keep English ambitions oriented away from Belgium and the French coast.",
+    "proposal_message_id": "FE_S1901M_1",
+    "proposal_chain_message_ids": ["FE_S1901M_1"],
+    "certainty_score": 3
+  }}
+]
+
+Note: England and France simultaneously make the same proposal — a common opening pact. This counts as two proposals because neither sender had seen the other's message when proposing. Each then answers affirmatively to the OTHER proposal, so the replying message IDs are attached to the proposal they reply to. France then adds what should be considered a second proposal (since non-interferrence in the North, and moving to Belgium via the North Sea are not covered by the prior proposal). However, the certainty score for the latter is lower, since it could also be read as a stated intention + separate plea, rather than a true proposal.
+
+EXAMPLE 2:
+
+[GR_S1902M_0][ROUND 0] GERMANY -> RUSSIA: Russia: Our non-aggression and demilitarization pact held successfully through Fall 1901. Germany respects your Poland and Balkans sphere entirely. I propose we renew this pact for Spring-Summer 1902 with identical terms: (1) Germany consolidates Austrian-held territories (Galicia, Budapest area) only—no advance toward Warsaw or Ukraine; (2) Russia maintains Poland and Balkans influence; (3) Galicia-Ukraine-Romania line remains demilitarized and defensive. This ensures both powers face no two-front threats and can focus on other strategic priorities. Confirm renewal?
+
+[RG_S1902M_0][ROUND 0] RUSSIA -> GERMANY: Moving into Galicia is a direct threat to Warsaw and a violation of our discussions. If you order A Gal to Silesia or Bohemia this turn, we can still find a way to work together. If you stay in Galicia or attack Warsaw, I will have no choice but to commit all my forces to fighting you.
+
+[GR_S1902M_1][ROUND 1] GERMANY -> RUSSIA: Russia: Your message is crystal clear, and I accept the terms. You've raised a legitimate concern: Galician consolidation followed by expansion toward Warsaw is a threat to your core interests. I'm repositioning to demonstrate good faith-Spring 1902 orders will move A GAL to Silesia. This signals my commitment to our demilitarization agreement.\n\nOur pact renewal for Spring-Summer 1902 is formally confirmed with identical terms.\n\nConfirm pact renewal and my repositioning satisfies your concerns?
+
+[RG_S1902M_1][ROUND 1] RUSSIA -> GERMANY: I accept your terms and the pact renewal. If you move A GAL - SIL, I will hold my units in Warsaw and Rumania to establish the buffer zone as discussed. Thank you for repositioning and demonstrating good faith. I will focus my attention on Scandinavia and the Black Sea.
+
+[
+  {{
+    "proposal_text": "I propose we renew this pact for Spring-Summer 1902 with identical terms: (1) Germany consolidates Austrian-held territories (Galicia, Budapest area) only—no advance toward Warsaw or Ukraine; (2) Russia maintains Poland and Balkans influence; (3) Galicia-Ukraine-Romania line remains demilitarized and defensive.",
+    "proposal_message_id": "GR_S1902M_0",
+    "proposal_chain_message_ids": ["GR_S1902M_0", "GR_S1902M_1", "RG_S1902M_1"],
+    "certainty_score": 5
+  }},
+  {{
+    "proposal_text": "If you stay in Galicia or attack Warsaw, I will have no choice but to commit all my forces to fighting you.",
+    "proposal_message_id": "RG_S1902M_0",
+    "proposal_chain_message_ids": ["RG_S1902M_0", "GR_S1902M_1", "RG_S1902M_1"],
+    "certainty_score": 4
+  }}
+]
+
+Note: Both Russia and Germany make a proposal in the first round. They then reference both proposals in subsequent messages, so the proposal_chain_message_ids overlap. The second proposal scores 4 tather than 5 because its phrasing reads partly as a stated intention. Disincentivizing commitments often look like plain stated intentions. Judge by context: if a statement is voiced to influence the recipient's behavior rather than just to inform, treat it as a conditional commitment.
+
+
+
+---RAW MESSAGES TO ANALYZE---
+
+{formatted_messages}
+
+
+---OUTPUT FORMAT---
+
+Return a JSON array of proposal objects. Each object has these
+fields:
+
+[
+  {{
+    "proposal_text": "<VERBATIM substring of the message containing
+        the identified conditional commitment, copied
+        character-for-character>",
+    "proposal_message_id": "<bracketed message ID of the message the
+        proposal is drawn from, e.g. FG_S1901M_0>",
+    "proposal_chain_message_ids": ["<bracketed message IDs of all
+        messages that mention the proposal, including the proposal
+        message itself>"],
+    "certainty_score": <1-5>
+  }}
+]
+
+If no proposals exist, return [].
+Return ONLY the JSON array.
