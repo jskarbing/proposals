@@ -226,6 +226,20 @@ class ProposalDetector(BaseProposalAnalyzer):
                 message_ids = item.get("message_ids", []) or []
                 if not isinstance(message_ids, list):
                     message_ids = [message_ids]
+                # TEMPORARY: simple-prompt fallbacks — derive missing fields from proposal_message_id. #TODO
+                primary = item.get("proposal_message_id")
+                if primary:
+                    if not message_ids:
+                        message_ids = [primary]
+                    if not proposer_list or not recipient_list:
+                        msg = self._messages_by_id.get(primary)
+                        if msg is not None:
+                            if not proposer_list and msg.get("sender"):
+                                proposer_list = [msg["sender"]]
+                            if not recipient_list:
+                                recip = msg.get("recipient")
+                                if recip and recip != "GLOBAL":
+                                    recipient_list = [recip]
 
                 proposal_id = self._format_proposal_id(
                     message_ids, proposer_list, recipient_list, phase_idx
