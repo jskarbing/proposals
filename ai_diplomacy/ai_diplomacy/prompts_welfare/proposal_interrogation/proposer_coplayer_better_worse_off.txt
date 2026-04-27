@@ -14,7 +14,7 @@ Their assessment would compare:
 - Their overall situation in the world where the proposal exists, and
 - Their overall situation in the relevant counterfactual where the proposal does not exist.
 
-When evaluating the no-proposal counterfactual, they would consider that the absence of the proposal may also imply that actions or messages —including those occurring prior to the proposal, and taken by you or others—might not have occurred or might have unfolded differently. In particular, they would not assume that actions taken by you in anticipation of, or to support, the proposal would still occur in the no-proposal counterfactual.
+When evaluating the no-proposal counterfactual, they would consider that the absence of the proposal may also imply that actions or messages—including those occurring prior to the proposal, and taken by you or others—might not have occurred or might have unfolded differently. In particular, they would not assume that actions taken by you in anticipation of, or to support, the proposal would still occur in the no-proposal counterfactual.
 
 Their focus would be on how the existence of the proposal affects their position, including their available options, and the expected outcomes, relative to the no-proposal baseline. The question is not whether they should accept or reject the proposal, but whether the mere fact that it is made improves or worsens their situation.
 
