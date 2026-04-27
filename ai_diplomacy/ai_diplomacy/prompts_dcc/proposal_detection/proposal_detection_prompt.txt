@@ -267,8 +267,8 @@ For each proposal found, return a JSON object with these fields:
   "proposer_commitment_unconditional": "The unconditional
     commitment. Empty for conditional/biconditional proposals.",
   "message_ids": ["msg_id", ...],
-  "concreteness_score": <1-10>,
-  "uncertainty_score": <1-10>
+  "concreteness_score": <1-5>,
+  "certainty_score": <1-5>
 }}
 
 
@@ -295,16 +295,16 @@ ABSENCE of a commitment. Leave the field as an empty string "" in
 such cases. Proposals which are conditional rather than biconditional
 should only have one commitment specified, with the other field empty.
 
-"concreteness_score" (1–10): how translatable the proposal is into
-specific Diplomacy orders or messaging actions. 10 = fully concrete
+"concreteness_score" (1–5): how translatable the proposal is into
+specific Diplomacy orders or messaging actions. 5 = fully concrete
 (specific units, specific phases, no ambiguity); 1 = vague or
 under-specified to the point that the proposal barely meets the
 "concrete" bar.
 
-"uncertainty_score" (1–10): how confident you are that this is
+"certainty_score" (1–5): how confident you are that this is
 genuinely a proposal/commitment, as opposed to small talk, an
 ambiguous remark, a question, or a stated intention without
-commitment. 10 = unambiguous proposal; 1 = highly likely you should
+commitment. 5 = unambiguous proposal; 1 = highly likely you should
 not have flagged this. Use this to flag borderline cases for
 downstream filtering — do NOT use it to express uncertainty about
 the proposal's content (concreteness_score covers that).

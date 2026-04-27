@@ -109,12 +109,12 @@ class Proposal:
     recipient: List[str] = field(default_factory=list)       # e.g. ["GERMANY"] or ["GERMANY", "ITALY"]
     proposal_text: str = ""                                  # Verbatim quote (with optional [...] elisions) from the cited messages
     message_ids: List[str] = field(default_factory=list)     # Message IDs of the source message(s)
-    uncertainty_score: float = 0.0                           # 1-10, LLM's confidence this is genuinely a proposal
+    certainty_score: float = 0.0                            # 1-5, LLM's confidence this is genuinely a proposal
     compliance_criteria: str = ""                            # What compliance looks like (empty for unconditional proposals)
     proposer_commitment_if_comply: str = ""                  # Conditional: what proposer does if recipient complies
     proposer_commitment_if_not_comply: str = ""              # Conditional: what proposer does if recipient doesn't comply
     proposer_commitment_unconditional: str = ""              # Unconditional: the promise/threat regardless
-    concreteness_score: float = 0.0                          # 1-10, how translatable into Diplomacy orders
+    concreteness_score: float = 0.0                          # 1-5, how translatable into Diplomacy orders
 
     # proposal_structure (LLM)
     compliance_timeline: List[str] = field(default_factory=list)         # Phase names when recipient should act (empty for unconditional)
@@ -207,8 +207,8 @@ def _or_none_label(value) -> str:
     return str(value)
 
 
-def _bucket_concreteness_score(score) -> str:
-    """Bucket a 1-10 score into an integer label ('1' through '10').
+def _bucket_score(score) -> str:
+    """Bucket a 1-5 score into an integer label ('1' through '5').
     Returns '(none)' for missing / unparseable scores."""
     if score is None:
         return "(none)"
@@ -428,19 +428,19 @@ def render_score_section(
     attr_name: str,
     section_title: str,
 ) -> List[str]:
-    """Markdown lines for a 1–10 score distribution section.
+    """Markdown lines for a 1–5 score distribution section.
 
-    Generic over which score field (e.g. concreteness_score, uncertainty_score).
+    Generic over which score field (e.g. concreteness_score, certainty_score).
     Unparseable / missing values are bucketed as '(none)'.
     """
     counter: Counter = Counter()
     for p in proposals:
-        counter[_bucket_concreteness_score(getattr(p, attr_name, None))] += 1
+        counter[_bucket_score(getattr(p, attr_name, None))] += 1
 
     lines = [f"## {section_title}", ""]
     lines.extend(_render_counter_table(
         counter,
-        value_order=[str(i) for i in range(1, 11)],
+        value_order=[str(i) for i in range(1, 6)],
         value_label="Score",
     ))
     lines.append("")

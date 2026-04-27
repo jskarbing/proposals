@@ -36,7 +36,7 @@ from detection_common import (
     PASS_NAMES,
     BaseProposalAnalyzer,
     Proposal,
-    _bucket_concreteness_score,
+    _bucket_score,
     _first_n_words,
     _or_none_label,
     _render_counter_table,
@@ -1633,7 +1633,7 @@ whether the proposer followed through or not.
         """Render structure-pass categorical breakdown tables.
 
         Returns a dict keyed by section id so ``generate_report`` can splice
-        them in at the right positions. The concreteness/uncertainty score
+        them in at the right positions. The concreteness/certainty score
         sections are NOT included here — those come from common's
         ``render_score_section`` and are rendered separately.
         """
@@ -1791,7 +1791,7 @@ whether the proposer followed through or not.
             recipient_str = " + ".join(p.recipient)
             lines.append(
                 f"### {i}. [{p.phase}] {proposer_str} -> {recipient_str} "
-                f"(concreteness: {p.concreteness_score}, uncertainty: {p.uncertainty_score})"
+                f"(concreteness: {p.concreteness_score}, certainty: {p.certainty_score})"
             )
             lines.append(f"**Proposal:** {p.proposal_text}")
             if p.proposer_commitment_unconditional:
@@ -1879,7 +1879,7 @@ whether the proposer followed through or not.
             self.proposals, "concreteness_score", "Concreteness score distribution"
         ))
         lines.extend(render_score_section(
-            self.proposals, "uncertainty_score", "Uncertainty score distribution"
+            self.proposals, "certainty_score", "Certainty score distribution"
         ))
 
         categorical_sections = self._render_categorical_sections()

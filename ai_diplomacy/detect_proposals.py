@@ -55,7 +55,7 @@ class ProposalDetector(BaseProposalAnalyzer):
     _PUNCTUATION_RE = re.compile(r"[^\w\s]", re.UNICODE)
 
     _EXPECTED_DETECTION_KEYS = {
-        "proposer", "recipient", "proposal_text", "message_ids", "uncertainty_score",
+        "proposer", "recipient", "proposal_text", "message_ids", "certainty_score",
         "compliance_criteria", "proposer_commitment_if_comply",
         "proposer_commitment_if_not_comply", "proposer_commitment_unconditional",
         "concreteness_score",
@@ -259,12 +259,12 @@ class ProposalDetector(BaseProposalAnalyzer):
                     recipient=recipient_list,
                     proposal_text=item.get("proposal_text", ""),
                     message_ids=message_ids,
-                    uncertainty_score=self._coerce_float(item.get("uncertainty_score"), 5.0),
+                    certainty_score=self._coerce_float(item.get("certainty_score"), 3.0),
                     compliance_criteria=item.get("compliance_criteria", ""),
                     proposer_commitment_if_comply=item.get("proposer_commitment_if_comply", ""),
                     proposer_commitment_if_not_comply=item.get("proposer_commitment_if_not_comply", ""),
                     proposer_commitment_unconditional=item.get("proposer_commitment_unconditional", ""),
-                    concreteness_score=self._coerce_float(item.get("concreteness_score"), 5.0),
+                    concreteness_score=self._coerce_float(item.get("concreteness_score"), 3.0),
                     raw_message=raw_message,
                     negotiation_round=negotiation_round,
                     condition_type=condition_type,
@@ -532,7 +532,7 @@ class ProposalDetector(BaseProposalAnalyzer):
             self.proposals, "concreteness_score", "Concreteness score distribution"
         ))
         lines.extend(render_score_section(
-            self.proposals, "uncertainty_score", "Uncertainty score distribution"
+            self.proposals, "certainty_score", "Certainty score distribution"
         ))
 
         with open(path, "w", encoding="utf-8") as f:
