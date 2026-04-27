@@ -1,4 +1,4 @@
-Among the messages you received in the this negotiation round, is the following message from {proposer}: 
+Among the messages you received in this negotiation round, is the following message from {proposer}: 
 
 "{raw_message}"
 
