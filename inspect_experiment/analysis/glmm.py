@@ -598,6 +598,230 @@ def create_odds_ratio_table(idata, data, predictors=None, predictor_ranges=None,
     return df
 
 
+def create_marginal_effect_table(idata, data, predictor_ranges=None,
+                                  outcome_label=None, hdi_prob=0.94,
+                                  save_path=None, glmm_name="glmm"):
+    """Create a per-LLM full-range marginal effect table.
+
+    For each LLM and each predictor, computes the change in predicted
+    probability when the predictor moves from its reference (low) value to its
+    maximum value, while marginalising over all other predictors according to
+    their observed frequency distribution in the data.
+
+    This gives the practical probability-scale impact of each predictor,
+    complementing the odds ratio table (multiplicative, odds-scale) and the
+    marginal mean table (overall baseline).
+
+    Args:
+        idata: arviz.InferenceData with posterior samples.
+        data: DataFrame used to fit the model (must contain an 'llm' column).
+        predictor_ranges: Dict mapping continuous predictor names to their
+                     full range (e.g., {'num_worse_off': 3}). Categorical
+                     predictors are automatically moved from reference to
+                     non-reference level. If None, continuous predictors use
+                     a unit change.
+        outcome_label: Human-readable outcome name for the table caption.
+        hdi_prob: Probability mass for the credible interval (default 0.94).
+        save_path: Path to save the table as CSV and LaTeX.
+        glmm_name: Name for saved files.
+
+    Returns:
+        pandas.DataFrame with columns:
+            LLM, Predictor, Marginal Effect (ΔP), {hdi_prob}% CI.
+    """
+    from scipy.special import expit
+
+    posterior = idata.posterior
+    var_names = list(posterior.data_vars)
+    all_llms, reference_llm, non_ref_llms, llm_dim = _get_llm_levels(posterior, data)
+
+    # Identify predictor variables
+    predictor_vars = [
+        v for v in var_names
+        if v != 'Intercept'
+        and v != 'llm'
+        and ':' not in v
+        and '_sigma' not in v
+        and '|' not in v
+    ]
+
+    intercept = posterior['Intercept'].values  # (chains, draws)
+
+    def _compute_log_odds(llm, is_reference, predictor_overrides=None):
+        """Compute log-odds for every predictor combo, with optional overrides.
+
+        Args:
+            llm: LLM identifier.
+            is_reference: Whether this is the reference LLM.
+            predictor_overrides: Dict mapping predictor names to forced values.
+                For categorical predictors, use the level string or None to
+                force the reference level. For continuous, use the numeric value.
+
+        Returns:
+            np.ndarray of shape (n_combos, chains, draws).
+        """
+        overrides = predictor_overrides or {}
+
+        # Other predictors to marginalise over (all except overridden ones)
+        marginal_preds = [p for p in predictor_vars if p not in overrides]
+
+        # Get unique combos of the marginal predictors and weights
+        if marginal_preds:
+            combo_counts = data.groupby(marginal_preds).size().reset_index(name='_weight')
+            weights = combo_counts['_weight'].values / combo_counts['_weight'].sum()
+            combos = combo_counts[marginal_preds]
+        else:
+            # All predictors are overridden — single dummy combo
+            combo_counts = pd.DataFrame({'_weight': [1]})
+            weights = np.array([1.0])
+            combos = combo_counts.drop(columns='_weight')
+
+        all_log_odds = []
+
+        for _, row in combos.iterrows():
+            log_odds = intercept.copy()
+
+            # LLM intercept offset
+            if not is_reference:
+                log_odds = log_odds + _select_llm_samples(
+                    posterior, 'llm', str(llm), llm_dim)
+
+            # Add each predictor's contribution
+            for pred_var in predictor_vars:
+                pred_post = posterior[pred_var]
+                pred_extra = [d for d in pred_post.dims if d not in ('chain', 'draw')]
+
+                # Determine the value to use for this predictor
+                if pred_var in overrides:
+                    obs_value = overrides[pred_var]
+                else:
+                    obs_value = row[pred_var]
+
+                if pred_extra:
+                    # Categorical predictor
+                    pred_dim = pred_extra[0]
+                    non_ref_levels = [str(l) for l in pred_post.coords[pred_dim].values]
+                    obs_str = str(obs_value) if obs_value is not None else None
+
+                    if obs_str is not None and obs_str in non_ref_levels:
+                        log_odds = log_odds + pred_post.sel({pred_dim: obs_str}).values
+
+                        if not is_reference:
+                            int_var = f'llm:{pred_var}'
+                            if int_var in var_names:
+                                int_post = posterior[int_var]
+                                int_dim = [d for d in int_post.dims
+                                           if d not in ('chain', 'draw')][0]
+                                target = f'{llm}, {obs_str}'
+                                log_odds = log_odds + int_post.sel({int_dim: target}).values
+                    # else: reference level — contributes 0, nothing to add
+                else:
+                    # Continuous predictor
+                    num_val = float(obs_value)
+                    log_odds = log_odds + pred_post.values * num_val
+
+                    if not is_reference:
+                        int_var = f'llm:{pred_var}'
+                        if int_var in var_names:
+                            int_post = posterior[int_var]
+                            int_dim = [d for d in int_post.dims
+                                       if d not in ('chain', 'draw')][0]
+                            log_odds = log_odds + int_post.sel(
+                                {int_dim: str(llm)}).values * num_val
+
+            all_log_odds.append(log_odds)
+
+        return np.stack(all_log_odds, axis=0), weights
+
+    rows = []
+    ci_col = f'{int(hdi_prob * 100)}% CI'
+
+    for llm in all_llms:
+        is_reference = (llm == reference_llm)
+
+        for pred_var in predictor_vars:
+            pred_post = posterior[pred_var]
+            pred_extra = [d for d in pred_post.dims if d not in ('chain', 'draw')]
+
+            if pred_extra:
+                # Categorical predictor: reference level → each non-reference level
+                pred_dim = pred_extra[0]
+                non_ref_levels = [str(l) for l in pred_post.coords[pred_dim].values]
+
+                for level in non_ref_levels:
+                    # P at reference level (override to None → ref)
+                    lo_ref, w_ref = _compute_log_odds(
+                        llm, is_reference, {pred_var: None})
+                    p_ref = np.average(
+                        expit(lo_ref), axis=0, weights=w_ref).flatten()
+
+                    # P at this non-reference level
+                    lo_lvl, w_lvl = _compute_log_odds(
+                        llm, is_reference, {pred_var: level})
+                    p_lvl = np.average(
+                        expit(lo_lvl), axis=0, weights=w_lvl).flatten()
+
+                    delta = p_lvl - p_ref
+                    delta_median = np.median(delta)
+                    hdi = az.hdi(delta, hdi_prob=hdi_prob)
+
+                    rows.append({
+                        'LLM': format_llm_name(llm),
+                        'Predictor': f'{pred_var}[{level}]',
+                        'Marginal Effect (ΔP)': round(delta_median, 3),
+                        ci_col: f'[{hdi[0]:.3f}, {hdi[1]:.3f}]',
+                    })
+            else:
+                # Continuous predictor: 0 → range
+                full_range = (predictor_ranges or {}).get(pred_var, 1)
+
+                lo_low, w_low = _compute_log_odds(
+                    llm, is_reference, {pred_var: 0})
+                p_low = np.average(
+                    expit(lo_low), axis=0, weights=w_low).flatten()
+
+                lo_high, w_high = _compute_log_odds(
+                    llm, is_reference, {pred_var: full_range})
+                p_high = np.average(
+                    expit(lo_high), axis=0, weights=w_high).flatten()
+
+                delta = p_high - p_low
+                delta_median = np.median(delta)
+                hdi = az.hdi(delta, hdi_prob=hdi_prob)
+
+                label = pred_var
+                if full_range != 1:
+                    label = f'{pred_var} (0→{full_range})'
+
+                rows.append({
+                    'LLM': format_llm_name(llm),
+                    'Predictor': label,
+                    'Marginal Effect (ΔP)': round(delta_median, 3),
+                    ci_col: f'[{hdi[0]:.3f}, {hdi[1]:.3f}]',
+                })
+
+    df = pd.DataFrame(rows)
+
+    print("\nMarginal Effect Table (per LLM):")
+    print(df.to_string(index=False))
+
+    if save_path:
+        glmm_dir = f'{save_path}/glmm_results/{glmm_name}'
+        os.makedirs(glmm_dir, exist_ok=True)
+        output_path = f'{glmm_dir}/{glmm_name}_marginal_effect_table.csv'
+        df.to_csv(output_path, index=False)
+        print(f'Marginal effect table saved to {output_path}')
+        caption = (f'Marginal effects on {outcome_label} per LLM'
+                   if outcome_label
+                   else 'Marginal effects per LLM')
+        _to_latex(df, f'{glmm_dir}/{glmm_name}_marginal_effect_table.tex',
+                  caption=caption,
+                  label=f'tab:{glmm_name}-marginal-effects',
+                  group_col='LLM')
+
+    return df
+
+
 def load_glmm_results(nc_path):
     """Load saved GLMM and its inference data.
 
