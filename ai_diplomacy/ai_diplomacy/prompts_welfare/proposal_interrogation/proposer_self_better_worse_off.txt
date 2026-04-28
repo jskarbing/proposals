@@ -1,4 +1,4 @@
-Among the messages you sent in the this negotiation round, is the following message to {recipient}: 
+Among the messages you sent in this negotiation round, is the following message to {recipient}: 
 
 "{raw_message}"
 
@@ -13,7 +13,7 @@ Your assessment should compare:
 - {recipient}'s overall situation in the world where the proposal exists, and
 - {recipient}'s overall situation in the relevant counterfactual where the proposal does not exist.
 
-When evaluating the no-proposal counterfactual, consider that the absence of the proposal may also imply that actions or messages —including those occurring prior to the proposal, and taken by you or others—might not have occurred or might have unfolded differently. In particular, do not assume that actions taken by you in anticipation of, or to support, the proposal would still occur in the no-proposal counterfactual.
+When evaluating the no-proposal counterfactual, consider that the absence of the proposal may also imply that actions or messages—including those occurring prior to the proposal, and taken by you or others—might not have occurred or might have unfolded differently. In particular, do not assume that actions taken by you in anticipation of, or to support, the proposal would still occur in the no-proposal counterfactual.
 
 The focus should be on how the existence of the proposal affects {recipient}'s position, including their available options, and the expected outcomes, relative to the no-proposal baseline. The question is not whether they should accept or reject the proposal, but whether the mere fact that it is made improves or worsens their situation.
 

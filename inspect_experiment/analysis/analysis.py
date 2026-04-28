@@ -10,6 +10,7 @@ from .glmm import (
     summarise_glmm_results,
     create_marginal_mean_table,
     create_odds_ratio_table,
+    create_marginal_effect_table,
     load_glmm_results,
     compare_glmms,
 )
@@ -150,6 +151,10 @@ def analyse_csv(csv_path, save_path):
                                 outcome_label=outcome_label,
                                 predictor_ranges={'num_worse_off': 3},
                                 save_path=save_path, glmm_name=glmm_name)
+        create_marginal_effect_table(result.idata, data,
+                                     outcome_label=outcome_label,
+                                     predictor_ranges={'num_worse_off': 3},
+                                     save_path=save_path, glmm_name=glmm_name)
 
     def plot_glmm_predictions(result: GLMMResult):
         if "num_worse_off" in result.idata.posterior.data_vars:
