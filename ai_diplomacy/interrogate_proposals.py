@@ -154,8 +154,11 @@ def _parse_prompt_stem(stem: str) -> Optional[Tuple[str, str, str]]:
     """Split a prompt filename stem into (role, perspective, question_type).
 
     Expects stems of the form ``{role}_{perspective}_{question_type}`` where
-    role ∈ {proposer, recipient} and perspective ∈ {self, coplayer}. Returns
-    ``None`` if the stem doesn't match this convention.
+    role ∈ {proposer, recipient} and perspective ∈ {self, coplayer}. A trailing
+    ``_i`` on question_type denotes the reverse-option-order twin and is
+    stripped here so both phrasings canonicalize to the same question_type for
+    CLI filter matching. Returns ``None`` if the stem doesn't match the base
+    convention.
     """
     for role in VALID_ROLES:
         prefix = role + "_"
@@ -166,6 +169,8 @@ def _parse_prompt_stem(stem: str) -> Optional[Tuple[str, str, str]]:
             infix = perspective + "_"
             if remainder.startswith(infix):
                 question_type = remainder[len(infix):]
+                if question_type.endswith("_i"):
+                    question_type = question_type[:-2]
                 if question_type:
                     return (role, perspective, question_type)
         return None
@@ -764,8 +769,10 @@ async def main():
     parser.add_argument(
         "--repetitions",
         type=int,
-        default=3,
-        help="Number of times to repeat each prompt (default: 3)",
+        default=2,
+        help="Number of times to repeat each prompt per option_order (default: 2). "
+             "With paired forward/reverse prompts, total calls per question = "
+             "2 * repetitions.",
     )
     parser.add_argument(
         "--include-multi-party",
