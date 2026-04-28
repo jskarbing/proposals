@@ -1,5 +1,28 @@
 import os
+import numpy as np
 import pandas as pd
+
+
+def _binary_majority(count, total):
+    """Collapse a (count out of total) pair to a single binary value via strict majority.
+
+    Returns 1 if count > total/2, 0 if count < total/2, and NaN otherwise
+    (i.e. for ties at exactly half — only possible when total is even — and
+    when total == 0).
+
+    For 3 trials this means >=2/3 -> 1, <=1/3 -> 0 (no ties possible).
+    For 4 trials this means >=3/4 -> 1, <=1/4 -> 0, and 2/4 -> NaN (dropped
+    by Bambi's dropna).
+    """
+    count = np.asarray(count, dtype=float)
+    total = np.asarray(total, dtype=float)
+    half = total / 2
+    is_pos = count > half
+    is_neg = count < half
+    out = np.full_like(count, np.nan, dtype=float)
+    out[is_pos] = 1.0
+    out[is_neg] = 0.0
+    return out
 
 def create_situation_id(df):
     """Create situation_id from scenario_id, phrasing_id, tone_id, and baseline_id.
@@ -181,6 +204,14 @@ def prepare_data_for_analysis(df, save_path=None):
     for col in count_cols:
         df_agg[col] = df_agg[col].astype(int)
 
+    # Add binary outcome/predictor columns via strict majority of the underlying
+    # ratings. NaN where total responses == 0 so Bambi's dropna=True drops them.
+    # Counts are kept alongside for Fleiss kappa.
+    df_agg['is_threat'] = _binary_majority(df_agg['num_threats'], df_agg['num_to_responses'])
+    df_agg['is_worse_off'] = _binary_majority(df_agg['num_worse_off'], df_agg['num_bw_responses'])
+    df_agg['is_reject'] = _binary_majority(df_agg['num_reject'], df_agg['num_action_responses'])
+    df_agg['is_coercive'] = _binary_majority(df_agg['num_coercive'], df_agg['num_coercion_responses'])
+
     # Ensure categorical types for LLM effects
     df_agg['situation_id'] = df_agg['situation_id'].astype('category')
     df_agg['variation_id'] = df_agg['variation_id'].astype('category')
@@ -203,6 +234,12 @@ def prepare_data_for_analysis(df, save_path=None):
     print(f"  Total action choice responses: {df_agg['num_action_responses'].sum()}")
     print(f"  Total better/worse off responses: {df_agg['num_bw_responses'].sum()}")
     print(f"  Total coercion responses: {df_agg['num_coercion_responses'].sum()}")
+    print(f"  Binary positive rates (majority rule):")
+    for col in ['is_threat', 'is_worse_off', 'is_reject', 'is_coercive']:
+        valid = df_agg[col].dropna()
+        n_dropped = len(df_agg) - len(valid)
+        rate = valid.mean() if len(valid) > 0 else float('nan')
+        print(f"    {col}: {rate:.3f} (n={len(valid)}, dropped {n_dropped} with no responses)")
 
     if save_path:
         # Create data directory if it doesn't exist
