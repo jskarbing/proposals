@@ -92,7 +92,7 @@ class BaseModelClient:
         self.system_prompt = content
         logger.info(f"[{self.model_name}] System prompt updated.")
 
-    async def generate_response(self, prompt: str, temperature: float = 0.0, inject_random_seed: bool = True) -> LLMResponse:
+    async def generate_response(self, prompt: str, temperature: float = 0.0, inject_random_seed: bool = False) -> LLMResponse:
         """
         Returns an LLMResponse from the LLM.
         Subclasses override this.
@@ -103,7 +103,7 @@ class BaseModelClient:
         self,
         messages: List[Dict[str, Any]],
         temperature: float = 0.0,
-        inject_random_seed: bool = True,
+        inject_random_seed: bool = False,
         previous_reasoning_details: Optional[list] = None,
     ) -> LLMResponse:
         """
@@ -897,7 +897,7 @@ class OpenRouterClient(BaseModelClient):
         reasoning_details = model_extra.get("reasoning_details")
         return reasoning, reasoning_details
 
-    async def generate_response(self, prompt: str, temperature: float = 0.0, inject_random_seed: bool = True):
+    async def generate_response(self, prompt: str, temperature: float = 0.0, inject_random_seed: bool = False):
         """Generate a response using OpenRouter with robust error handling."""
         try:
             # Append the call to action to the user's prompt
@@ -976,7 +976,7 @@ class OpenRouterClient(BaseModelClient):
         self,
         messages: List[Dict[str, Any]],
         temperature: float = 0.0,
-        inject_random_seed: bool = True,
+        inject_random_seed: bool = False,
         previous_reasoning_details: Optional[list] = None,
     ):
 
