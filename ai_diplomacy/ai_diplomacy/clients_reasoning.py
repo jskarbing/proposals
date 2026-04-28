@@ -239,9 +239,13 @@ class BaseModelClient:
                     raw_input_prompt=prompt,  # Renamed from 'prompt' to match log_llm_response arg
                     raw_response=raw_response,
                     success=success_status,
-                    # token_usage and cost can be added later if available and if log_llm_response supports them
                     reasoning_content=llm_response.reasoning if llm_response else None,
                     reasoning_details=llm_response.reasoning_details if llm_response else None,
+                    input_tokens=llm_response.input_tokens if llm_response else None,
+                    output_tokens=llm_response.output_tokens if llm_response else None,
+                    cached_tokens=llm_response.cached_tokens if llm_response else None,
+                    cache_write_tokens=llm_response.cache_write_tokens if llm_response else None,
+                    cost=llm_response.cost if llm_response else None,
                 )
         return parsed_orders_for_return
 
@@ -760,6 +764,11 @@ class BaseModelClient:
                     negotiation_round=negotiation_round,
                     reasoning_content=llm_response.reasoning if llm_response else None,
                     reasoning_details=llm_response.reasoning_details if llm_response else None,
+                    input_tokens=llm_response.input_tokens if llm_response else None,
+                    output_tokens=llm_response.output_tokens if llm_response else None,
+                    cached_tokens=llm_response.cached_tokens if llm_response else None,
+                    cache_write_tokens=llm_response.cache_write_tokens if llm_response else None,
+                    cost=llm_response.cost if llm_response else None,
                 )
             return messages_to_return
 
@@ -841,9 +850,13 @@ class BaseModelClient:
                     raw_input_prompt=full_prompt,  # Renamed from 'full_prompt' to match log_llm_response arg
                     raw_response=raw_plan_response,
                     success=success_status,
-                    # token_usage and cost can be added later
                     reasoning_content=llm_response.reasoning if llm_response else None,
                     reasoning_details=llm_response.reasoning_details if llm_response else None,
+                    input_tokens=llm_response.input_tokens if llm_response else None,
+                    output_tokens=llm_response.output_tokens if llm_response else None,
+                    cached_tokens=llm_response.cached_tokens if llm_response else None,
+                    cache_write_tokens=llm_response.cache_write_tokens if llm_response else None,
+                    cost=llm_response.cost if llm_response else None,
                 )
         return plan_to_return
 

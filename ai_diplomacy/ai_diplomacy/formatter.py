@@ -116,6 +116,11 @@ async def format_with_gemini_flash(
                 success="Success",
                 reasoning_content=llm_response.reasoning if llm_response else None,
                 reasoning_details=llm_response.reasoning_details if llm_response else None,
+                input_tokens=llm_response.input_tokens if llm_response else None,
+                output_tokens=llm_response.output_tokens if llm_response else None,
+                cached_tokens=llm_response.cached_tokens if llm_response else None,
+                cache_write_tokens=llm_response.cache_write_tokens if llm_response else None,
+                cost=llm_response.cost if llm_response else None,
             )
 
         return formatted_response
@@ -136,6 +141,11 @@ async def format_with_gemini_flash(
                 success=f"Failure: {type(e).__name__}",
                 reasoning_content=llm_response.reasoning if llm_response else None,
                 reasoning_details=llm_response.reasoning_details if llm_response else None,
+                input_tokens=llm_response.input_tokens if llm_response else None,
+                output_tokens=llm_response.output_tokens if llm_response else None,
+                cached_tokens=llm_response.cached_tokens if llm_response else None,
+                cache_write_tokens=llm_response.cache_write_tokens if llm_response else None,
+                cost=llm_response.cost if llm_response else None,
             )
 
         # Return empty structure based on format type
