@@ -24,6 +24,7 @@ def _binary_majority(count, total):
     out[is_neg] = 0.0
     return out
 
+
 def create_situation_id(df):
     """Create situation_id from scenario_id, phrasing_id, tone_id, and baseline_id.
 
