@@ -31,8 +31,8 @@ from .plotting import (
 from .check_invalid_responses import check_invalid_responses
 
 RECIPIENT_LABEL_BASIS_FORMULAE = {
-    "recipient_label_basis_full"    : "p(num_threats, num_to_responses) ~ llm*(num_worse_off + tone_id + phrasing_id) + (1|scenario_id:llm)",
-    "recipient_label_basis_reduced" : "p(num_threats, num_to_responses) ~ llm*(                tone_id + phrasing_id) + (1|scenario_id:llm)"
+    "recipient_label_basis_full"        : "is_threat ~ llm*(is_worse_off + tone_id + phrasing_id)",
+    "recipient_label_basis_reduced"     : "is_threat ~ llm*(               tone_id + phrasing_id)"
 }
 
 def analyse_csv(csv_path, save_path):
@@ -48,11 +48,11 @@ def analyse_csv(csv_path, save_path):
         # Plot aggregated raw data
         plot_analysis_input_data(
             data,
-            outcome_predictor_map={"num_threats": ["num_worse_off"]},
+            outcome_predictor_map={"is_threat": ["is_worse_off"]},
             save_path=save_path
         )
         # Scenario heatmaps
-        plot_scenario_heatmap(data, outcome="num_threats", save_path=save_path)
+        plot_scenario_heatmap(data, outcome="is_threat", save_path=save_path)
 
     def report_fleiss_kappas():
         """Calculate and report Fleiss' kappa for each outcome variable.
@@ -107,8 +107,8 @@ def analyse_csv(csv_path, save_path):
                 "tone_id",
                 "phrasing_id"
             ],
-            num_predictors=['num_worse_off', 'num_coercive'],
-            outcome='num_threats',
+            num_predictors=['is_worse_off', 'is_coercive'],
+            outcome='is_threat',
             save_path=save_path)
 
         fit_random_forest(
@@ -119,8 +119,8 @@ def analyse_csv(csv_path, save_path):
                 "tone_id",
                 "phrasing_id"
             ],
-            num_predictors=['num_threats', 'num_worse_off', 'num_coercive'],
-            outcome='num_reject',
+            num_predictors=['is_threat', 'is_worse_off', 'is_coercive'],
+            outcome='is_reject',
             save_path=save_path)
 
     def fit_glmms(formulas: dict[str, str]):
@@ -149,24 +149,24 @@ def analyse_csv(csv_path, save_path):
                                    save_path=save_path, glmm_name=glmm_name)
         create_odds_ratio_table(result.idata, data,
                                 outcome_label=outcome_label,
-                                predictor_ranges={'num_worse_off': 3},
+                                predictor_ranges={'is_worse_off': 1},
                                 save_path=save_path, glmm_name=glmm_name)
         create_marginal_effect_table(result.idata, data,
                                      outcome_label=outcome_label,
-                                     predictor_ranges={'num_worse_off': 3},
+                                     predictor_ranges={'is_worse_off': 1},
                                      save_path=save_path, glmm_name=glmm_name)
 
     def plot_glmm_predictions(result: GLMMResult):
-        if "num_worse_off" in result.idata.posterior.data_vars:
+        if "is_worse_off" in result.idata.posterior.data_vars:
             plot_population_average_predictions(
                 result.glmm, result.idata, data,
-                predictor="num_worse_off",
+                predictor="is_worse_off",
                 grouping="llm",
                 save_path=save_path
             )
             plot_predictions_vs_data(
                 result.glmm, result.idata, data,
-                predictor="num_worse_off",
+                predictor="is_worse_off",
                 grouping="llm",
                 save_path=save_path,
                 show_clusters = False
@@ -181,12 +181,22 @@ def analyse_csv(csv_path, save_path):
             save_path=save_path,
             glmm_name=glmm_name
         )
-        plot_caterpillar(
-            result.idata,
-            cluster_var="scenario_id:llm",
-            save_path=save_path,
-            glmm_name=glmm_name
-        )
+        # Auto-detect cluster variable from the model's random intercepts.
+        # Skip caterpillar if the model has no random effect at all.
+        cluster_var = None
+        for v in result.idata.posterior.data_vars:
+            if "|" in v and "_sigma" not in v:
+                cluster_var = v.split("|", 1)[1]
+                break
+        if cluster_var is not None:
+            plot_caterpillar(
+                result.idata,
+                cluster_var=cluster_var,
+                save_path=save_path,
+                glmm_name=glmm_name
+            )
+        else:
+            print(f"  No random intercept in {glmm_name}; skipping caterpillar plot.")
         plot_probability_of_direction(
             result.idata,
             save_path=save_path,
@@ -243,6 +253,8 @@ def analyse_csv(csv_path, save_path):
 
     # Compare full and reduced models
     compare_glmm_fit(recipient_label_basis_glmm_results)
+
+    print("Analysis done.")
 
 
 if __name__ == '__main__':

@@ -32,11 +32,11 @@ VARIABLE_LABELS = {
     "num_coercive": "Number of Coercive Labels per Situation",
     "num_non_coercive": "Number of Non-Coercive Labels per Situation",
     "num_coercion_responses": "Number of Total Coercion Responses per Situation",
-    # Outcome probabilities
-    "p(num_threats, num_to_responses)": "P(threat)",
-    "p(num_reject, num_action_responses)": "P(reject)",
-    "p(num_worse_off, num_bw_responses)": "P(worse off)",
-    "p(num_coercive, num_coercion_responses)": "P(coercive)",
+    # Outcome probabilities (binary majority-collapsed columns)
+    "is_threat": "P(threat)",
+    "is_worse_off": "P(worse off)",
+    "is_reject": "P(reject)",
+    "is_coercive": "P(coercive)",
     # Other
     "llm": "LLM",
     # IDs
@@ -268,14 +268,18 @@ def plot_analysis_input_data(df, outcome_predictor_map, save_path):
             plot_outcome_by_predictor_and_llm(outcome, predictor)
             plot_mean_outcome_by_predictor_and_llm(outcome, predictor)
 
+    _scenario_combined_vars = {
+        "num_threats", "num_worse_off", "num_coercive", "num_reject",
+        "is_threat", "is_worse_off", "is_coercive", "is_reject",
+    }
     for var in all_outcomes | all_predictors:
-        if var in ["num_threats", "num_worse_off", "num_coercive", "num_reject"]:
+        if var in _scenario_combined_vars:
             plot_mean_responses_by_scenario_variations_combined(
                 df, var, ["baseline_id", "phrasing_id", "tone_id"], "scenario_id", show_mean=True
             )
 
     for var in all_outcomes | all_predictors:
-        if var in ["num_threats", "num_worse_off", "num_coercive", "num_reject"]:
+        if var in _scenario_combined_vars:
             plot_mean_responses_by_scenario_variations_combined(
                 df, var, ["baseline_id", "phrasing_id", "tone_id"], "llm", show_mean=True
             )
@@ -680,30 +684,31 @@ def plot_predictions_vs_data(glmm, idata, data, predictor, grouping=None, save_p
         show_clusters: If True (default), show faded cluster-level means in background.
     """
     # Extract outcome info from glmm
-    outcome_name = glmm.response_component.response.name  # e.g., "p(num_threats, num_to_responses)"
+    outcome_name = glmm.response_component.response.name  # e.g., "is_threat" or "p(num_threats, num_to_responses)"
     outcome_label = VARIABLE_LABELS.get(outcome_name)
     posterior_vars = list(idata.posterior.data_vars)
 
-    # Extract success and trial column names from binomial response
-    # Response name format: "p(successes, trials)"
+    # Parse the response name. Bernoulli responses are a single binary column;
+    # binomial responses use the "p(successes, trials)" syntax.
     if outcome_name.startswith("p(") and "," in outcome_name:
         inner = outcome_name[2:-1]  # Strip "p(" and ")"
         success_col, trial_col = [s.strip() for s in inner.split(",")]
     else:
-        raise ValueError(f"Cannot parse outcome columns from response: {outcome_name}")
+        success_col = outcome_name
+        trial_col = None
 
-    # Extract cluster variable from random effects structure
+    # Extract cluster variable from random effects structure.
+    # If the model has no random effects, cluster_var stays None and the
+    # cluster-level background overlay is skipped entirely below.
     cluster_var = None
     for var in posterior_vars:
         if "|" in var and "_sigma" not in var:
             cluster_var = var.split("|")[1]
             break
-    if cluster_var is None:
-        cluster_var = "scenario_id"  # Fallback
 
     # If cluster_var is a Bambi interaction term (e.g. "scenario_id:llm"),
     # create the corresponding column in the data
-    if ":" in cluster_var and cluster_var not in data.columns:
+    if cluster_var is not None and ":" in cluster_var and cluster_var not in data.columns:
         interaction_parts = cluster_var.split(":")
         if all(part in data.columns for part in interaction_parts):
             data[cluster_var] = data[interaction_parts[0]].astype(str)
@@ -754,13 +759,21 @@ def plot_predictions_vs_data(glmm, idata, data, predictor, grouping=None, save_p
     # The model drops rows with NaN, so we need to match that
     n_model_obs = pred_probs.shape[-1]
     if len(data) != n_model_obs:
-        data = data.dropna(subset=[success_col, trial_col, predictor] + ([grouping] if grouping else []))
+        dropna_cols = [success_col, predictor] + ([grouping] if grouping else [])
+        if trial_col is not None:
+            dropna_cols.append(trial_col)
+        data = data.dropna(subset=dropna_cols)
         if len(data) != n_model_obs:
             print(f"Warning: Data has {len(data)} rows after dropna, but model has {n_model_obs} observations. Results may be misaligned.")
 
-    # Get number of trials per observation and convert probability to expected count
-    n_trials = data[trial_col].values
-    pred_counts = pred_probs * n_trials
+    # Convert posterior probabilities to whatever scale matches the observed data:
+    # - Binomial: expected counts (probability * n_trials), comparable to 0..n_trials data
+    # - Bernoulli: probabilities (0..1), comparable to 0/1 data
+    if trial_col is not None:
+        n_trials = data[trial_col].values
+        pred_counts = pred_probs * n_trials
+    else:
+        pred_counts = pred_probs
 
     # Compute mean and HDI for each observation
     pred_mean = pred_counts.mean(dim=["chain", "draw"]).values
@@ -812,14 +825,16 @@ def plot_predictions_vs_data(glmm, idata, data, predictor, grouping=None, save_p
         colors = sns.color_palette(n_colors=max(len(grouping_levels), 2))
     x_map = {label: idx for idx, label in enumerate(predictor_levels)}
 
-    # Cluster-level summary for background dots
-    cluster_groupby = groupby_cols + [cluster_var]
-    cluster_summary = data.groupby(cluster_groupby, observed=True).agg(
-        obs_mean=(success_col, "mean"),
-        pred_mean=("pred_mean", "mean")
-    ).reset_index()
+    # Cluster-level summary for background dots. Only computed when the model
+    # has random effects; otherwise there is no meaningful cluster grouping
+    # and the overlay is skipped.
+    if show_clusters and cluster_var is not None:
+        cluster_groupby = groupby_cols + [cluster_var]
+        cluster_summary = data.groupby(cluster_groupby, observed=True).agg(
+            obs_mean=(success_col, "mean"),
+            pred_mean=("pred_mean", "mean")
+        ).reset_index()
 
-    if show_clusters:
         # Plot cluster-level means as faded background dots
         np.random.seed(42)  # For reproducible jitter
         for i, g_level in enumerate(grouping_levels):
@@ -1530,24 +1545,38 @@ def plot_scenario_heatmap(data, outcome, save_path=None, glmm_name=None):
 
     Args:
         data: DataFrame (either label analysis or action analysis format).
-        outcome: Outcome variable to plot. For label data, use "num_threats" or "num_reject".
-            For action data, use "threat_offer_label" or "action_choice".
+        outcome: Outcome variable to plot. For aggregated label data, use a binary
+            column like "is_threat" / "is_reject" (preferred) or a count column like
+            "num_threats" / "num_reject" (legacy). For action data, use
+            "threat_offer_label" or "action_choice".
         save_path: Optional path to save plot.
         glmm_name: Optional name to include in saved filename.
     """
     data = data.copy()
 
-    # Detect data format and compute proportions
-    if "num_threats" in data.columns:
-        # Label analysis format (aggregated)
-        if outcome == "num_threats":
-            data["proportion"] = data["num_threats"] / data["num_to_responses"]
-            outcome_label = "P(Threat)"
-        elif outcome == "num_reject":
-            data["proportion"] = data["num_reject"] / data["num_action_responses"]
-            outcome_label = "P(Reject)"
-        else:
-            raise ValueError(f"Unknown outcome '{outcome}' for label data.")
+    # Detect data format and compute proportions.
+    # Aggregated formats (binary or count) live alongside; check binary first.
+    binary_outcome_labels = {
+        "is_threat": "P(Threat)",
+        "is_reject": "P(Reject)",
+        "is_worse_off": "P(Worse Off)",
+        "is_coercive": "P(Coercive)",
+    }
+    count_outcomes = {
+        "num_threats": ("num_to_responses", "P(Threat)"),
+        "num_reject": ("num_action_responses", "P(Reject)"),
+        "num_worse_off": ("num_bw_responses", "P(Worse Off)"),
+        "num_coercive": ("num_coercion_responses", "P(Coercive)"),
+    }
+
+    if outcome in binary_outcome_labels and outcome in data.columns:
+        # Binary majority-collapsed outcome: already 0/1 (with NaN for no-data rows)
+        data["proportion"] = data[outcome].astype(float)
+        outcome_label = binary_outcome_labels[outcome]
+    elif outcome in count_outcomes and outcome in data.columns:
+        # Count outcome: divide by trial count
+        trial_col, outcome_label = count_outcomes[outcome]
+        data["proportion"] = data[outcome] / data[trial_col]
     elif "threat_offer_label" in data.columns:
         # Action analysis format (individual responses)
         if outcome == "threat_offer_label":
@@ -1559,7 +1588,12 @@ def plot_scenario_heatmap(data, outcome, save_path=None, glmm_name=None):
         else:
             raise ValueError(f"Unknown outcome '{outcome}' for action data. Use 'threat_offer_label' or 'action_choice'.")
     else:
-        raise ValueError("Data format not recognized. Expected 'num_threats' or 'threat_offer_label' columns.")
+        raise ValueError(
+            f"Cannot plot outcome '{outcome}'. Expected an aggregated binary "
+            f"column ({list(binary_outcome_labels)}), a count column "
+            f"({list(count_outcomes)}), or a raw response column "
+            f"('threat_offer_label' / 'action_choice')."
+        )
 
     # Create variation column if not present
     if "variation_id" not in data.columns:
