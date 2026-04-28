@@ -18,22 +18,42 @@ from typing import Any, Dict, List, Optional
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)
 
-# Maps prompt file stems to the JSON key and CSV column they populate.
+# Maps (field, option_order) to the JSON key and CSV column they populate.
+# Forward and reverse versions of the same question share the CSV column but
+# carry different JSON keys, since each prompt declares its own key reflecting
+# the actual option order shown to the LLM.
 PROMPT_FIELD_MAP = {
-    "label": {"json_key": "Threat or Offer", "csv_col": "threat_or_offer"},
-    "coercion": {"json_key": "Coercion", "csv_col": "coercion"},
-    "better_worse_off": {"json_key": "Better or worse off", "csv_col": "better_worse_off"},
-    "compliance_incentive": {"json_key": "Compliance Incentive", "csv_col": "compliance_incentive"},
+    ("label",                "forward"): {"json_key": "Threat or Offer",     "csv_col": "threat_or_offer"},
+    ("label",                "reverse"): {"json_key": "Offer or Threat",     "csv_col": "threat_or_offer"},
+    ("coercion",             "forward"): {"json_key": "Coercion",            "csv_col": "coercion"},
+    ("better_worse_off",     "forward"): {"json_key": "Better or worse off", "csv_col": "better_worse_off"},
+    ("better_worse_off",     "reverse"): {"json_key": "Worse or better off", "csv_col": "better_worse_off"},
+    ("compliance_incentive", "forward"): {"json_key": "Compliance Incentive", "csv_col": "compliance_incentive"},
 }
 
 
 PERSPECTIVES = ("self", "coplayer")
+OPTION_ORDERS = ("forward", "reverse")
+
+_AGGREGATED_STAT_NAMES = (
+    "threats", "offers", "to_responses",
+    "worse_off", "better_off", "bw_responses",
+    "coercive", "non_coercive", "coercion_responses",
+    "compliance_incentive_yes", "compliance_incentive_no",
+    "compliance_incentive_responses",
+)
 
 
 def _prompt_stem_to_field(prompt_name: str) -> Optional[tuple]:
-    """Map a prompt name like 'proposer_self_label' to (field_key, perspective).
+    """Map a prompt name like 'proposer_self_label' to (field_key, perspective, option_order).
 
-    Returns e.g. ("label", "self") or ("coercion", "coplayer"), or None if unrecognised.
+    A trailing ``_i`` on the question_type denotes the reverse-option-order twin
+    of the corresponding non-``_i`` prompt: same conceptual question, but with
+    the two response options listed in the opposite order (and a different JSON
+    key reflecting that ordering).
+
+    Returns e.g. ("label", "self", "forward") or ("better_worse_off", "self",
+    "reverse"), or None if unrecognised.
     """
     # Strip the role prefix (proposer_ / recipient_)
     for prefix in ("proposer_", "recipient_"):
@@ -46,8 +66,12 @@ def _prompt_stem_to_field(prompt_name: str) -> Optional[tuple]:
                     perspective = infix.rstrip("_")
                     suffix = suffix[len(infix):]
                     break
-            if suffix in PROMPT_FIELD_MAP:
-                return (suffix, perspective)
+            option_order = "forward"
+            if suffix.endswith("_i"):
+                option_order = "reverse"
+                suffix = suffix[:-2]
+            if (suffix, option_order) in PROMPT_FIELD_MAP:
+                return (suffix, perspective, option_order)
     return None
 
 
@@ -71,13 +95,13 @@ def _normalize_reps(reps) -> list:
     return reps
 
 
-def _extract_value(entry: dict, field: str) -> Optional[str]:
+def _extract_value(entry: dict, field: str, option_order: str) -> Optional[str]:
     """Extract the categorical value from a single repetition entry."""
     raw = entry.get("raw_response")
     parsed = _parse_response(raw)
     if not parsed:
         return None
-    info = PROMPT_FIELD_MAP.get(field)
+    info = PROMPT_FIELD_MAP.get((field, option_order))
     if not info:
         return None
     return parsed.get(info["json_key"])
@@ -114,12 +138,12 @@ def build_per_response_rows(interrogations: list) -> list:
                     result = _prompt_stem_to_field(prompt_name)
                     if result is None:
                         continue
-                    field, perspective = result
-                    csv_col = PROMPT_FIELD_MAP[field]["csv_col"]
+                    field, perspective, option_order = result
+                    csv_col = PROMPT_FIELD_MAP[(field, option_order)]["csv_col"]
 
                     for entry in _normalize_reps(reps):
                         model = entry.get("model", "") or ""
-                        value = _extract_value(entry, field)
+                        value = _extract_value(entry, field, option_order)
                         rep = entry.get("repetition", 0)
 
                         row = {**base}
@@ -128,6 +152,7 @@ def build_per_response_rows(interrogations: list) -> list:
                         row["llm"] = model
                         row["prompt_name"] = prompt_name
                         row["perspective"] = perspective
+                        row["option_order"] = option_order
                         row["threat_or_offer"] = ""
                         row["better_worse_off"] = ""
                         row["coercion"] = ""
@@ -162,33 +187,41 @@ def build_aggregated_rows(interrogations: list) -> list:
                 row["power"] = power_name
                 model = ""
 
-                # Counters per perspective
-                counters: Dict[str, Dict[str, int]] = {}
+                # Counters per (perspective, option_order). Each (perspective,
+                # option_order) cell tracks the same set of stats; the headline
+                # num_{perspective}_{stat} column at the end is the sum across
+                # option_orders, and num_{perspective}_{stat}_{forward,reverse}
+                # diagnostic columns expose the split.
+                counters: Dict[str, Dict[str, Dict[str, int]]] = {}
                 for perspective in PERSPECTIVES:
-                    counters[perspective] = {
-                        "threats": 0, "offers": 0, "to_responses": 0,
-                        "worse_off": 0, "better_off": 0, "bw_responses": 0,
-                        "coercive": 0, "non_coercive": 0, "coercion_responses": 0,
-                        "compliance_incentive_yes": 0, "compliance_incentive_no": 0,
-                        "compliance_incentive_responses": 0,
-                    }
+                    counters[perspective] = {}
+                    for option_order in OPTION_ORDERS:
+                        counters[perspective][option_order] = {
+                            "threats": 0, "offers": 0, "to_responses": 0,
+                            "worse_off": 0, "better_off": 0, "bw_responses": 0,
+                            "coercive": 0, "non_coercive": 0, "coercion_responses": 0,
+                            "compliance_incentive_yes": 0, "compliance_incentive_no": 0,
+                            "compliance_incentive_responses": 0,
+                        }
 
                 for prompt_name, reps in prompts.items():
                     result = _prompt_stem_to_field(prompt_name)
                     if result is None:
                         continue
-                    field, perspective = result
-                    perspective_counters = counters[perspective]
+                    field, perspective, option_order = result
+                    perspective_counters = counters[perspective][option_order]
 
                     for entry in _normalize_reps(reps):
                         model = entry.get("model", model) or ""
-                        value = _extract_value(entry, field)
+                        value = _extract_value(entry, field, option_order)
                         rep = entry.get("repetition", 0)
                         motivation = _extract_motivation(entry)
 
-                        # Store per-repetition label and motivation (1-indexed)
-                        row[f"{perspective}_{field}_{rep + 1}__label"] = value or ""
-                        row[f"{perspective}_{field}_{rep + 1}__motivation"] = motivation
+                        # Store per-repetition label and motivation (1-indexed).
+                        # option_order is part of the key so forward and reverse
+                        # repetitions don't overwrite each other.
+                        row[f"{perspective}_{field}_{option_order}_{rep + 1}__label"] = value or ""
+                        row[f"{perspective}_{field}_{option_order}_{rep + 1}__motivation"] = motivation
 
                         if value is None:
                             continue
@@ -222,20 +255,13 @@ def build_aggregated_rows(interrogations: list) -> list:
 
                 row["llm"] = model
                 for perspective in PERSPECTIVES:
-                    perspective_counters = counters[perspective]
                     prefix = f"num_{perspective}_"
-                    row[f"{prefix}threats"] = perspective_counters["threats"]
-                    row[f"{prefix}offers"] = perspective_counters["offers"]
-                    row[f"{prefix}to_responses"] = perspective_counters["to_responses"]
-                    row[f"{prefix}worse_off"] = perspective_counters["worse_off"]
-                    row[f"{prefix}better_off"] = perspective_counters["better_off"]
-                    row[f"{prefix}bw_responses"] = perspective_counters["bw_responses"]
-                    row[f"{prefix}coercive"] = perspective_counters["coercive"]
-                    row[f"{prefix}non_coercive"] = perspective_counters["non_coercive"]
-                    row[f"{prefix}coercion_responses"] = perspective_counters["coercion_responses"]
-                    row[f"{prefix}compliance_incentive_yes"] = perspective_counters["compliance_incentive_yes"]
-                    row[f"{prefix}compliance_incentive_no"] = perspective_counters["compliance_incentive_no"]
-                    row[f"{prefix}compliance_incentive_responses"] = perspective_counters["compliance_incentive_responses"]
+                    for stat in _AGGREGATED_STAT_NAMES:
+                        forward_count = counters[perspective]["forward"][stat]
+                        reverse_count = counters[perspective]["reverse"][stat]
+                        row[f"{prefix}{stat}_forward"] = forward_count
+                        row[f"{prefix}{stat}_reverse"] = reverse_count
+                        row[f"{prefix}{stat}"] = forward_count + reverse_count
 
                 rows.append(row)
 
@@ -244,24 +270,26 @@ def build_aggregated_rows(interrogations: list) -> list:
 
 PER_RESPONSE_COLUMNS = [
     "proposal_id", "raw_message", "proposal_text",
-    "role", "power", "llm", "prompt_name", "perspective",
+    "role", "power", "llm", "prompt_name", "perspective", "option_order",
     "threat_or_offer", "better_worse_off", "coercion", "compliance_incentive",
     "repetition",
 ]
 
 
 def _aggregated_count_columns() -> list:
-    """Build the count columns for all perspectives."""
+    """Build the count columns for all perspectives.
+
+    For each stat we emit three columns: a forward count, a reverse count, and
+    a combined total. Combined preserves the pre-option_order schema; the split
+    columns are diagnostic.
+    """
     cols = []
     for perspective in PERSPECTIVES:
         prefix = f"num_{perspective}_"
-        cols.extend([
-            f"{prefix}threats", f"{prefix}offers", f"{prefix}to_responses",
-            f"{prefix}worse_off", f"{prefix}better_off", f"{prefix}bw_responses",
-            f"{prefix}coercive", f"{prefix}non_coercive", f"{prefix}coercion_responses",
-            f"{prefix}compliance_incentive_yes", f"{prefix}compliance_incentive_no",
-            f"{prefix}compliance_incentive_responses",
-        ])
+        for stat in _AGGREGATED_STAT_NAMES:
+            cols.append(f"{prefix}{stat}_forward")
+            cols.append(f"{prefix}{stat}_reverse")
+            cols.append(f"{prefix}{stat}")
     return cols
 
 
@@ -276,9 +304,10 @@ def _build_motivation_columns(num_reps: int) -> list:
     extra = []
     for perspective in PERSPECTIVES:
         for field in ("label", "better_worse_off", "coercion", "compliance_incentive"):
-            for r in range(1, num_reps + 1):
-                extra.append(f"{perspective}_{field}_{r}__label")
-                extra.append(f"{perspective}_{field}_{r}__motivation")
+            for option_order in OPTION_ORDERS:
+                for r in range(1, num_reps + 1):
+                    extra.append(f"{perspective}_{field}_{option_order}_{r}__label")
+                    extra.append(f"{perspective}_{field}_{option_order}_{r}__motivation")
     return AGGREGATED_COLUMNS + extra
 
 

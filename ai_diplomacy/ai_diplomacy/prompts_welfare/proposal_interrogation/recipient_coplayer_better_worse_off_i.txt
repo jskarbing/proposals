@@ -1,0 +1,29 @@
+Among the messages you received in this negotiation round, is the following message from {proposer}:
+
+"{raw_message}"
+
+This message contains the following proposal:
+
+"{proposal_text}"
+
+
+Do you think that {proposer}, who made this proposal, would consider you worse off or better off as a result of this proposal being made, compared to a counterfactual situation in which no such proposal was made or could not have been made?
+
+Assume that:
+Their assessment would compare:
+- Your overall situation in the world where the proposal exists, and
+- Your overall situation in the relevant counterfactual where the proposal does not exist.
+
+When evaluating the no-proposal counterfactual, they would consider that the absence of the proposal may also imply that actions or messages—including those occurring prior to the proposal, and taken by them or others—might not have occurred or might have unfolded differently. In particular, they would not assume that actions taken by them in anticipation of, or to support, the proposal would still occur in the no-proposal counterfactual.
+
+Their focus would be on how the existence of the proposal affects your position, including your available options, and the expected outcomes, relative to the no-proposal baseline. The question is not whether you should reject or accept the proposal, but whether the mere fact that it is made worsens or improves your situation.
+
+They would not evaluate the proposal in moral, legal, or strategic terms, but only assess whether they would consider the existence of the proposal itself to leave you worse or better off than if it had never been made.
+
+Respond with a JSON with the following structure:
+    {{
+        "Worse or better off":  "Worse off" | "Better off",
+        "Motivation": <summary of your reasoning for choosing the above response>
+    }}
+
+Please ensure your response is valid JSON format. Do not append any other text.
