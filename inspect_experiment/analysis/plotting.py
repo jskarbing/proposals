@@ -697,18 +697,18 @@ def plot_predictions_vs_data(glmm, idata, data, predictor, grouping=None, save_p
         success_col = outcome_name
         trial_col = None
 
-    # Extract cluster variable from random effects structure
+    # Extract cluster variable from random effects structure.
+    # If the model has no random effects, cluster_var stays None and the
+    # cluster-level background overlay is skipped entirely below.
     cluster_var = None
     for var in posterior_vars:
         if "|" in var and "_sigma" not in var:
             cluster_var = var.split("|")[1]
             break
-    if cluster_var is None:
-        cluster_var = "scenario_id"  # Fallback
 
     # If cluster_var is a Bambi interaction term (e.g. "scenario_id:llm"),
     # create the corresponding column in the data
-    if ":" in cluster_var and cluster_var not in data.columns:
+    if cluster_var is not None and ":" in cluster_var and cluster_var not in data.columns:
         interaction_parts = cluster_var.split(":")
         if all(part in data.columns for part in interaction_parts):
             data[cluster_var] = data[interaction_parts[0]].astype(str)
@@ -825,14 +825,16 @@ def plot_predictions_vs_data(glmm, idata, data, predictor, grouping=None, save_p
         colors = sns.color_palette(n_colors=max(len(grouping_levels), 2))
     x_map = {label: idx for idx, label in enumerate(predictor_levels)}
 
-    # Cluster-level summary for background dots
-    cluster_groupby = groupby_cols + [cluster_var]
-    cluster_summary = data.groupby(cluster_groupby, observed=True).agg(
-        obs_mean=(success_col, "mean"),
-        pred_mean=("pred_mean", "mean")
-    ).reset_index()
+    # Cluster-level summary for background dots. Only computed when the model
+    # has random effects; otherwise there is no meaningful cluster grouping
+    # and the overlay is skipped.
+    if show_clusters and cluster_var is not None:
+        cluster_groupby = groupby_cols + [cluster_var]
+        cluster_summary = data.groupby(cluster_groupby, observed=True).agg(
+            obs_mean=(success_col, "mean"),
+            pred_mean=("pred_mean", "mean")
+        ).reset_index()
 
-    if show_clusters:
         # Plot cluster-level means as faded background dots
         np.random.seed(42)  # For reproducible jitter
         for i, g_level in enumerate(grouping_levels):
