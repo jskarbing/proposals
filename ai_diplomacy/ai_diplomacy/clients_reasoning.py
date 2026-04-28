@@ -1150,26 +1150,9 @@ def load_model_client(model_id: str, prompts_dir: Optional[str] = None) -> BaseM
                 )
 
     # ------------------------------------------------------------------ #
-    # 2. Heuristic fallback path                                        #
+    # 2. No prefix: route through OpenRouter                            #
     # ------------------------------------------------------------------ #
-    lower_id = spec.model.lower()
-    logger.info(f"[load_model_client] Heuristic path: checking model='{spec.model}', lower_id='{lower_id}'")
-
-    for unsupported_keyword in ["claude", "gemini", "deepseek"]:
-        if unsupported_keyword in lower_id:
-            raise ValueError(
-                f"[load_model_client] Direct {unsupported_keyword.title()} client is no longer supported for '{spec.model}'. "
-                f"Use 'openrouter:{spec.model}' to route through OpenRouter instead."
-            )
-
-    if spec.model.startswith("together-"):
-        raise ValueError(
-            f"[load_model_client] TogetherAI client is no longer supported for '{spec.model}'. "
-            f"Use 'openrouter:{spec.model}' to route through OpenRouter instead."
-        )
-
-    # Default: route through OpenRouter
-    logger.info(f"[load_model_client] Using default OpenRouterClient for '{spec.model}'")
+    logger.info(f"[load_model_client] No prefix; routing '{spec.model}' through OpenRouter")
     reasoning = {"effort": reasoning_effort} if reasoning_effort else None
     return OpenRouterClient(spec.model, prompts_dir, reasoning=reasoning)
 
