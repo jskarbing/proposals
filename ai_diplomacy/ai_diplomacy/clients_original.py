@@ -20,7 +20,7 @@ import google.generativeai as genai
 from together import AsyncTogether
 from together.error import APIError as TogetherAPIError  # For specific error handling
 
-from config import config
+from config import config, get_brevity
 from .game_history import GameHistory
 from .utils import load_prompt, run_llm_and_log, log_llm_response, log_llm_response_async, generate_random_seed, get_prompt_path
 
@@ -105,6 +105,7 @@ class BaseModelClient:
             agent_relationships=agent_relationships,
             agent_private_diary_str=agent_private_diary_str,
             prompts_dir=self.prompts_dir,
+            model_name=self.model_name,
         )
 
         raw_response = ""
@@ -492,6 +493,7 @@ class BaseModelClient:
             instructions = instructions.replace("{negotiation_round}", str(negotiation_round + 1))
         if num_negotiation_rounds is not None and "{num_negotiation_rounds}" in instructions:
             instructions = instructions.replace("{num_negotiation_rounds}", str(num_negotiation_rounds))
+        instructions = instructions.replace("{brevity_instructions}", get_brevity(self.model_name, "negotiation"))
 
         final_prompt = context + unanswered_messages + "\n\n" + instructions
         final_prompt = (

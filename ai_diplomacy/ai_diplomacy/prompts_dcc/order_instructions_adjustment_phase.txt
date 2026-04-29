@@ -17,7 +17,7 @@ e.g. 'A PAR D', 'F LON D'
 
 Your Task:
 1. Reason
-  - comprehensive reasoning about your adjustment decisions
+  - reasoning about your adjustment decisions
 2. Output Moves in JSON
   - return all build/disband orders needed
 
@@ -25,6 +25,7 @@ Respond with this exact format:
 
 Reasoning:
 (Your reasoning goes here)
+{brevity_instructions}
 
 PARSABLE OUTPUT:
 {{

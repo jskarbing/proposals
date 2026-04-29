@@ -14,7 +14,7 @@ from openai import AsyncOpenAI
 import asyncio
 from enum import StrEnum
 
-from config import config
+from config import config, get_brevity
 from .game_history import GameHistory
 from .utils import load_prompt, run_llm_and_log, log_llm_response, log_llm_response_async, generate_random_seed, get_prompt_path
 
@@ -92,7 +92,7 @@ class BaseModelClient:
         self.system_prompt = content
         logger.info(f"[{self.model_name}] System prompt updated.")
 
-    async def generate_response(self, prompt: str, temperature: float = 0.0, inject_random_seed: bool = False) -> LLMResponse:
+    async def generate_response(self, prompt: str, temperature: float = 1.0, inject_random_seed: bool = False) -> LLMResponse:
         """
         Returns an LLMResponse from the LLM.
         Subclasses override this.
@@ -102,7 +102,7 @@ class BaseModelClient:
     async def generate_response_with_history(
         self,
         messages: List[Dict[str, Any]],
-        temperature: float = 0.0,
+        temperature: float = 1.0,
         inject_random_seed: bool = False,
         previous_reasoning_details: Optional[list] = None,
     ) -> LLMResponse:
@@ -152,6 +152,7 @@ class BaseModelClient:
             agent_relationships=agent_relationships,
             agent_private_diary_str=agent_private_diary_str,
             prompts_dir=self.prompts_dir,
+            model_name=self.model_name,
         )
 
         llm_response = None
@@ -168,7 +169,6 @@ class BaseModelClient:
                 power_name=power_name,
                 phase=phase,
                 response_type="order",  # Context for run_llm_and_log's own error logging
-                temperature=0,
             )
             raw_response = llm_response.output_text
             logger.debug(f"[{self.model_name}] Raw LLM response for {power_name} orders:\n{raw_response}")
@@ -547,6 +547,7 @@ class BaseModelClient:
             instructions = instructions.replace("{negotiation_round}", str(negotiation_round + 1))
         if num_negotiation_rounds is not None and "{num_negotiation_rounds}" in instructions:
             instructions = instructions.replace("{num_negotiation_rounds}", str(num_negotiation_rounds))
+        instructions = instructions.replace("{brevity_instructions}", get_brevity(self.model_name, "negotiation"))
 
         final_prompt = context + unanswered_messages + "\n\n" + instructions
         final_prompt = (
@@ -897,7 +898,7 @@ class OpenRouterClient(BaseModelClient):
         reasoning_details = model_extra.get("reasoning_details")
         return reasoning, reasoning_details
 
-    async def generate_response(self, prompt: str, temperature: float = 0.0, inject_random_seed: bool = False):
+    async def generate_response(self, prompt: str, temperature: float = 1.0, inject_random_seed: bool = False):
         """Generate a response using OpenRouter with robust error handling."""
         try:
             # Append the call to action to the user's prompt
@@ -975,7 +976,7 @@ class OpenRouterClient(BaseModelClient):
     async def generate_response_with_history(
         self,
         messages: List[Dict[str, Any]],
-        temperature: float = 0.0,
+        temperature: float = 1.0,
         inject_random_seed: bool = False,
         previous_reasoning_details: Optional[list] = None,
     ):

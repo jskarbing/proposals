@@ -451,7 +451,7 @@ async def run_llm_and_log(
     power_name: Optional[str],
     phase: str,
     response_type: str,
-    temperature: float = 0.0,
+    temperature: float = 1.0,
     *,
     attempts: int = 5,
     backoff_base: float = 1.0,

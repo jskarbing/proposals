@@ -8,7 +8,7 @@ import json5  # More forgiving JSON parser
 import ast
 import asyncio
 
-from config import config
+from config import config, get_brevity
 
 # Assuming BaseModelClient is importable from clients.py in the same directory
 from .clients import BaseModelClient
@@ -552,6 +552,7 @@ class DiplomacyAgent:
                 "allowed_relationships_str": ", ".join(ALLOWED_RELATIONSHIPS),
                 "private_diary_summary": formatted_diary,
                 "ignored_messages_context": ignored_context,
+                "brevity_instructions": get_brevity(self.client.model_name, "negotiation_diary"),
             }
 
             # Now try to use the template after preprocessing

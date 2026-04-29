@@ -5,7 +5,7 @@ Module for constructing prompts for LLM interactions in the Diplomacy game.
 import logging
 from typing import Dict, List, Optional, Any  # Added Any for game type placeholder
 
-from config import config
+from config import config, get_brevity
 from .utils import load_prompt, get_prompt_path, get_board_state
 from .possible_order_context import (
     generate_rich_order_context,
@@ -207,6 +207,7 @@ def construct_order_generation_prompt(
     agent_relationships: Optional[Dict[str, str]] = None,
     agent_private_diary_str: Optional[str] = None,
     prompts_dir: Optional[str] = None,
+    model_name: Optional[str] = None,
 ) -> str:
     """Constructs the final prompt for order generation.
 
@@ -220,6 +221,7 @@ def construct_order_generation_prompt(
         agent_relationships: Optional dictionary of agent's relationships with other powers.
         agent_private_diary_str: Optional string of agent's private diary.
         prompts_dir: Optional path to the prompts directory.
+        model_name: Optional model identifier, used to inject model-specific brevity instructions.
 
     Returns:
         A string containing the complete prompt for the LLM.
@@ -229,15 +231,19 @@ def construct_order_generation_prompt(
     # Pick the phase-specific instruction file (using unformatted versions)
     phase_code = board_state["phase"][-1]  # 'M' (movement), 'R', or 'A' / 'B'
 
-    # Determine base instruction file name
+    # Determine base instruction file name + brevity task key
     if phase_code == "M":
         base_instruction_file = "order_instructions_movement_phase"
+        brevity_task = "order_movement"
     elif phase_code in ("A", "B"):  # builds / adjustments
         base_instruction_file = "order_instructions_adjustment_phase"
+        brevity_task = "order_adjustment"
     elif phase_code == "R":  # retreats
         base_instruction_file = "order_instructions_retreat_phase"
+        brevity_task = "order_retreat"
     else:  # unexpected – default to movement rules
         base_instruction_file = "order_instructions_movement_phase"
+        brevity_task = "order_movement"
 
     # Check if country-specific prompts are enabled
     if config.COUNTRY_SPECIFIC_PROMPTS:
@@ -253,6 +259,10 @@ def construct_order_generation_prompt(
         # Load generic instruction file
         instructions_file = get_prompt_path(f"{base_instruction_file}.txt")
         instructions = load_prompt(instructions_file, prompts_dir=prompts_dir)
+
+    # Fill {brevity_instructions} placeholder; the file's other braces are escaped JSON ({{...}})
+    instructions = instructions.format(brevity_instructions=get_brevity(model_name, brevity_task))
+
     _use_simple = config.SIMPLE_PROMPTS
 
     include_order_history = False # defaulting to not include order history in order generation prompt, since LLMs exhibit a tendency to be influenced by these which worsens performance

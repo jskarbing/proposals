@@ -65,3 +65,23 @@ class Configuration(BaseSettings):
 
 
 config = Configuration()
+
+
+# Per-model brevity instructions to mitigate truncation from verbose models.
+# Inserted into prompts via the {brevity_instructions} placeholder.
+# Models not listed here receive an empty string (no change to prompt).
+BREVITY_BY_MODEL: dict[str, dict[str, str]] = {
+    "anthropic/claude-sonnet-4-6": {
+        "order_movement":    "Aim for around 5 sentences in your reasoning.",
+        "order_adjustment":  "Aim for around 5 sentences in your reasoning.",
+        "order_retreat":     "Aim for around 5 sentences in your reasoning.",
+        "negotiation":       "Aim for around 5 sentences of reasoning, and a maximum of 4 sentences per message.",
+        "negotiation_diary": "Aim for around 10 sentences total across the summary and intent fields combined.",
+    },
+}
+
+
+def get_brevity(model_name: Optional[str], task: str) -> str:
+    if model_name is None:
+        return ""
+    return BREVITY_BY_MODEL.get(model_name, {}).get(task, "")
