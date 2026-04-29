@@ -71,10 +71,9 @@ config = Configuration()
 # Inserted into prompts via the {brevity_instructions} placeholder.
 # Models not listed here receive an empty string (no change to prompt).
 _DEFAULT_BREVITY = {
-    "order_movement":    "Aim for around 5 sentences in your reasoning.",
-    "order_adjustment":  "Aim for around 5 sentences in your reasoning.",
-    "order_retreat":     "Aim for around 5 sentences in your reasoning.",
-    "negotiation":       "Aim for around 5 sentences of reasoning, and a maximum of 3 sentences per message.",
+    "order_movement":    "Use extended thinking before deciding on your moves. Aim for around 5 sentences in your Reasoning output.",
+    "order_adjustment":  "Use extended thinking before deciding on your moves. Aim for around 5 sentences in your Reasoning output.",
+    "order_retreat":     "Use extended thinking before deciding on your moves. Aim for around 5 sentences in your Reasoning output.",    "negotiation":       "Aim for around 5 sentences of reasoning, and a maximum of 3 sentences per message.",
     "negotiation_diary": "Aim for around 10 sentences total across the summary and intent fields combined.",
 }
 
