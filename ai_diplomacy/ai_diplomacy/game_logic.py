@@ -157,6 +157,10 @@ async def save_game_state(
             if hist and hist.phase_summaries:
                 phase_block["state_phase_summaries"] = hist.phase_summaries
 
+            # Save the per-phase sequential speaker order (empty for phases with no negotiation)
+            if hist and hist.negotiation_order:
+                phase_block["negotiation_order"] = list(hist.negotiation_order)
+
     # 4.  Top-level metadata ----------------------------------------------------
     saved_game["phase_summaries"] = getattr(game, "phase_summaries", {})
     saved_game["final_agent_states"] = {
@@ -266,7 +270,12 @@ def load_game_state(
             game_history.add_message(
                 phase_name, msg["sender"], msg["recipient"], msg["message"],
                 negotiation_round=msg.get("negotiation_round"),
+                position_in_round=msg.get("position_in_round"),
             )
+
+        # Restore the phase's negotiation speaker order if it was saved
+        if "negotiation_order" in phase_data and ph_obj is not None:
+            ph_obj.negotiation_order = list(phase_data["negotiation_order"])
 
         # Plans
         for p_name, plan in phase_data.get("state_history_plans", {}).items():
