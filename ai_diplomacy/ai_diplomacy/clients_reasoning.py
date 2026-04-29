@@ -667,9 +667,17 @@ class BaseModelClient:
             json_blocks = []
             json_decode_error_occurred = False
 
-            # For formatted response, we expect a clean JSON array
+            # The conversation prompt asks the LLM to return a "Reasoning: ..."
+            # preamble followed by "PARSABLE OUTPUT:\n[...]". Strip the preamble
+            # so json.loads sees only the JSON array. If the marker isn't found,
+            # fall back to parsing the whole response.
+            parsable_match = re.search(
+                r"PARSABLE OUTPUT:\s*(\[[\s\S]*\])", formatted_response
+            )
+            json_candidate = parsable_match.group(1) if parsable_match else formatted_response
+
             try:
-                data = json.loads(formatted_response)
+                data = json.loads(json_candidate)
                 if isinstance(data, list):
                     parsed_messages = data
                     json_blocks = [json.dumps(item) for item in data if isinstance(item, dict)]
