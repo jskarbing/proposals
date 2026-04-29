@@ -92,7 +92,7 @@ class BaseModelClient:
         self.system_prompt = content
         logger.info(f"[{self.model_name}] System prompt updated.")
 
-    async def generate_response(self, prompt: str, temperature: float = 0.0, inject_random_seed: bool = False) -> LLMResponse:
+    async def generate_response(self, prompt: str, temperature: float = 1.0, inject_random_seed: bool = False) -> LLMResponse:
         """
         Returns an LLMResponse from the LLM.
         Subclasses override this.
@@ -102,7 +102,7 @@ class BaseModelClient:
     async def generate_response_with_history(
         self,
         messages: List[Dict[str, Any]],
-        temperature: float = 0.0,
+        temperature: float = 1.0,
         inject_random_seed: bool = False,
         previous_reasoning_details: Optional[list] = None,
     ) -> LLMResponse:
@@ -168,7 +168,6 @@ class BaseModelClient:
                 power_name=power_name,
                 phase=phase,
                 response_type="order",  # Context for run_llm_and_log's own error logging
-                temperature=0,
             )
             raw_response = llm_response.output_text
             logger.debug(f"[{self.model_name}] Raw LLM response for {power_name} orders:\n{raw_response}")
@@ -897,7 +896,7 @@ class OpenRouterClient(BaseModelClient):
         reasoning_details = model_extra.get("reasoning_details")
         return reasoning, reasoning_details
 
-    async def generate_response(self, prompt: str, temperature: float = 0.0, inject_random_seed: bool = False):
+    async def generate_response(self, prompt: str, temperature: float = 1.0, inject_random_seed: bool = False):
         """Generate a response using OpenRouter with robust error handling."""
         try:
             # Append the call to action to the user's prompt
@@ -975,7 +974,7 @@ class OpenRouterClient(BaseModelClient):
     async def generate_response_with_history(
         self,
         messages: List[Dict[str, Any]],
-        temperature: float = 0.0,
+        temperature: float = 1.0,
         inject_random_seed: bool = False,
         previous_reasoning_details: Optional[list] = None,
     ):
