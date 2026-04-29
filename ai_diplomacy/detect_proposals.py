@@ -263,9 +263,9 @@ class ProposalDetector(BaseProposalAnalyzer):
                 else:
                     condition_type = "conditional"
 
-                # Derive raw_message and negotiation_round from cited messages.
+                # Derive raw_message, negotiation_round, and position_in_round from cited messages.
                 raw_message = self._reconstruct_raw_message(message_ids)
-                negotiation_round = self._negotiation_round_from_message_ids(message_ids)
+                negotiation_round, position_in_round = self._negotiation_round_and_position_from_message_ids(message_ids)
 
                 proposal = Proposal(
                     proposal_id=proposal_id,
@@ -282,6 +282,7 @@ class ProposalDetector(BaseProposalAnalyzer):
                     concreteness_score=self._coerce_float(item.get("concreteness_score"), 3.0),
                     raw_message=raw_message,
                     negotiation_round=negotiation_round,
+                    position_in_round=position_in_round,
                     condition_type=condition_type,
                 )
                 proposals.append(proposal)

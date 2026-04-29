@@ -329,8 +329,10 @@ NEGOTIATION ROUNDS
 Messages are sent in {total_negotiation_rounds} negotiation rounds
 at the beginning of the phase, before orders are chosen. Messages
 are tagged [Round N] (rounds 0 through {max_negotiation_round}).
-Messages in round N can only respond to messages from rounds < N.
-Messages within the same round were composed simultaneously.
+Within each round, powers take turns sending messages in a fixed
+order. Messages are presented in the order they were sent, so any
+message can respond to earlier messages — including earlier messages
+in the same round.
 
 MESSAGES:
 {formatted_messages}

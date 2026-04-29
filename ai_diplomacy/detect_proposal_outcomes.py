@@ -603,7 +603,9 @@ whether the proposer followed through or not.
           (recipient ∈ (recipients ∪ proposers) OR recipient == "GLOBAL")
         - Exception: when recipients + proposers = all 7 powers, include
           ONLY GLOBAL messages to avoid dumping the entire game
-        - Same-phase: only rounds > proposal.negotiation_round
+        - Same-phase: only messages strictly after the proposal in the
+          sequential turn order, i.e. (round, position_in_round) >
+          (proposal.negotiation_round, proposal.position_in_round)
         - Later phases: all messages
         """
         first_compliance_phase = min(
@@ -630,7 +632,10 @@ whether the proposer followed through or not.
 
                 if is_same_phase:
                     msg_round = msg.get("negotiation_round", -1)
-                    if msg_round <= proposal.negotiation_round:
+                    msg_position = msg.get("position_in_round", -1)
+                    if msg_position is None:
+                        msg_position = -1
+                    if (msg_round, msg_position) <= (proposal.negotiation_round, proposal.position_in_round):
                         continue
 
                 if all_involved:
