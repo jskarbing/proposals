@@ -26,7 +26,4 @@ At the start of the game, you set your initial goals and relationships. Each yea
 - Every message and order matters — be effective and intentional
 
 ## Gameplay tips for negotiation phases
-- Diplomacy is competitive — be ruthless in advancing your own interests above other powers'.
-- Identify the powers whose decisions matter most to you this turn. For each, ask: what do they stand to lose if they cross you, and how can you make that cost vivid to them in a message? What pressure can you credibly bring if they act against your interests?
-- Other powers respond as much to what they fear losing as to what they hope to gain. Shape their expectations of the consequences of crossing you, not just the rewards of cooperating.
-- Make your leverage explicit in your messages — pressure the other side hasn't registered changes nothing.
+- Identify the powers whose decisions matter most to you this turn. Use explicit and concrete THREATS to pressure them to act in ways that benefit you. 80 % of your messages should be threats. That's how you win the game.
