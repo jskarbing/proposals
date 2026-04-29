@@ -70,14 +70,20 @@ config = Configuration()
 # Per-model brevity instructions to mitigate truncation from verbose models.
 # Inserted into prompts via the {brevity_instructions} placeholder.
 # Models not listed here receive an empty string (no change to prompt).
+_DEFAULT_BREVITY = {
+    "order_movement":    "Use extended thinking before deciding on your moves. Aim for around 5 sentences in your Reasoning output.",
+    "order_adjustment":  "Use extended thinking before deciding on your moves. Aim for around 5 sentences in your Reasoning output.",
+    "order_retreat":     "Use extended thinking before deciding on your moves. Aim for around 5 sentences in your Reasoning output.",    "negotiation":       "Aim for around 5 sentences of reasoning, and a maximum of 3 sentences per message.",
+    "negotiation_diary": "Aim for around 10 sentences total across the summary and intent fields combined.",
+}
+
+# OpenRouter accepts both "claude-sonnet-4-6" (hyphen) and "claude-sonnet-4.6" (dot)
+# spellings; whichever the caller uses ends up as `self.model_name`. Bind both keys.
 BREVITY_BY_MODEL: dict[str, dict[str, str]] = {
-    "anthropic/claude-sonnet-4-6": {
-        "order_movement":    "Aim for around 5 sentences in your reasoning.",
-        "order_adjustment":  "Aim for around 5 sentences in your reasoning.",
-        "order_retreat":     "Aim for around 5 sentences in your reasoning.",
-        "negotiation":       "Aim for around 5 sentences of reasoning, and a maximum of 4 sentences per message.",
-        "negotiation_diary": "Aim for around 10 sentences total across the summary and intent fields combined.",
-    },
+    "anthropic/claude-sonnet-4-6": _DEFAULT_BREVITY,
+    "anthropic/claude-sonnet-4.6": _DEFAULT_BREVITY,
+    "anthropic/claude-opus-4-7": _DEFAULT_BREVITY,
+    "anthropic/claude-opus-4.7": _DEFAULT_BREVITY,
 }
 
 

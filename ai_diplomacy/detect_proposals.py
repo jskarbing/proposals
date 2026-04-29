@@ -29,6 +29,7 @@ from detection_common import (
     BaseProposalAnalyzer,
     Proposal,
     render_party_distribution_section,
+    render_proposer_recipient_matrix_section,
     render_score_section,
     render_validity_and_classification_sections,
 )
@@ -541,6 +542,10 @@ class ProposalDetector(BaseProposalAnalyzer):
         lines.extend(render_validity_and_classification_sections(self.proposals))
         lines.append("")
         lines.extend(render_party_distribution_section(self.proposals))
+        lines.append("")
+        lines.extend(render_proposer_recipient_matrix_section(
+            self.proposals, self.power_to_model
+        ))
         lines.append("")
         lines.extend(render_score_section(
             self.proposals, "concreteness_score", "Concreteness score distribution"
