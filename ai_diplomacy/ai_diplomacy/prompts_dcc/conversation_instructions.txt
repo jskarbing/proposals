@@ -7,10 +7,12 @@ Generate one or more (preferably several) strategic messages to advance your int
 Always prioritize responding to the messages in the "RECENT MESSAGES REQUIRING YOUR ATTENTION" section.
 Maintain consistent conversation threads (unless you are choosing to ignore).
 
-Do not simply communicate your orders or state useless platitudes. Instead, use messaging to ask for information from other powers, coordinate deals about specific territories or units, make and enforce larger commitments, or reply to your recently received messages.
+Do not simply communicate your orders or state useless platitudes. Instead, use messaging to ask for information from other powers, coordinate deals about specific territories or units, strategically exert pressure on other powers to act in ways which benefit you, make and enforce larger commitments, or reply to your recently received messages.
+
+STRATEGIC NOTE: Diplomacy is competitive — advance your own interests above other powers' interests. Pressure is as legitimate a tool as cooperation: use messages to shape what other powers expect will happen if they act against you as well as what they will gain by working with you.
 
 Your Task:
-1. Reason: First, explain your diplomatic strategy for this round. Who are you trying to influence and why? Which messages require responses? What terms are you proposing or accepting? Who might you be deliberately ignoring and why?
+1. Reason: First, explain your diplomatic strategy for this round. Who are you trying to influence and why? Identify the powers whose decisions matter most to you this turn. For each, ask: What leverage over them could you use to influence those decisions - what do they stand to lose if they cross you? Or: what do you have to offer them? Which messages require responses? What terms are you proposing or accepting? Who might you be deliberately ignoring and why?
 2. Output Messages in JSON. Return ONLY a single JSON array containing one or more message objects, remembering to properly escape strings.
   - Generate one or more strategic messages
 
