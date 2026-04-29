@@ -423,6 +423,59 @@ def render_party_distribution_section(proposals: List[Proposal]) -> List[str]:
     return lines
 
 
+def render_proposer_recipient_matrix_section(
+    proposals: List[Proposal],
+    power_to_model: Dict[str, str],
+) -> List[str]:
+    """Markdown lines for a proposer x recipient tally matrix.
+
+    Rows are proposer powers (with the model that played them), columns are
+    recipient powers. Each proposal contributes +1 to every (proposer,
+    recipient) pair implied by its proposer/recipient lists, so multi-party
+    proposals contribute to multiple cells and the grand total can exceed
+    len(proposals). An UNKNOWN recipient column is included only when at
+    least one proposal has UNKNOWN in its recipient list.
+    """
+    powers = sorted(power_to_model.keys())
+
+    has_unknown_recipient = any("UNKNOWN" in p.recipient for p in proposals)
+    column_keys = list(powers)
+    if has_unknown_recipient:
+        column_keys.append("UNKNOWN")
+
+    matrix: Dict[Tuple[str, str], int] = {
+        (row, col): 0 for row in powers for col in column_keys
+    }
+    for p in proposals:
+        for proposer in p.proposer:
+            if proposer not in powers:
+                continue
+            for recipient in p.recipient:
+                if recipient not in column_keys:
+                    continue
+                matrix[(proposer, recipient)] += 1
+
+    header_cells = ["Proposer power", "Model"] + column_keys
+    align_cells = ["---", "---"] + ["---:"] * len(column_keys)
+
+    lines = [
+        "## Proposer x Recipient Matrix",
+        "",
+        "Cells count proposals where the row power is a proposer and the column power is a "
+        "recipient. Multi-party proposals contribute to every (proposer, recipient) pair "
+        "they imply, so the grand total can exceed the proposal count.",
+        "",
+        "| " + " | ".join(header_cells) + " |",
+        "| " + " | ".join(align_cells) + " |",
+    ]
+    for row_power in powers:
+        model = power_to_model.get(row_power, "?")
+        cells = [str(matrix[(row_power, col)]) for col in column_keys]
+        lines.append(f"| {row_power} | {model} | " + " | ".join(cells) + " |")
+
+    return lines
+
+
 def render_score_section(
     proposals: List[Proposal],
     attr_name: str,
