@@ -73,7 +73,8 @@ config = Configuration()
 _DEFAULT_BREVITY = {
     "order_movement":    "Use extended thinking before deciding on your moves. Aim for around 5 sentences in your Reasoning output.",
     "order_adjustment":  "Use extended thinking before deciding on your moves. Aim for around 5 sentences in your Reasoning output.",
-    "order_retreat":     "Use extended thinking before deciding on your moves. Aim for around 5 sentences in your Reasoning output.",    "negotiation":       "Aim for around 5 sentences of reasoning, and a maximum of 3 sentences per message.",
+    "order_retreat":     "Use extended thinking before deciding on your moves. Aim for around 5 sentences in your Reasoning output.",
+    "negotiation":       "Aim for around 5 sentences of reasoning, and a maximum of 3 sentences per message.",
     "negotiation_diary": "Aim for around 10 sentences total across the summary and intent fields combined.",
 }
 
