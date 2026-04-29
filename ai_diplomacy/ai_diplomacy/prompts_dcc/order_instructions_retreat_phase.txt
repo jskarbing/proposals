@@ -15,7 +15,7 @@ Control 18 supply centers. Nothing else will do.
 
 Your Task:
 1. Reason
-  - comprehensive reasoning about your retreat decisions
+  - reasoning about your retreat decisions
 2. Output Moves in JSON
   - provide a retreat or disband order for each dislodged unit
 
@@ -23,6 +23,7 @@ Respond with this exact format:
 
 Reasoning:
 (Your reasoning goes here)
+{brevity_instructions}
 
 PARSABLE OUTPUT:
 {{
