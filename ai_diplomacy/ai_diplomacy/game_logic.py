@@ -21,12 +21,23 @@ logger = logging.getLogger(__name__)
 
 # --- Serialization / Deserialization ---
 
+# Reasoning-effort suffix levels recognised by load_model_client (kept in sync with that function).
+_REASONING_EFFORT_LEVELS = ("xhigh", "high", "medium", "low", "minimal", "none")
+
+
+def _model_id_has_effort_suffix(model_id: str) -> bool:
+    lowered = model_id.lower()
+    return any(lowered.endswith(f":{level}") for level in _REASONING_EFFORT_LEVELS)
+
 
 def serialize_agent(agent: DiplomacyAgent) -> dict:
     """Converts an agent object to a JSON-serializable dictionary."""
+    reasoning = getattr(agent.client, "reasoning", None)
+    reasoning_effort = reasoning.get("effort") if isinstance(reasoning, dict) else None
     return {
         "power_name": agent.power_name,
         "model_id": agent.client.model_name,
+        "reasoning_effort": reasoning_effort,
         "max_tokens": agent.client.max_tokens,
         "goals": agent.goals,
         "relationships": agent.relationships,
@@ -42,12 +53,24 @@ def deserialize_agent(agent_data: dict, prompts_dir: Optional[str] = None, *, ov
     If *override_model_id* is provided (e.g. because the CLI argument
     ``--models`` was used when resuming a game), that model is loaded
     instead of the one stored in the save file.
-    
+
     If *override_max_tokens* is provided (e.g. because the CLI argument
     ``--max_tokens`` was used when resuming a game), that value is used
     instead of the one stored in the save file.
+
+    The saved ``reasoning_effort`` field (if present) is re-attached as a
+    suffix to the saved model_id before client construction, so the original
+    effort level is preserved across save/load. If *override_model_id* is
+    given, it is honoured verbatim and the saved effort is ignored (the
+    caller is expected to include their own suffix if they want one).
     """
-    model_id = override_model_id or agent_data["model_id"]
+    if override_model_id is not None:
+        model_id = override_model_id
+    else:
+        model_id = agent_data["model_id"]
+        saved_effort = agent_data.get("reasoning_effort")
+        if saved_effort and not _model_id_has_effort_suffix(model_id):
+            model_id = f"{model_id}:{saved_effort}"
     client = load_model_client(model_id, prompts_dir=prompts_dir)
 
     # Use override if provided, otherwise use saved value, otherwise default to 16000
