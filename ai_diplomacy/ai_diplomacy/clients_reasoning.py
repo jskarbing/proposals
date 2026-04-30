@@ -14,7 +14,7 @@ from openai import AsyncOpenAI
 import asyncio
 from enum import StrEnum
 
-from config import config
+from config import config, get_brevity
 from .game_history import GameHistory
 from .utils import load_prompt, run_llm_and_log, log_llm_response, log_llm_response_async, generate_random_seed, get_prompt_path
 
@@ -92,7 +92,7 @@ class BaseModelClient:
         self.system_prompt = content
         logger.info(f"[{self.model_name}] System prompt updated.")
 
-    async def generate_response(self, prompt: str, temperature: float = 0.0, inject_random_seed: bool = True) -> LLMResponse:
+    async def generate_response(self, prompt: str, temperature: float = 1.0, inject_random_seed: bool = False) -> LLMResponse:
         """
         Returns an LLMResponse from the LLM.
         Subclasses override this.
@@ -102,8 +102,8 @@ class BaseModelClient:
     async def generate_response_with_history(
         self,
         messages: List[Dict[str, Any]],
-        temperature: float = 0.0,
-        inject_random_seed: bool = True,
+        temperature: float = 1.0,
+        inject_random_seed: bool = False,
         previous_reasoning_details: Optional[list] = None,
     ) -> LLMResponse:
         """
@@ -152,6 +152,7 @@ class BaseModelClient:
             agent_relationships=agent_relationships,
             agent_private_diary_str=agent_private_diary_str,
             prompts_dir=self.prompts_dir,
+            model_name=self.model_name,
         )
 
         llm_response = None
@@ -168,7 +169,6 @@ class BaseModelClient:
                 power_name=power_name,
                 phase=phase,
                 response_type="order",  # Context for run_llm_and_log's own error logging
-                temperature=0,
             )
             raw_response = llm_response.output_text
             logger.debug(f"[{self.model_name}] Raw LLM response for {power_name} orders:\n{raw_response}")
@@ -239,9 +239,13 @@ class BaseModelClient:
                     raw_input_prompt=prompt,  # Renamed from 'prompt' to match log_llm_response arg
                     raw_response=raw_response,
                     success=success_status,
-                    # token_usage and cost can be added later if available and if log_llm_response supports them
                     reasoning_content=llm_response.reasoning if llm_response else None,
                     reasoning_details=llm_response.reasoning_details if llm_response else None,
+                    input_tokens=llm_response.input_tokens if llm_response else None,
+                    output_tokens=llm_response.output_tokens if llm_response else None,
+                    cached_tokens=llm_response.cached_tokens if llm_response else None,
+                    cache_write_tokens=llm_response.cache_write_tokens if llm_response else None,
+                    cost=llm_response.cost if llm_response else None,
                 )
         return parsed_orders_for_return
 
@@ -521,30 +525,14 @@ class BaseModelClient:
             prompts_dir=self.prompts_dir,
         )
 
-        # KEEP ORIGINAL: Get recent messages targeting this power to prioritize responses
-        recent_messages_to_power = game_history.get_recent_messages_to_power(power_name, limit=3)
-
-        # KEEP ORIGINAL: Debug logging to verify messages
-        logger.info(f"[{power_name}] Found {len(recent_messages_to_power)} high priority messages to respond to")
-        if recent_messages_to_power:
-            for i, msg in enumerate(recent_messages_to_power):
-                logger.info(f"[{power_name}] Priority message {i + 1}: From {msg['sender']} in {msg['phase']}: {msg['content'][:50]}...")
-
-        # KEEP ORIGINAL: Add a section for unanswered messages
-        unanswered_messages = "\n\nRECENT MESSAGES REQUIRING YOUR ATTENTION:\n"
-        if recent_messages_to_power:
-            for msg in recent_messages_to_power:
-                unanswered_messages += f"\nFrom {msg['sender']} in {msg['phase']}: {msg['content']}\n"
-        else:
-            unanswered_messages += "\nNo urgent messages requiring direct responses.\n"
-
         # Fill negotiation round placeholders if present in the template
         if negotiation_round is not None and "{negotiation_round}" in instructions:
             instructions = instructions.replace("{negotiation_round}", str(negotiation_round + 1))
         if num_negotiation_rounds is not None and "{num_negotiation_rounds}" in instructions:
             instructions = instructions.replace("{num_negotiation_rounds}", str(num_negotiation_rounds))
+        instructions = instructions.replace("{brevity_instructions}", get_brevity(self.model_name, "negotiation"))
 
-        final_prompt = context + unanswered_messages + "\n\n" + instructions
+        final_prompt = context + "\n\n" + instructions
         final_prompt = (
             final_prompt.replace("AUSTRIA", "Austria")
             .replace("ENGLAND", "England")
@@ -662,9 +650,17 @@ class BaseModelClient:
             json_blocks = []
             json_decode_error_occurred = False
 
-            # For formatted response, we expect a clean JSON array
+            # The conversation prompt asks the LLM to return a "Reasoning: ..."
+            # preamble followed by "PARSABLE OUTPUT:\n[...]". Strip the preamble
+            # so json.loads sees only the JSON array. If the marker isn't found,
+            # fall back to parsing the whole response.
+            parsable_match = re.search(
+                r"PARSABLE OUTPUT:\s*(\[[\s\S]*\])", formatted_response
+            )
+            json_candidate = parsable_match.group(1) if parsable_match else formatted_response
+
             try:
-                data = json.loads(formatted_response)
+                data = json.loads(json_candidate)
                 if isinstance(data, list):
                     parsed_messages = data
                     json_blocks = [json.dumps(item) for item in data if isinstance(item, dict)]
@@ -760,6 +756,11 @@ class BaseModelClient:
                     negotiation_round=negotiation_round,
                     reasoning_content=llm_response.reasoning if llm_response else None,
                     reasoning_details=llm_response.reasoning_details if llm_response else None,
+                    input_tokens=llm_response.input_tokens if llm_response else None,
+                    output_tokens=llm_response.output_tokens if llm_response else None,
+                    cached_tokens=llm_response.cached_tokens if llm_response else None,
+                    cache_write_tokens=llm_response.cache_write_tokens if llm_response else None,
+                    cost=llm_response.cost if llm_response else None,
                 )
             return messages_to_return
 
@@ -841,9 +842,13 @@ class BaseModelClient:
                     raw_input_prompt=full_prompt,  # Renamed from 'full_prompt' to match log_llm_response arg
                     raw_response=raw_plan_response,
                     success=success_status,
-                    # token_usage and cost can be added later
                     reasoning_content=llm_response.reasoning if llm_response else None,
                     reasoning_details=llm_response.reasoning_details if llm_response else None,
+                    input_tokens=llm_response.input_tokens if llm_response else None,
+                    output_tokens=llm_response.output_tokens if llm_response else None,
+                    cached_tokens=llm_response.cached_tokens if llm_response else None,
+                    cache_write_tokens=llm_response.cache_write_tokens if llm_response else None,
+                    cost=llm_response.cost if llm_response else None,
                 )
         return plan_to_return
 
@@ -884,7 +889,7 @@ class OpenRouterClient(BaseModelClient):
         reasoning_details = model_extra.get("reasoning_details")
         return reasoning, reasoning_details
 
-    async def generate_response(self, prompt: str, temperature: float = 0.0, inject_random_seed: bool = True):
+    async def generate_response(self, prompt: str, temperature: float = 1.0, inject_random_seed: bool = False):
         """Generate a response using OpenRouter with robust error handling."""
         try:
             # Append the call to action to the user's prompt
@@ -962,8 +967,8 @@ class OpenRouterClient(BaseModelClient):
     async def generate_response_with_history(
         self,
         messages: List[Dict[str, Any]],
-        temperature: float = 0.0,
-        inject_random_seed: bool = True,
+        temperature: float = 1.0,
+        inject_random_seed: bool = False,
         previous_reasoning_details: Optional[list] = None,
     ):
 
@@ -1137,26 +1142,9 @@ def load_model_client(model_id: str, prompts_dir: Optional[str] = None) -> BaseM
                 )
 
     # ------------------------------------------------------------------ #
-    # 2. Heuristic fallback path                                        #
+    # 2. No prefix: route through OpenRouter                            #
     # ------------------------------------------------------------------ #
-    lower_id = spec.model.lower()
-    logger.info(f"[load_model_client] Heuristic path: checking model='{spec.model}', lower_id='{lower_id}'")
-
-    for unsupported_keyword in ["claude", "gemini", "deepseek"]:
-        if unsupported_keyword in lower_id:
-            raise ValueError(
-                f"[load_model_client] Direct {unsupported_keyword.title()} client is no longer supported for '{spec.model}'. "
-                f"Use 'openrouter:{spec.model}' to route through OpenRouter instead."
-            )
-
-    if spec.model.startswith("together-"):
-        raise ValueError(
-            f"[load_model_client] TogetherAI client is no longer supported for '{spec.model}'. "
-            f"Use 'openrouter:{spec.model}' to route through OpenRouter instead."
-        )
-
-    # Default: route through OpenRouter
-    logger.info(f"[load_model_client] Using default OpenRouterClient for '{spec.model}'")
+    logger.info(f"[load_model_client] No prefix; routing '{spec.model}' through OpenRouter")
     reasoning = {"effort": reasoning_effort} if reasoning_effort else None
     return OpenRouterClient(spec.model, prompts_dir, reasoning=reasoning)
 

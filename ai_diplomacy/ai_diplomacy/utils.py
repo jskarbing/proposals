@@ -356,6 +356,11 @@ def log_llm_response(
     negotiation_round: Optional[int] = None,
     reasoning_content: Optional[str] = None,
     reasoning_details: Optional[list] = None,
+    input_tokens: Optional[int] = None,
+    output_tokens: Optional[int] = None,
+    cached_tokens: Optional[int] = None,
+    cache_write_tokens: Optional[int] = None,
+    cost: Optional[float] = None,
 ):
     """Appends a raw LLM response to a CSV log file."""
     try:
@@ -369,7 +374,7 @@ def log_llm_response(
 
         with open(log_file_path, "a", newline="", encoding="utf-8") as csvfile:
             # Added "raw_input" and "timestamp" to fieldnames
-            fieldnames = ["timestamp", "model", "power", "phase", "response_type", "raw_input", "raw_response", "success", "negotiation_round", "reasoning_content"]
+            fieldnames = ["timestamp", "model", "power", "phase", "response_type", "raw_input", "raw_response", "success", "negotiation_round", "reasoning_content", "input_tokens", "output_tokens", "cached_tokens", "cache_write_tokens", "cost"]
             writer = csv.DictWriter(
                 csvfile,
                 fieldnames=fieldnames,
@@ -392,6 +397,11 @@ def log_llm_response(
                     "success": success,
                     "negotiation_round": negotiation_round if negotiation_round is not None else "",
                     "reasoning_content": reasoning_content if reasoning_content else "",
+                    "input_tokens": input_tokens,
+                    "output_tokens": output_tokens,
+                    "cached_tokens": cached_tokens,
+                    "cache_write_tokens": cache_write_tokens,
+                    "cost": cost,
                 }
             )
     except Exception as e:
@@ -413,6 +423,11 @@ def log_llm_response(
                 "negotiation_round": negotiation_round,
                 "reasoning_content": reasoning_content,
                 "reasoning_details": reasoning_details,
+                "input_tokens": input_tokens,
+                "output_tokens": output_tokens,
+                "cached_tokens": cached_tokens,
+                "cache_write_tokens": cache_write_tokens,
+                "cost": cost,
             }, ensure_ascii=False) + "\n")
     except Exception as e:
         logger.error(f"Failed to log LLM response to JSONL {jsonl_path}: {e}", exc_info=True)
@@ -436,7 +451,7 @@ async def run_llm_and_log(
     power_name: Optional[str],
     phase: str,
     response_type: str,
-    temperature: float = 0.0,
+    temperature: float = 1.0,
     *,
     attempts: int = 5,
     backoff_base: float = 1.0,
@@ -624,6 +639,11 @@ async def log_llm_response_async(
     negotiation_round: Optional[int] = None,
     reasoning_content: Optional[str] = None,
     reasoning_details: Optional[list] = None,
+    input_tokens: Optional[int] = None,
+    output_tokens: Optional[int] = None,
+    cached_tokens: Optional[int] = None,
+    cache_write_tokens: Optional[int] = None,
+    cost: Optional[float] = None,
 ):
     """Async version of log_llm_response that runs in a thread pool."""
     await asyncio.to_thread(
@@ -639,6 +659,11 @@ async def log_llm_response_async(
         negotiation_round,
         reasoning_content,
         reasoning_details,
+        input_tokens,
+        output_tokens,
+        cached_tokens,
+        cache_write_tokens,
+        cost,
     )
 
 

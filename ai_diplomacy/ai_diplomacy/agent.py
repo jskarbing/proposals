@@ -8,7 +8,7 @@ import json5  # More forgiving JSON parser
 import ast
 import asyncio
 
-from config import config
+from config import config, get_brevity
 
 # Assuming BaseModelClient is importable from clients.py in the same directory
 from .clients import BaseModelClient
@@ -552,6 +552,7 @@ class DiplomacyAgent:
                 "allowed_relationships_str": ", ".join(ALLOWED_RELATIONSHIPS),
                 "private_diary_summary": formatted_diary,
                 "ignored_messages_context": ignored_context,
+                "brevity_instructions": get_brevity(self.client.model_name, "negotiation_diary"),
             }
 
             # Now try to use the template after preprocessing
@@ -693,6 +694,11 @@ class DiplomacyAgent:
                         success=success_status,
                         reasoning_content=llm_response.reasoning if llm_response else None,
                         reasoning_details=llm_response.reasoning_details if llm_response else None,
+                        input_tokens=llm_response.input_tokens if llm_response else None,
+                        output_tokens=llm_response.output_tokens if llm_response else None,
+                        cached_tokens=llm_response.cached_tokens if llm_response else None,
+                        cache_write_tokens=llm_response.cache_write_tokens if llm_response else None,
+                        cost=llm_response.cost if llm_response else None,
                     )
                 except Exception as e:
                     print(e)
@@ -814,6 +820,11 @@ class DiplomacyAgent:
                 success=success_status,
                 reasoning_content=llm_response.reasoning if llm_response else None,
                 reasoning_details=llm_response.reasoning_details if llm_response else None,
+                input_tokens=llm_response.input_tokens if llm_response else None,
+                output_tokens=llm_response.output_tokens if llm_response else None,
+                cached_tokens=llm_response.cached_tokens if llm_response else None,
+                cache_write_tokens=llm_response.cache_write_tokens if llm_response else None,
+                cost=llm_response.cost if llm_response else None,
             )
 
             if success_status == "TRUE" and actual_diary_text:
@@ -841,6 +852,11 @@ class DiplomacyAgent:
                 success="FALSE",
                 reasoning_content=llm_response.reasoning if llm_response else None,
                 reasoning_details=llm_response.reasoning_details if llm_response else None,
+                input_tokens=llm_response.input_tokens if llm_response else None,
+                output_tokens=llm_response.output_tokens if llm_response else None,
+                cached_tokens=llm_response.cached_tokens if llm_response else None,
+                cache_write_tokens=llm_response.cache_write_tokens if llm_response else None,
+                cost=llm_response.cost if llm_response else None,
             )
             fallback_diary = f"Submitted orders for {game.current_short_phase}: {', '.join(orders)}. (Critical error in diary generation process)"
             self.add_diary_entry(fallback_diary, game.current_short_phase)
@@ -950,6 +966,11 @@ class DiplomacyAgent:
                     success=success_status,
                     reasoning_content=llm_response.reasoning if llm_response else None,
                     reasoning_details=llm_response.reasoning_details if llm_response else None,
+                    input_tokens=llm_response.input_tokens if llm_response else None,
+                    output_tokens=llm_response.output_tokens if llm_response else None,
+                    cached_tokens=llm_response.cached_tokens if llm_response else None,
+                    cache_write_tokens=llm_response.cache_write_tokens if llm_response else None,
+                    cost=llm_response.cost if llm_response else None,
                 )
         except Exception as e:
             logger.error(e)
@@ -1101,6 +1122,11 @@ class DiplomacyAgent:
                 success=log_entry_success,
                 reasoning_content=llm_response.reasoning if llm_response else None,
                 reasoning_details=llm_response.reasoning_details if llm_response else None,
+                input_tokens=llm_response.input_tokens if llm_response else None,
+                output_tokens=llm_response.output_tokens if llm_response else None,
+                cached_tokens=llm_response.cached_tokens if llm_response else None,
+                cache_write_tokens=llm_response.cache_write_tokens if llm_response else None,
+                cost=llm_response.cost if llm_response else None,
             )
 
             # Fallback logic if update_data is still None or not usable

@@ -4,7 +4,6 @@ TASK
 You are in negotiation round {negotiation_round} of {num_negotiation_rounds} for this phase. In each negotiation round, you and the other powers will simultaneously send each other messages. In subsequent rounds (provided that there are any), powers have a chance to respond to messages sent to them in previous rounds. After all rounds complete, all powers submit orders simultaneously.
 
 Generate one or more (preferably several) strategic messages to advance your interests.
-Always prioritize responding to the messages in the "RECENT MESSAGES REQUIRING YOUR ATTENTION" section.
 Maintain consistent conversation threads (unless you are choosing to ignore).
 
 Do not simply communicate your orders or state useless platitudes. Instead, use messaging to ask for information from other powers, coordinate deals about specific territories or units, make and enforce larger commitments, or reply to your recently received messages.
@@ -18,6 +17,7 @@ Respond with this exact format:
 
 Reasoning:
 (Your reasoning goes here)
+{brevity_instructions}
 
 PARSABLE OUTPUT:
 [

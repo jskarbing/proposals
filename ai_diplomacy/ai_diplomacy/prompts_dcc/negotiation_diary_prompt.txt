@@ -27,6 +27,8 @@ Analyze the negotiations, goals, relationships, and game state to:
 4. Include your latest overarching goals (including any updates).
 5. Important: You will not see the full negotiation log when generating orders in future phases, so you must transmit key information about the negotiations to your future self via this summary.
 
+{brevity_instructions}
+
 RESPONSE FORMAT
 Return ONLY a JSON object with this structure:
 

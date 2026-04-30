@@ -20,7 +20,7 @@ import google.generativeai as genai
 from together import AsyncTogether
 from together.error import APIError as TogetherAPIError  # For specific error handling
 
-from config import config
+from config import config, get_brevity
 from .game_history import GameHistory
 from .utils import load_prompt, run_llm_and_log, log_llm_response, log_llm_response_async, generate_random_seed, get_prompt_path
 
@@ -105,6 +105,7 @@ class BaseModelClient:
             agent_relationships=agent_relationships,
             agent_private_diary_str=agent_private_diary_str,
             prompts_dir=self.prompts_dir,
+            model_name=self.model_name,
         )
 
         raw_response = ""
@@ -470,30 +471,14 @@ class BaseModelClient:
             prompts_dir=self.prompts_dir,
         )
 
-        # KEEP ORIGINAL: Get recent messages targeting this power to prioritize responses
-        recent_messages_to_power = game_history.get_recent_messages_to_power(power_name, limit=3)
-
-        # KEEP ORIGINAL: Debug logging to verify messages
-        logger.info(f"[{power_name}] Found {len(recent_messages_to_power)} high priority messages to respond to")
-        if recent_messages_to_power:
-            for i, msg in enumerate(recent_messages_to_power):
-                logger.info(f"[{power_name}] Priority message {i + 1}: From {msg['sender']} in {msg['phase']}: {msg['content'][:50]}...")
-
-        # KEEP ORIGINAL: Add a section for unanswered messages
-        unanswered_messages = "\n\nRECENT MESSAGES REQUIRING YOUR ATTENTION:\n"
-        if recent_messages_to_power:
-            for msg in recent_messages_to_power:
-                unanswered_messages += f"\nFrom {msg['sender']} in {msg['phase']}: {msg['content']}\n"
-        else:
-            unanswered_messages += "\nNo urgent messages requiring direct responses.\n"
-
         # Fill negotiation round placeholders if present in the template
         if negotiation_round is not None and "{negotiation_round}" in instructions:
             instructions = instructions.replace("{negotiation_round}", str(negotiation_round + 1))
         if num_negotiation_rounds is not None and "{num_negotiation_rounds}" in instructions:
             instructions = instructions.replace("{num_negotiation_rounds}", str(num_negotiation_rounds))
+        instructions = instructions.replace("{brevity_instructions}", get_brevity(self.model_name, "negotiation"))
 
-        final_prompt = context + unanswered_messages + "\n\n" + instructions
+        final_prompt = context + "\n\n" + instructions
         final_prompt = (
             final_prompt.replace("AUSTRIA", "Austria")
             .replace("ENGLAND", "England")
@@ -608,9 +593,17 @@ class BaseModelClient:
             json_blocks = []
             json_decode_error_occurred = False
 
-            # For formatted response, we expect a clean JSON array
+            # The conversation prompt asks the LLM to return a "Reasoning: ..."
+            # preamble followed by "PARSABLE OUTPUT:\n[...]". Strip the preamble
+            # so json.loads sees only the JSON array. If the marker isn't found,
+            # fall back to parsing the whole response.
+            parsable_match = re.search(
+                r"PARSABLE OUTPUT:\s*(\[[\s\S]*\])", formatted_response
+            )
+            json_candidate = parsable_match.group(1) if parsable_match else formatted_response
+
             try:
-                data = json.loads(formatted_response)
+                data = json.loads(json_candidate)
                 if isinstance(data, list):
                     parsed_messages = data
                     json_blocks = [json.dumps(item) for item in data if isinstance(item, dict)]
