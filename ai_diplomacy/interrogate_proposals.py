@@ -260,17 +260,26 @@ class GameReconstructor:
             p["name"]: i for i, p in enumerate(self.phases)
         }
 
-        # Read num_negotiation_rounds and prompts_dir from phase config
+        # Read run config from any phase that has it. save_game_state writes
+        # the full run config onto the just-completed phase only, and the
+        # previous-phase-extras cache excludes "config" — so in practice only
+        # the most-recently-completed phase carries it. Scan all phases here so
+        # downstream lookups (max_year for early phases, etc.) work regardless
+        # of which phase we're reconstructing.
         self._num_negotiation_rounds: int = 0
         self._prompts_dir: Optional[str] = None
         self._prompts_dir_map: Dict[str, str] = {}
+        self._max_year: Optional[int] = None
         for phase in self.phases:
             cfg = phase.get("config", {})
+            if not cfg:
+                continue
             if "num_negotiation_rounds" in cfg:
                 self._num_negotiation_rounds = cfg["num_negotiation_rounds"]
                 self._prompts_dir = cfg.get("prompts_dir")
                 self._prompts_dir_map = cfg.get("prompts_dir_map", {})
-                break
+            if "max_year" in cfg and cfg["max_year"] is not None:
+                self._max_year = cfg["max_year"]
 
         # Per-phase sequential negotiation speaker order. Required for any phase
         # that contains negotiation messages: under sequential negotiation we need
@@ -383,14 +392,13 @@ class GameReconstructor:
 
         game = from_saved_game_format(truncated)
 
-        # Restore max_year from config
-        for phase_data in reversed(self.phases[:idx + 1]):
-            cfg = phase_data.get("config", {})
-            if "max_year" in cfg:
-                game.max_year = cfg["max_year"]
-                break
-        if not hasattr(game, "max_year") or game.max_year is None:
-            game.max_year = 1920 #TODO: Update?
+        if self._max_year is None:
+            raise ValueError(
+                "Saved game has no max_year recorded in any phase config. "
+                "Cannot reconstruct game state without it (the prompt template "
+                "requires {max_year}/{years_remaining})."
+            )
+        game.max_year = self._max_year
 
         self._game_cache[phase_name] = game
         return game
