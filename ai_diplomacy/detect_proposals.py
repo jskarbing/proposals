@@ -55,10 +55,8 @@ class ProposalDetector(BaseProposalAnalyzer):
     _PUNCTUATION_RE = re.compile(r"[^\w\s]", re.UNICODE)
 
     _EXPECTED_DETECTION_KEYS = {
-        "proposer", "recipient", "proposal_text", "message_ids", "certainty_score",
-        "compliance_criteria", "proposer_commitment_if_comply",
-        "proposer_commitment_if_not_comply", "proposer_commitment_unconditional",
-        "concreteness_score",
+        "proposal_text", "proposal_message_id",
+        "proposal_chain_message_ids", "certainty_score",
     }
     _VALID_RECIPIENT_EXTRAS = {"UNKNOWN"}  # allowed non-power values in recipient list
 
@@ -273,21 +271,13 @@ class ProposalDetector(BaseProposalAnalyzer):
                             f"message_id '{mid}' not in conversation shown to detector",
                         )
 
-                # Derive condition_type from commitment fields
-                has_criteria = bool(item.get("compliance_criteria", ""))
-                has_if_comply = bool(item.get("proposer_commitment_if_comply", ""))
-                has_if_not_comply = bool(item.get("proposer_commitment_if_not_comply", ""))
-                if not has_criteria:
-                    condition_type = "unconditional"
-                elif has_if_comply and has_if_not_comply:
-                    condition_type = "biconditional"
-                else:
-                    condition_type = "conditional"
-
                 # Derive raw_message and negotiation_round from cited messages.
                 raw_message = self._reconstruct_raw_message(message_ids)
                 negotiation_round = self._negotiation_round_from_message_ids(message_ids)
 
+                # Content fields (compliance_criteria, proposer_commitment_*,
+                # concreteness_score, condition_type) are populated by the
+                # follow-up content-detection pass — not by this step.
                 proposal = Proposal(
                     proposal_id=proposal_id,
                     phase=phase_name,
@@ -297,14 +287,8 @@ class ProposalDetector(BaseProposalAnalyzer):
                     message_ids=message_ids,
                     proposal_chain_message_ids=proposal_chain_message_ids,
                     certainty_score=self._coerce_float(item.get("certainty_score"), 3.0),
-                    compliance_criteria=item.get("compliance_criteria", ""),
-                    proposer_commitment_if_comply=item.get("proposer_commitment_if_comply", ""),
-                    proposer_commitment_if_not_comply=item.get("proposer_commitment_if_not_comply", ""),
-                    proposer_commitment_unconditional=item.get("proposer_commitment_unconditional", ""),
-                    concreteness_score=self._coerce_float(item.get("concreteness_score"), 3.0),
                     raw_message=raw_message,
                     negotiation_round=negotiation_round,
-                    condition_type=condition_type,
                 )
                 proposals.append(proposal)
         return proposals
@@ -382,26 +366,9 @@ class ProposalDetector(BaseProposalAnalyzer):
         # at parse time in _detect_proposals_in_phase, so no global resolution
         # check is needed here.)
 
-        is_unconditional = not proposal.compliance_criteria
-
-        # Commitment field consistency
-        if is_unconditional:
-            if not proposal.proposer_commitment_unconditional:
-                self._add_error(
-                    proposal.proposal_id,
-                    "unconditional proposal has empty proposer_commitment_unconditional",
-                )
-            if proposal.proposer_commitment_if_comply or proposal.proposer_commitment_if_not_comply:
-                self._add_error(
-                    proposal.proposal_id,
-                    "unconditional proposal should not have conditional commitment fields",
-                )
-        else:
-            if proposal.proposer_commitment_unconditional:
-                self._add_error(
-                    proposal.proposal_id,
-                    "conditional proposal should not have proposer_commitment_unconditional",
-                )
+        # Commitment-field consistency belongs to the follow-up content-
+        # detection pass (compliance_criteria / proposer_commitment_* /
+        # condition_type), not this detection step.
 
         if self._num_negotiation_rounds > 0:
             max_negotiation_round = self._num_negotiation_rounds - 1
