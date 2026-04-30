@@ -31,7 +31,7 @@ from typing import Dict, List, Optional
 
 from ai_diplomacy.utils import load_prompt
 
-from detection_common import (
+from common import (
     DEFAULT_OUTPUT_PROMPTS_DIR,
     PASS_NAMES,
     BaseProposalAnalyzer,

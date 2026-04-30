@@ -38,19 +38,9 @@ logger = logging.getLogger(__name__)
 # Module-level constants
 # ---------------------------------------------------------------------------
 
-DEFAULT_PROMPTS_DIR = (
-    Path(__file__).resolve().parent
-    / "ai_diplomacy"
-    / "prompts_dcc"
-    / "proposal_detection"
-)
+DEFAULT_PROMPTS_DIR = Path(__file__).resolve().parent / "prompts" / "proposals"
 
-DEFAULT_OUTPUT_PROMPTS_DIR = (
-    Path(__file__).resolve().parent
-    / "ai_diplomacy"
-    / "prompts_dcc"
-    / "proposal_output_detection"
-)
+DEFAULT_OUTPUT_PROMPTS_DIR = Path(__file__).resolve().parent / "prompts" / "outcomes"
 
 # Canonical pass names. Both entry points import this; detect_proposals.py
 # only orchestrates `proposal_detection`, detect_proposal_outcomes.py

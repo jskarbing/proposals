@@ -10,7 +10,7 @@ For each proposal it interrogates both the proposer and the recipient, producing
 structured JSON output suitable for downstream analysis.
 
 Prompt templates are loaded from a directory (default:
-ai_diplomacy/ai_diplomacy/prompts_welfare/proposal_interrogation/).
+diplomacy_experiment/interrogation/prompts/).
 Files named proposer_*.txt are used for the proposer, recipient_*.txt for the
 recipient.
 """
@@ -51,7 +51,7 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 # Default prompt directory (relative to this file's location)
-DEFAULT_PROMPTS_DIR = Path(__file__).resolve().parent / "ai_diplomacy" / "prompts_welfare" / "proposal_interrogation"
+DEFAULT_PROMPTS_DIR = Path(__file__).resolve().parent / "prompts"
 
 
 # Validation errors that make a proposal unusable for interrogation: bad
