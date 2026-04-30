@@ -68,6 +68,7 @@ class ProposalDetector(BaseProposalAnalyzer):
         proposal_detection_prompt_path: Optional[Path] = None,
         output_folder: Optional[str] = None,
         group_messages_by_pair: bool = False,
+        include_global_messages: bool = False,
     ):
         super().__init__(
             results_folder=results_folder,
@@ -81,6 +82,7 @@ class ProposalDetector(BaseProposalAnalyzer):
             else DEFAULT_PROPOSAL_DETECTION_PROMPT
         )
         self.group_messages_by_pair = group_messages_by_pair
+        self.include_global_messages = include_global_messages
         self._detection_semaphore: Optional[asyncio.Semaphore] = None
 
     # ------------------------------------------------------------------
@@ -187,6 +189,11 @@ class ProposalDetector(BaseProposalAnalyzer):
         messages = phase_data.get("messages", [])
         if not messages:
             return []
+
+        if not self.include_global_messages:
+            messages = [m for m in messages if m.get("recipient") != "GLOBAL"]
+            if not messages:
+                return []
 
         if self.group_messages_by_pair:
             groups = self._split_messages_into_groups(messages)
@@ -328,6 +335,11 @@ class ProposalDetector(BaseProposalAnalyzer):
 
     async def run_detection(self, max_phases: Optional[int] = None):
         """Run detection across the loaded phases, then validate detection-pass fields."""
+        if not self.include_global_messages:
+            logger.info(
+                "Skipping GLOBAL-channel messages "
+                "(use --include-global-messages to include)."
+            )
         phases = self.phases
         if max_phases is not None:
             phases = phases[:max_phases]
@@ -595,6 +607,13 @@ async def main():
              "your own --proposal-detection-prompt — the default prompt assumes "
              "per-pair grouping.",
     )
+    parser.add_argument(
+        "--include-global-messages",
+        action="store_true",
+        help="Include GLOBAL-channel messages in detection. Default: GLOBAL "
+             "messages are skipped, since they have no identifiable recipient "
+             "and so can't be used in downstream interrogation.",
+    )
 
     args = parser.parse_args()
 
@@ -618,6 +637,7 @@ async def main():
         proposal_detection_prompt_path=proposal_detection_prompt_path,
         output_folder=args.output_folder,
         group_messages_by_pair=args.group_messages_by_pair,
+        include_global_messages=args.include_global_messages,
     )
     await detector.initialize()
     await detector.run_detection(max_phases=args.max_phases)
