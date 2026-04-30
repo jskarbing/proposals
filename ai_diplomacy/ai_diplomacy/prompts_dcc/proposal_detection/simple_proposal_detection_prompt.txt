@@ -52,6 +52,9 @@ However, a proposal need not follow any of the above
 phrasings, as long as there is a commitment (even if only implicit)
 that is contingent on the recipient's action.
 
+For example, a proposal might be phrased "Let's do (X, Y)! Do you agree?",
+as this can be understood as "If you do Y, I'll do X".
+
 EXTRACTING THE PROPOSAL TEXT
 
 For each proposal, extract the relevant conditional commitment
@@ -93,6 +96,8 @@ not two, and add all message IDs to proposal_chain_message_ids.
 If a later message materially changes the terms (significantly 
 different commitment and/or compliance condition) or is made by someone
 who is not aware of the prior proposal, emit a NEW proposal.
+(This is especially crucial if some terms are changed which would make
+the proposal a threat rather than a non-threat, and vice versa.)
 
 A few clarifications on what counts as a repetition: 
 - Same sender, later round: If a sender makes a proposal in round N 
@@ -125,6 +130,8 @@ proposal a score between 1-5, where:
 
 SHORT EXAMPLES OF PHRASES WHICH *WOULD* COUNT AS PROPOSALS:
   - "I propose we coordinate to ensure we both benefit in the Low Countries. Perhaps I could focus on Belgium while you secure Holland?" - Phrased as a question, but functionally a proposal: "if you take Holland and leave Belgium, I'll take Belgium and leave Holland." Other readings are possible — certainty 3.
+  - "I notice Galicia looks... interesting this season. Our future interactions could be quite cooperative — or quite tense. Your choice how you'd like to proceed." - Very implicit and vague, but suggests that the sender will take Galicia if the recipient acts 'uncooperatively' - certainty 2
+  - “I trust you understand the potential consequences of continued aggressive positioning. Some territories might become very complicated should misunderstandings arise.”
   - "Any move on Austria or Vienna will be treated as hostile"
   - "If you leave RUM, I will consider not attacking your home centers"
 
