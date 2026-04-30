@@ -171,7 +171,7 @@ to be found, such that the quoted text is not actually a proposal at all.
 
 Proposer: {proposer}
 Recipient: {recipient}
-Phase: {phase}
+Phase: {phase_name}
 Proposal text: "{proposal_text}"
 Message ID for the message in which the proposal was made: {source_message_id}
 Message IDs for all messages that refer to the proposal or its content: {proposal_chain_message_ids}

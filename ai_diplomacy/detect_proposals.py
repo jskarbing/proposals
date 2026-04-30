@@ -598,7 +598,6 @@ class ProposalDetector(BaseProposalAnalyzer):
         template = load_prompt(self.proposal_content_prompt_path)
         return template.format(
             phase_name=proposal.phase,
-            phase=proposal.phase,
             proposer=", ".join(proposal.proposer) or "?",
             recipient=", ".join(proposal.recipient) or "?",
             proposal_text=proposal.proposal_text,
