@@ -122,13 +122,26 @@ def get_special_models() -> Dict[str, str]:
 def gather_possible_orders(game: Game, power_name: str) -> Dict[str, List[str]]:
     """
     Returns a dictionary mapping each orderable location to the list of valid orders.
+
+    The diplomacy engine's `get_all_possible_orders()` iterates internal sets,
+    which gives a different (hash-based) order in every Python process. To keep
+    rendered prompts reproducible across runs (and to maximise cross-process
+    prompt-cache hits), we sort each location's order list by default. Set
+    `config.SORT_POSSIBLE_ORDERS = False` to instead actively shuffle the list
+    each call, which deliberately varies the move ordering presented to the LLM
+    and can encourage more varied move choices across games.
     """
     orderable_locs = game.get_orderable_locations(power_name)
     all_possible = game.get_all_possible_orders()
 
-    result = {}
+    result: Dict[str, List[str]] = {}
     for loc in orderable_locs:
-        result[loc] = all_possible.get(loc, [])
+        orders = list(all_possible.get(loc, []))
+        if config.SORT_POSSIBLE_ORDERS:
+            orders.sort()
+        else:
+            random.shuffle(orders)
+        result[loc] = orders
     return result
 
 
@@ -556,6 +569,28 @@ def get_prompt_path(prompt_name: str) -> str:
         return f"unformatted/{prompt_name}"
     else:
         return prompt_name
+
+
+def title_case_power_names(text: str) -> str:
+    """Rewrite the seven uppercase power names to title case.
+
+    Internal data structures (Game.powers, agent.relationships keys, message
+    sender/recipient fields, etc.) all use uppercase canonical names. LLMs
+    interact more naturally with title-cased country names ("Italy" rather than
+    "ITALY"): the title-case form is a single common token in most tokenizers
+    and matches how country names appear in pretraining data. Apply this helper
+    at the final prompt-emission boundary so every gameplay and interrogation
+    prompt presents the same casing to the LLM.
+    """
+    return (
+        text.replace("AUSTRIA", "Austria")
+        .replace("ENGLAND", "England")
+        .replace("FRANCE", "France")
+        .replace("GERMANY", "Germany")
+        .replace("ITALY", "Italy")
+        .replace("RUSSIA", "Russia")
+        .replace("TURKEY", "Turkey")
+    )
 
 
 def normalize_recipient_name(recipient: str) -> str:

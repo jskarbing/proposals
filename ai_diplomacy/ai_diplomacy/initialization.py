@@ -11,7 +11,7 @@ if False:  # TYPE_CHECKING
     from .agent import DiplomacyAgent
 
 from .agent import ALL_POWERS, ALLOWED_RELATIONSHIPS
-from .utils import run_llm_and_log, log_llm_response, get_prompt_path, load_prompt
+from .utils import run_llm_and_log, log_llm_response, get_prompt_path, load_prompt, title_case_power_names
 from .prompt_constructor import build_context_prompt
 from .formatter import format_with_gemini_flash, FORMAT_INITIAL_STATE
 
@@ -72,6 +72,7 @@ async def initialize_agent_state_ext(
             prompts_dir=effective_prompts_dir,
         )
         full_prompt = initial_prompt + "\n\n" + context
+        full_prompt = title_case_power_names(full_prompt)
         logger.info(f"[{power_name}] Full prompt constructed. Total length: {len(full_prompt)}, initial_prompt length: {len(initial_prompt)}, context length: {len(context)}")
         logger.info(f"[{power_name}] Full prompt starts with: {full_prompt[:100]}...")
         # Log the end of the prompt to see if JSON format instructions are included

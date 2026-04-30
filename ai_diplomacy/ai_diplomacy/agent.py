@@ -14,7 +14,7 @@ from config import config, get_brevity
 from .clients import BaseModelClient
 
 # Import load_prompt and the new logging wrapper from utils
-from .utils import load_prompt, run_llm_and_log, log_llm_response, log_llm_response_async, get_prompt_path, get_board_state
+from .utils import load_prompt, run_llm_and_log, log_llm_response, log_llm_response_async, get_prompt_path, get_board_state, title_case_power_names
 from .prompt_constructor import build_context_prompt  # Added import
 from .clients import GameHistory
 from diplomacy import Game
@@ -566,6 +566,7 @@ class DiplomacyAgent:
                 success_status = "Failure: Template formatting error"
                 return  # Exit early if prompt formatting fails
 
+            full_prompt = title_case_power_names(full_prompt)
             logger.debug(f"[{self.power_name}] Negotiation diary prompt:\n{full_prompt[:500]}...")
 
             llm_response = await run_llm_and_log(
@@ -760,6 +761,7 @@ class DiplomacyAgent:
             logger.error(f"[{self.power_name}] Error formatting order diary template: {e}. Skipping diary entry.")
             return  # Exit early if prompt formatting fails
 
+        prompt = title_case_power_names(prompt)
         logger.debug(f"[{self.power_name}] Order diary prompt:\n{prompt[:300]}...")
 
         response_data = None
@@ -918,6 +920,7 @@ class DiplomacyAgent:
                 formatted_diary=formatted_diary,
                 board_state=board_state_str,
             )
+            prompt = title_case_power_names(prompt)
 
             logger.debug(f"[{self.power_name}] Phase result diary prompt:\n{prompt[:500]}...")
 
@@ -1043,6 +1046,7 @@ class DiplomacyAgent:
                 phase_summary=last_phase_summary,  # Use provided phase_summary
                 other_powers=str(other_powers),  # Pass as string representation
             )
+            prompt = title_case_power_names(prompt)
             logger.debug(f"[{power_name}] State update prompt:\n{prompt}")
 
             # Use the client's raw generation capability - AWAIT the async call USING THE WRAPPER

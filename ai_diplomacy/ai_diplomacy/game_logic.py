@@ -1,4 +1,5 @@
 # ai_diplomacy/game_logic.py
+import copy
 import logging
 import os
 import json
@@ -122,6 +123,7 @@ async def save_game_state(
 
     # 1.  If a previous save exists, cache its extra per-phase keys -------------
     previous_phase_extras: Dict[str, Dict[str, Any]] = {}
+    previous_initial_agent_states: Optional[Dict[str, Any]] = None
     if os.path.isfile(output_path):
         try:
             with open(output_path, "r", encoding="utf-8") as fh:
@@ -142,6 +144,7 @@ async def save_game_state(
                 }
                 if extras:
                     previous_phase_extras[phase["name"]] = extras
+            previous_initial_agent_states = previous_save.get("initial_agent_states")
         except Exception as exc:
             logger.warning("Could not load previous save to retain metadata: %s", exc, exc_info=True)
 
@@ -190,6 +193,16 @@ async def save_game_state(
         p_name: {"relationships": a.relationships, "goals": a.goals} for p_name, a in agents.items()
     }
 
+    # Re-emit initial_agent_states (snapshot of LLM-set goals/relationships at game
+    # start). Prefer the game object's copy; fall back to whatever was on the
+    # previous save so resumed games don't lose it.
+    initial_agent_states = getattr(game, "initial_agent_states", None)
+    if initial_agent_states is None and previous_initial_agent_states is not None:
+        initial_agent_states = previous_initial_agent_states
+        game.initial_agent_states = previous_initial_agent_states
+    if initial_agent_states is not None:
+        saved_game["initial_agent_states"] = initial_agent_states
+
     await atomic_write_json_async(saved_game, output_path)
     logger.info("Game state saved successfully.")
 
@@ -235,6 +248,10 @@ def load_game_state(
         saved_game_data["phases"][-1].update({"orders": {}, "results": {}, "messages": []})
     game = from_saved_game_format(saved_game_data)
     game.phase_summaries = saved_game_data.get("phase_summaries", {})
+    # Carry the LLM-set initial agent state through to the next save so it
+    # survives resumes (save_game_state will re-emit it on the new save).
+    if "initial_agent_states" in saved_game_data:
+        game.initial_agent_states = saved_game_data["initial_agent_states"]
 
     # --- Rebuild agents -------------------------------------------------------
     agents: Dict[str, "DiplomacyAgent"] = {}
@@ -435,6 +452,18 @@ async def initialize_new_game(
             f"State init failed for: {sorted(state_init_failures) or 'none'}. "
             "Check the log above for the underlying errors (e.g. bad model IDs)."
         )
+
+    # Snapshot the LLM-set initial goals/relationships before any phase runs.
+    # save_game_state persists this top-level on lmvsgame.json so interrogation
+    # can recover the agent state at the start of S1901M, which would otherwise
+    # be overwritten by the post-negotiation diary's first state update.
+    game.initial_agent_states = {
+        power_name: {
+            "goals": copy.deepcopy(agent.goals),
+            "relationships": copy.deepcopy(agent.relationships),
+        }
+        for power_name, agent in agents.items()
+    }
 
     return agents
 

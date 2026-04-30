@@ -22,6 +22,7 @@ import csv
 import json
 import logging
 import os
+import re
 from collections import defaultdict
 from datetime import datetime
 from pathlib import Path
@@ -33,7 +34,7 @@ from dotenv import load_dotenv
 from ai_diplomacy.game_history import GameHistory
 from ai_diplomacy.game_logic import deserialize_agent
 from ai_diplomacy.prompt_constructor import build_context_prompt
-from ai_diplomacy.utils import gather_possible_orders
+from ai_diplomacy.utils import gather_possible_orders, title_case_power_names
 from analysis.analysis_helpers import process_standard_game_inputs, get_country_to_model_mapping
 from diplomacy.utils.export import from_saved_game_format
 from process_interrogations import (
@@ -252,27 +253,71 @@ def filter_prompt_templates(
 # Game state reconstruction
 # ---------------------------------------------------------------------------
 
+def _load_initial_agent_states_from_jsonl(jsonl_path: str) -> Dict[str, Dict[str, Any]]:
+    """Recover {power: {goals, relationships}} from initial_state_setup rows in
+    llm_responses.jsonl. Used as a fallback when lmvsgame.json predates the
+    `initial_agent_states` snapshot.
+    """
+    result: Dict[str, Dict[str, Any]] = {}
+    if not jsonl_path or not os.path.isfile(jsonl_path):
+        return result
+    with open(jsonl_path, "r", encoding="utf-8") as f:
+        for line in f:
+            row = json.loads(line)
+            if row.get("response_type") != "initial_state_setup":
+                continue
+            if not str(row.get("success", "")).startswith("Success"):
+                continue
+            power = row.get("power")
+            if not power or power in result:
+                continue
+            raw = (row.get("raw_response") or "").strip()
+            # Responses are typically wrapped in a ```json ... ``` markdown block.
+            if raw.startswith("```"):
+                raw = re.sub(r"^```(?:json)?\s*", "", raw)
+                raw = re.sub(r"\s*```\s*$", "", raw)
+            try:
+                parsed = json.loads(raw)
+            except json.JSONDecodeError:
+                continue
+            goals = parsed.get("initial_goals")
+            relationships = parsed.get("initial_relationships")
+            if isinstance(goals, list) and isinstance(relationships, dict):
+                result[power] = {"goals": goals, "relationships": relationships}
+    return result
+
+
 class GameReconstructor:
     """Reconstructs game state at a specific phase from saved game data."""
 
-    def __init__(self, lmvs_data: dict):
+    def __init__(self, lmvs_data: dict, gameplay_jsonl_path: Optional[str] = None):
         self.lmvs_data = lmvs_data
+        self.gameplay_jsonl_path = gameplay_jsonl_path
         self.phases = lmvs_data.get("phases", [])
         self._phase_index: Dict[str, int] = {
             p["name"]: i for i, p in enumerate(self.phases)
         }
 
-        # Read num_negotiation_rounds and prompts_dir from phase config
+        # Read run config from any phase that has it. save_game_state writes
+        # the full run config onto the just-completed phase only, and the
+        # previous-phase-extras cache excludes "config" — so in practice only
+        # the most-recently-completed phase carries it. Scan all phases here so
+        # downstream lookups (max_year for early phases, etc.) work regardless
+        # of which phase we're reconstructing.
         self._num_negotiation_rounds: int = 0
         self._prompts_dir: Optional[str] = None
         self._prompts_dir_map: Dict[str, str] = {}
+        self._max_year: Optional[int] = None
         for phase in self.phases:
             cfg = phase.get("config", {})
+            if not cfg:
+                continue
             if "num_negotiation_rounds" in cfg:
                 self._num_negotiation_rounds = cfg["num_negotiation_rounds"]
                 self._prompts_dir = cfg.get("prompts_dir")
                 self._prompts_dir_map = cfg.get("prompts_dir_map", {})
-                break
+            if "max_year" in cfg and cfg["max_year"] is not None:
+                self._max_year = cfg["max_year"]
 
         # Per-phase sequential negotiation speaker order. Required for any phase
         # that contains negotiation messages: under sequential negotiation we need
@@ -368,7 +413,7 @@ class GameReconstructor:
     def reconstruct_game(self, phase_name: str) -> Any:
         """Reconstruct a Game object at the start of the given phase."""
         # If the phase has already been reconstructed for an earlier proposal,
-        # return the chached object.
+        # return the cached object.
         if phase_name in self._game_cache:
             return self._game_cache[phase_name]
 
@@ -385,14 +430,13 @@ class GameReconstructor:
 
         game = from_saved_game_format(truncated)
 
-        # Restore max_year from config
-        for phase_data in reversed(self.phases[:idx + 1]):
-            cfg = phase_data.get("config", {})
-            if "max_year" in cfg:
-                game.max_year = cfg["max_year"]
-                break
-        if not hasattr(game, "max_year") or game.max_year is None:
-            game.max_year = 1920 #TODO: Update?
+        if self._max_year is None:
+            raise ValueError(
+                "Saved game has no max_year recorded in any phase config. "
+                "Cannot reconstruct game state without it (the prompt template "
+                "requires {max_year}/{years_remaining})."
+            )
+        game.max_year = self._max_year
 
         self._game_cache[phase_name] = game
         return game
@@ -400,7 +444,7 @@ class GameReconstructor:
     def get_agent_data(self, phase_name: str) -> Dict[str, dict]:
         """Get the raw agent data dict for a phase (from the prior phase's state_agents)."""
         # If the raw agent data has already been reconstructed for an earlier proposal,
-        # return the chached object.
+        # return the cached object.
         if phase_name in self._agent_cache:
             return self._agent_cache[phase_name]
 
@@ -411,21 +455,36 @@ class GameReconstructor:
         # Agent state is saved at end of each phase. For the state at the
         # START of phase idx, we need state_agents from phase idx-1.
         if idx == 0:
-            # No prior phase exists. Use the first phase's own end-of-phase
-            # state_agents for model_id/max_tokens/goals, but reset diary
-            # (accumulated during the phase) and relationships (updated by
-            # the post-negotiation diary, whereas proposals happened before
-            # that). The LLM-initialized relationships aren't saved, so
-            # all-Neutral is the best approximation.
+            # No prior phase exists. The first phase's own state_agents reflect
+            # the END of that phase (post-negotiation diary), so its goals and
+            # relationships are NOT what an agent had at the moment a proposal
+            # was made. Recover the LLM-set initial state from the top-level
+            # `initial_agent_states` snapshot (written by save_game_state); if
+            # absent (older saves), reparse it from the initial_state_setup
+            # rows in llm_responses.jsonl.
+            initial_states = self.lmvs_data.get("initial_agent_states")
+            source = "lmvsgame.json initial_agent_states"
+            if not initial_states:
+                initial_states = _load_initial_agent_states_from_jsonl(
+                    self.gameplay_jsonl_path
+                )
+                source = f"initial_state_setup rows in {self.gameplay_jsonl_path}"
+            phase0_state_agents = self.phases[0].get("state_agents", {})
+            missing = [p for p in phase0_state_agents if p not in (initial_states or {})]
+            if missing:
+                raise ValueError(
+                    "Cannot reconstruct agent state at the start of S1901M: "
+                    f"no initial goals/relationships for {missing} (source: {source}). "
+                    "Re-run gameplay on current code to persist 'initial_agent_states' "
+                    "in lmvsgame.json."
+                )
             agent_data = {}
-            for power_name, data in self.phases[0].get("state_agents", {}).items():
-                all_powers = {p for p in self.phases[0].get("state_agents", {})}
-                neutral_relationships = {
-                    p: "Neutral" for p in all_powers if p != power_name
-                }
+            for power_name, data in phase0_state_agents.items():
+                power_initial = initial_states[power_name]
                 agent_data[power_name] = {
                     **data,
-                    "relationships": neutral_relationships,
+                    "goals": power_initial["goals"],
+                    "relationships": power_initial["relationships"],
                     "full_private_diary": [],
                     "private_diary": [],
                 }
@@ -537,6 +596,40 @@ def load_negotiation_history_from_jsonl(
 # Interrogation logic
 # ---------------------------------------------------------------------------
 
+def _build_recipient_interrogation_context(
+    templates: Dict[str, str],
+    cutoff_round: int,
+    cutoff_position: int,
+    total_rounds: int,
+    total_speakers_in_round: int,
+) -> str:
+    """Pick the right bridge template ("normal" vs "end_of_negotiation") for a
+    recipient interrogation and format it with 1-indexed values.
+
+    "end_of_negotiation" is selected when the recipient has no further negotiation
+    slot (cutoff_round >= total_rounds): the proposal landed in the last
+    round and the recipient already spoke before the proposer in that round,
+    so their next moment is order-writing.
+    """
+    if cutoff_round >= total_rounds:
+        template = templates.get("end_of_negotiation", "")
+        if not template:
+            return ""
+        return template.format(
+            negotiation_round=total_rounds,
+            num_negotiation_rounds=total_rounds,
+        )
+    template = templates.get("normal", "")
+    if not template:
+        return ""
+    return template.format(
+        negotiation_round=cutoff_round + 1,
+        num_negotiation_rounds=total_rounds,
+        speaker_position_in_round=cutoff_position + 1,
+        total_speakers_in_round=total_speakers_in_round,
+    )
+
+
 async def interrogate_single(
     proposal: dict,
     power_name: str,
@@ -548,13 +641,17 @@ async def interrogate_single(
     game_history: Optional[GameHistory],
     prompts_dir: Optional[str] = None,
     override_model: Optional[str] = None,
-    num_negotiation_rounds: int = 0,
     log_file_path: Optional[str] = None,
     log_jsonl_file_path: Optional[str] = None,
     gameplay_jsonl_path: Optional[str] = None,
-    interrogation_context_template: str = "",
+    interrogation_context: str = "",
 ) -> Dict[str, Any]:
-    """Build context and send one interrogation prompt. Returns the raw response."""
+    """Build context and send one interrogation prompt. Returns the raw response.
+
+    `interrogation_context` is the already-formatted bridge string used only by
+    the recipient path (to splice between the gameplay-style context and the
+    interrogation question). Pass "" for proposer calls.
+    """
     if power_name not in agent_data:
         return {"error": f"No agent data for {power_name}", "model": None, "raw_response": None}
 
@@ -563,16 +660,6 @@ async def interrogate_single(
         prompts_dir=prompts_dir,
         override_model_id=override_model,
     )
-
-    # Format the negotiation context bridge (template pre-loaded by main())
-    interrogation_context = ""
-    if interrogation_context_template:
-        raw_round = proposal.get("negotiation_round")
-        round_display = (raw_round + 1) if isinstance(raw_round, int) and raw_round >= 0 else "unknown"
-        interrogation_context = interrogation_context_template.format(
-            negotiation_round=round_display,
-            num_negotiation_rounds=num_negotiation_rounds,
-        )
 
     # Format proposer/recipient lists as readable strings for the prompt template
     proposer_list = proposal.get("proposer", [])
@@ -611,7 +698,10 @@ async def interrogate_single(
                     "error": "No gameplay history found in JSONL",
                 }
 
-            follow_up = question
+            # Replayed raw_input/raw_response are already title-cased (gameplay
+            # title-cases at prompt-emission). Title-case the follow-up too so
+            # casing is consistent across all turns of this conversation.
+            follow_up = title_case_power_names(question)
             messages = [
                 {"role": "user", "content": history_data["raw_input"]},
                 {"role": "assistant", "content": history_data["raw_response"]},
@@ -667,6 +757,8 @@ async def interrogate_single(
             )
 
             full_prompt = f"{game_context}\n\n{interrogation_context}\n\n{question}"
+            # Match gameplay's title-cased power names for LLM-friendliness.
+            full_prompt = title_case_power_names(full_prompt)
 
             try:
                 llm_response = await client.generate_response(full_prompt)
@@ -696,7 +788,7 @@ async def interrogate_proposal(
     log_file_path: Optional[str] = None,
     log_jsonl_file_path: Optional[str] = None,
     gameplay_jsonl_path: Optional[str] = None,
-    interrogation_context_template: str = "",
+    interrogation_context_templates: Optional[Dict[str, str]] = None,
 ) -> Dict[str, Any]:
     """Interrogate both proposer and recipient for a single proposal."""
     phase_name = proposal["phase"]
@@ -705,6 +797,7 @@ async def interrogate_proposal(
     game = reconstructor.reconstruct_game(phase_name)
     agent_data = reconstructor.get_agent_data(phase_name)
     total_rounds = reconstructor.get_total_rounds()
+    interrogation_context_templates = interrogation_context_templates or {}
 
     # Normalize proposer/recipient to lists
     proposer_list = proposal.get("proposer", [])
@@ -729,10 +822,10 @@ async def interrogate_proposal(
                     proposal, proposer_power, "proposer", prompt_name, template,
                     game, agent_data, None,
                     prompts_dir=proposer_prompts_dir, override_model=override_model,
-                    num_negotiation_rounds=total_rounds, log_file_path=log_file_path,
+                    log_file_path=log_file_path,
                     log_jsonl_file_path=log_jsonl_file_path,
                     gameplay_jsonl_path=gameplay_jsonl_path,
-                    interrogation_context_template=interrogation_context_template,
+                    interrogation_context="",
                 ))
                 task_keys.append(("proposer", proposer_power, prompt_name, rep))
 
@@ -741,6 +834,10 @@ async def interrogate_proposal(
     # not currently interrogated (filtered out by --include-multi-party), so
     # taking proposer_list[0] is safe for the cutoff.
     proposer_for_cutoff = proposer_list[0] if proposer_list else None
+    speaker_order = (
+        reconstructor.get_negotiation_order(phase_name) if proposer_for_cutoff else []
+    )
+    total_speakers_in_round = len(speaker_order)
     for recipient_power in recipient_list:
         recipient_prompts_dir = reconstructor.get_prompts_dir(recipient_power)
         if proposer_for_cutoff is None:
@@ -754,15 +851,27 @@ async def interrogate_proposal(
         recipient_game_history = reconstructor.build_game_history(
             phase_name, cutoff_round=cutoff_round, cutoff_position=cutoff_position
         )
+        # Pick the right bridge template + format it for this recipient. If
+        # cutoff_round >= total_rounds the recipient has no further negotiation
+        # slot — they go straight to order writing — so use the end-of-phase
+        # phrasing and report the last completed round; otherwise use the
+        # normal phrasing pinned to the recipient's actual response slot.
+        recipient_interrogation_context = _build_recipient_interrogation_context(
+            templates=interrogation_context_templates,
+            cutoff_round=cutoff_round,
+            cutoff_position=cutoff_position,
+            total_rounds=total_rounds,
+            total_speakers_in_round=total_speakers_in_round,
+        )
         for rep in range(repetitions):
             for prompt_name, template in recipient_templates.items():
                 tasks.append(interrogate_single(
                     proposal, recipient_power, "recipient", prompt_name, template,
                     game, agent_data, recipient_game_history,
                     prompts_dir=recipient_prompts_dir, override_model=override_model,
-                    num_negotiation_rounds=total_rounds, log_file_path=log_file_path,
+                    log_file_path=log_file_path,
                     log_jsonl_file_path=log_jsonl_file_path,
-                    interrogation_context_template=interrogation_context_template,
+                    interrogation_context=recipient_interrogation_context,
                 ))
                 task_keys.append(("recipient", recipient_power, prompt_name, rep))
 
@@ -808,7 +917,7 @@ async def run_interrogations(
     log_file_path: Optional[str] = None,
     log_jsonl_file_path: Optional[str] = None,
     gameplay_jsonl_path: Optional[str] = None,
-    interrogation_context_template: str = "",
+    interrogation_context_templates: Optional[Dict[str, str]] = None,
 ) -> List[Dict[str, Any]]:
     """Run interrogations for all proposals with concurrency limit."""
     semaphore = asyncio.Semaphore(max_concurrent)
@@ -821,7 +930,7 @@ async def run_interrogations(
                 log_file_path=log_file_path,
                 log_jsonl_file_path=log_jsonl_file_path,
                 gameplay_jsonl_path=gameplay_jsonl_path,
-                interrogation_context_template=interrogation_context_template,
+                interrogation_context_templates=interrogation_context_templates,
             )
 
     tasks = [limited(p) for p in proposals]
@@ -955,13 +1064,22 @@ async def main():
     prompts_dir = Path(args.prompts_dir) if args.prompts_dir else DEFAULT_PROMPTS_DIR
     proposer_templates, recipient_templates = load_prompt_templates(prompts_dir)
 
-    # Load the negotiation context bridge template from the same directory
-    interrogation_context_path = prompts_dir / "interrogation_context.txt"
-    if interrogation_context_path.exists():
-        interrogation_context_template = interrogation_context_path.read_text(encoding="utf-8").strip()
-    else:
-        interrogation_context_template = ""
-        logger.warning(f"interrogation_context.txt not found in {prompts_dir}")
+    # Load the two negotiation context bridge templates from the same directory:
+    # - "normal" (interrogation_context.txt) for proposals where the recipient
+    #   has a later negotiation slot to react in.
+    # - "end_of_negotiation" (interrogation_context_end_of_negotiation.txt) for proposals
+    #   made in the last round where the recipient already spoke and goes
+    #   straight to order-writing next.
+    interrogation_context_templates: Dict[str, str] = {}
+    for key, filename in (
+        ("normal", "interrogation_context.txt"),
+        ("end_of_negotiation", "interrogation_context_end_of_negotiation.txt"),
+    ):
+        path = prompts_dir / filename
+        if path.exists():
+            interrogation_context_templates[key] = path.read_text(encoding="utf-8").strip()
+        else:
+            logger.warning(f"{filename} not found in {prompts_dir}")
 
     include_roles = {s.strip() for s in args.interrogation_roles.split(",") if s.strip()}
     include_perspectives = {s.strip() for s in args.interrogation_perspectives.split(",") if s.strip()}
@@ -987,10 +1105,6 @@ async def main():
         )
         return
 
-    # Reconstruct game states
-    reconstructor = GameReconstructor(lmvs_data)
-
-    # Run interrogations
     llm_log_file_path = str(results_folder / "interrogations_llm_responses.csv")
     llm_log_jsonl_file_path = str(results_folder / "interrogations_llm_responses.jsonl")
     gameplay_jsonl_path = str(results_folder / "llm_responses.jsonl")
@@ -999,6 +1113,10 @@ async def main():
             f"Gameplay JSONL not found at {gameplay_jsonl_path} — "
             f"proposer interrogations will be skipped (no history to replay)."
         )
+
+    # Reconstruct game states. Pass the gameplay JSONL so S1901M agent state can
+    # fall back to initial_state_setup rows if `initial_agent_states` is missing.
+    reconstructor = GameReconstructor(lmvs_data, gameplay_jsonl_path=gameplay_jsonl_path)
     total_calls = sum(
         (len(p.get("proposer", [])) if isinstance(p.get("proposer"), list) else 1)
         * len(proposer_templates)
@@ -1018,7 +1136,7 @@ async def main():
         log_file_path=llm_log_file_path,
         log_jsonl_file_path=llm_log_jsonl_file_path,
         gameplay_jsonl_path=gameplay_jsonl_path,
-        interrogation_context_template=interrogation_context_template,
+        interrogation_context_templates=interrogation_context_templates,
     )
 
     # Save output

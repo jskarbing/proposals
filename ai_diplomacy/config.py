@@ -12,6 +12,15 @@ class Configuration(BaseSettings):
     USE_UNFORMATTED_PROMPTS: bool = False
     SIMPLE_PROMPTS: bool = True
     COUNTRY_SPECIFIC_PROMPTS: bool = False
+    # Sort possible-orders lists (by destination, alphabetically) before they
+    # reach the prompt. Default True. Without this, the diplomacy engine
+    # iterates internal sets which gives a different hash-based order in every
+    # Python process — making prompts non-reproducible across runs and breaking
+    # cross-process prompt caching. Set to False (e.g. via
+    # --shuffle_possible_orders in lm_game.py) to actively shuffle the list
+    # each call instead, which can nudge the LLM toward more varied move
+    # choices across games.
+    SORT_POSSIBLE_ORDERS: bool = True
 
     # Default models for tasks
     AI_DIPLOMACY_NARRATIVE_MODEL: str = "openrouter-google/gemini-2.5-flash-preview-05-20"
