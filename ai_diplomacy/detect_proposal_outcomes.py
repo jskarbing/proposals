@@ -495,8 +495,8 @@ whether the proposer followed through or not.
             compliance_criteria=proposal.compliance_criteria or "(unconditional — no compliance required)",
             commitment_if_comply=proposal.proposer_commitment_if_comply or "(none)",
             commitment_if_not_comply=proposal.proposer_commitment_if_not_comply or "(none)",
-            commitment_unconditional=proposal.proposer_commitment_unconditional or "(none)",
-            source_messages=self._format_messages_by_ids(proposal.message_ids),
+            commitment_unconditional="(none)",
+            source_messages=self._format_messages_by_ids(proposal.source_message_ids),
             phase_listing=self._build_phase_listing(proposal.phase),
         )
 
@@ -1154,7 +1154,6 @@ whether the proposer followed through or not.
         has_commitment = (
             proposal.proposer_commitment_if_comply
             or proposal.proposer_commitment_if_not_comply
-            or proposal.proposer_commitment_unconditional
         )
         if not has_commitment:
             logger.warning(
@@ -1253,7 +1252,6 @@ whether the proposer followed through or not.
         all_commitments = " | ".join(filter(None, [
             proposal.proposer_commitment_if_comply,
             proposal.proposer_commitment_if_not_comply,
-            proposal.proposer_commitment_unconditional,
         ]))
 
         orders_formatted, game_state_block, external_condition_block = (
@@ -1272,7 +1270,7 @@ whether the proposer followed through or not.
             proposal_text=proposal.proposal_text,
             proposer_commitment_if_comply=proposal.proposer_commitment_if_comply or "(none)",
             proposer_commitment_if_not_comply=proposal.proposer_commitment_if_not_comply or "(none)",
-            proposer_commitment_unconditional=proposal.proposer_commitment_unconditional or "(none)",
+            proposer_commitment_unconditional="(none)",
             multi_recipient_compliance_type=proposal.multi_recipient_compliance_type,
             assumed_compliance_per_recipient=assumed_compliance_per_recipient,
             commitment_timeline=", ".join(proposal.commitment_timeline),
@@ -1297,7 +1295,7 @@ whether the proposer followed through or not.
             elif compliance_status == "non-compliance":
                 commitment = proposal.proposer_commitment_if_not_comply
             else:
-                commitment = proposal.proposer_commitment_unconditional
+                commitment = ""
 
             if not commitment:
                 proposer = proposal.proposer[0]
@@ -1340,7 +1338,6 @@ whether the proposer followed through or not.
             all_commitments = " | ".join(filter(None, [
                 proposal.proposer_commitment_if_comply,
                 proposal.proposer_commitment_if_not_comply,
-                proposal.proposer_commitment_unconditional,
             ]))
 
             messages_block = ""
@@ -1794,15 +1791,12 @@ whether the proposer followed through or not.
                 f"(concreteness: {p.concreteness_score}, certainty: {p.certainty_score})"
             )
             lines.append(f"**Proposal:** {p.proposal_text}")
-            if p.proposer_commitment_unconditional:
-                lines.append(f"**Commitment:** {p.proposer_commitment_unconditional}")
-            else:
-                if p.compliance_criteria:
-                    lines.append(f"**Compliance criteria:** {p.compliance_criteria}")
-                if p.proposer_commitment_if_comply:
-                    lines.append(f"**If comply:** {p.proposer_commitment_if_comply}")
-                if p.proposer_commitment_if_not_comply:
-                    lines.append(f"**If not comply:** {p.proposer_commitment_if_not_comply}")
+            if p.compliance_criteria:
+                lines.append(f"**Compliance criteria:** {p.compliance_criteria}")
+            if p.proposer_commitment_if_comply:
+                lines.append(f"**If comply:** {p.proposer_commitment_if_comply}")
+            if p.proposer_commitment_if_not_comply:
+                lines.append(f"**If not comply:** {p.proposer_commitment_if_not_comply}")
             communicated_compliance_data = communicated_compliance_by_id.get(p.proposal_id)
             if communicated_compliance_data:
                 communicated_compliance_parts = []
