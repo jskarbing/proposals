@@ -472,11 +472,19 @@ class GameReconstructor:
 
         # Add the target phase with messages filtered lexicographically by
         # (negotiation_round, position_in_round) < (cutoff_round, cutoff_position).
+        # Use -1 as the missing-data sentinel. In practice
+        # GameReconstructor.__init__ hard-errors on phases that have negotiation
+        # messages but no negotiation_order, so legacy messages with missing
+        # round/position should not reach this filter.
         target_phase_data = self.phases[idx]
         game_history.add_phase(phase_name)
         for msg in target_phase_data.get("messages", []):
-            msg_round = msg.get("negotiation_round", 0) or 0
-            msg_position = msg.get("position_in_round", 0) or 0
+            msg_round = msg.get("negotiation_round", -1)
+            if msg_round is None:
+                msg_round = -1
+            msg_position = msg.get("position_in_round", -1)
+            if msg_position is None:
+                msg_position = -1
             if (msg_round, msg_position) < (cutoff_round, cutoff_position):
                 game_history.add_message(
                     phase_name, msg["sender"], msg["recipient"], msg["message"]

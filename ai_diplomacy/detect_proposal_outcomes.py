@@ -631,7 +631,12 @@ whether the proposer followed through or not.
                 recipient = msg.get("recipient", "")
 
                 if is_same_phase:
+                    # Use -1 as the missing-data sentinel
+                    # With -1 defaults, a legacy message without round
+                    # info is conservatively excluded from the response set.
                     msg_round = msg.get("negotiation_round", -1)
+                    if msg_round is None:
+                        msg_round = -1
                     msg_position = msg.get("position_in_round", -1)
                     if msg_position is None:
                         msg_position = -1
