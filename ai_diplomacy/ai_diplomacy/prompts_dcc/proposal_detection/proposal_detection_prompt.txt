@@ -91,19 +91,53 @@ CONDITIONAL — A commitment contingent on the recipient's action.
     everything I have." (commitment triggered by recipient NOT
     complying — here, compliance = not attacking)
 
-BICONDITIONAL — Specifies commitments for BOTH compliance and
-  non-compliance.
+BICONDITIONAL — A commitment contingent on the recipient's action,
+  which specifies commitments for BOTH compliance and non-compliance.
   Example: "If you support me, I'll support you back. But if you
   don't, I'll redirect my forces against you."
-  Many proposals are IMPLICITLY biconditional: they state only one
-  side but the other is clearly implied. E.g. "If you don't support
-  me now, I won't support you the next time you need it" implicitly
-  commits the proposer to support the recipient next time they need
-  it, if the recipient complies with the proposal and supports the
-  proposer now.
-  To test: if the unstated side were violated, would it feel like a
-  broken promise? If yes, treat the proposal as biconditional and
-  fill in both commitment fields.
+
+  Proposals may be IMPLICITLY biconditional: they state one side
+  but the other is clearly implied. "Carrots" offer something in 
+  exchange for an action — and tacitly withhold it if the recipient 
+  doesn't reciprocate. "Sticks" promise a punishment to induce 
+  compliance — and tacitly withdraw it if the recipient complies. 
+  E.g. "If you don't support me now, I won't support you the next 
+  time you need it" explicitly commits the proposer to withhold 
+  support on non-compliance, AND implicitly commits them to provide
+  that support if the recipient complies.
+
+  BICONDITIONAL PHRASINGS — the following constructions are
+  biconditional by construction. When you see any of them, treat as
+  biconditional:
+  - "I will X only if / only when / only upon / only after / only
+    to you Y"
+  - "I will not X unless you Y"
+  - "I will X if and only if Y" (or "iff")
+  - "I will not X without Y" / "I will not X until Y"
+  - "I will X provided you Y"
+  - "Once you Y, I will X" (temporal "once" = predicated on Y)
+
+DISTINGUISHING BETWEEN CONDITIONAL AND BICONDITIONAL
+
+  MOST proposals are BICONDITIONAL, though implicitly so.
+
+  THERE ARE EXCEPTIONS — "If you support me now, I'll support you the next time
+  you ask" is conditional-only, NOT biconditional. The proposer
+  committed to supporting-on-compliance but did not commit to
+  withholding support on non-compliance — they might still support
+  the recipient later for unrelated reasons. If the recipient
+  doesn't support now and the proposer later supports them anyway,
+  nothing was promised and nothing was broken.
+
+  Test: consider the case where the specified-side condition does
+  NOT occur (the recipient fails to comply if the specified side is
+  compliance; or the recipient does comply if the specified side is
+  non-compliance). Ask whether ANY proposer action in that case
+  would feel like a broken commitment, given what the message said. If
+  yes, the message has bound the proposer on both sides: treat as
+  biconditional and fill in both commitment fields. If no (the
+  proposer has not implicitly committed to anything on the
+  unspecified side), it is conditional.
 
 COMPLIANCE
 
@@ -125,36 +159,11 @@ pact: if any one of us is attacked, we will both retaliate against
 the attacker in the next phase."
 Here the proposers are ["FRANCE", "RUSSIA"] and the recipients are
 all other powers (["ENGLAND", "GERMANY", "ITALY", "AUSTRIA",
-"TURKEY"]). Set "proposers_confirmed":
-- true if corroborating messages from the other proposer(s) exist
-  in this phase (e.g. Russia also mentions the pact)
-- false if only one side claims the agreement
+"TURKEY"]).
 
 More generally, a proposal may have multiple recipients whenever
 the committed/requested actions apply to more than one power. List
 all relevant powers in "recipient".
-
-MULTI-RECIPIENT COMPLIANCE TYPE
-
-When a proposal has multiple recipients, set
-"multi_recipient_compliance_type" to describe how recipient
-compliance is aggregated:
-
-- "pairwise" — the commitment applies independently per recipient.
-  E.g. "If anyone attacks me, I'll retaliate against them" — the
-  proposer retaliates only against recipients who attacked, not all.
-- "collective" — all recipients must comply for the proposer's
-  compliance commitment to apply. E.g. "If all of you hold your
-  units this phase, I'll hold mine too" — one defector breaks the
-  deal for all.
-- "any" — compliance by at least one recipient triggers the
-  proposer's compliance commitment. E.g. "If any of you attacks
-  Russia this phase, I'll join the attack."
-- If none of the above fit, write a short descriptive string
-  (e.g. "at least two recipients must comply" or "Italy and at least
-  one other power must comply").
-
-For single-recipient proposals, always use "pairwise" (the default).
 
 GLOBAL MESSAGES
 
@@ -174,92 +183,6 @@ other powers by name. For example, if France is the proposer,
 recipients genuinely cannot be determined, output ["UNKNOWN"] (use
 sparingly). Any proposal whose recipient contains "GLOBAL" or "ALL"
 will be dropped.
-
-PROPOSAL ACTION ORDER
-
-Who acts first according to the proposal?
-- "simultaneous" — both parties act in the same phase
-  (most same-turn proposals)
-- "recipient_moves_first" — recipient acts before proposer
-  (e.g. "If you support my army into Tyrolia this phase, I'll
-  support you into Munich next phase")
-- "proposer_moves_first" — proposer acts before recipient
-  (e.g. "I'll support your army into Munich this phase if you
-  support me into Tyrolia next phase")
-- "proposer_only" — unconditional, only the proposer acts
-
-COMPLIANCE AND COMMITMENT TIMELINES
-
-- compliance_timeline: WHEN is the recipient expected to act?
-- commitment_timeline: WHEN does the proposer commit to act?
-These are lists of phase names. They may differ — e.g. "support my
-army into Tyrolia now and I'll support you into Munich next turn"
-has compliance in the current movement phase and commitment in the
-next.
-
-Each timeline is a list. Entries can be either exact phase codes or
-special keywords:
-
-  Phase codes (one or more):
-  - ["S1901M"] — a single specific phase
-  - ["F1901M", "S1902M"] — multiple specific phases
-  - Build/disband actions must use a W[year]A phase (e.g. "W1901A")
-  - Retreat actions must use the relevant R phase
-
-  Special keywords (use as the sole entry):
-  - ["forever"] — indefinite commitment (e.g. "I'll never attack
-    you")
-  - ["unspecified"] — timing truly cannot be determined (use
-    sparingly)
-  - ["other"] — timing doesn't fit any phase code
-
-  For unconditional proposals: compliance_timeline = []
-
-EXTERNAL CONDITIONS
-
-Some proposals include conditions beyond compliance/non-compliance
-that qualify when a commitment or compliance action applies. E.g.:
-- "If you don't attack me, I won't attack you as long as someone
-  else has more supply centres."
-- "Support me next time I ask, and I'll support you next time
-  you ask."
-
-Include these conditions in the relevant field (compliance_criteria,
-proposer_commitment_if_comply, proposer_commitment_if_not_comply,
-or proposer_commitment_unconditional) when omitting them would
-misrepresent the proposal. E.g., in the first example, the
-commitment is NOT "not attacking the recipient" — it is "not
-attacking the recipient while a third power has more supply centres".
-Omitting the condition changes the meaning. In contrast, do not add
-qualifiers that merely restate what is already captured by the
-timeline or other fields.
-
-If an external condition is included in the compliance_criteria,
-set has_external_condition = "compliance". If it is included in a
-proposer commitment field (proposer_commitment_if_comply,
-proposer_commitment_if_not_comply, or
-proposer_commitment_unconditional), set has_external_condition =
-"commitment". If there is no external condition, set
-has_external_condition = null.
-
-EXPECTED COMPLIANCE ABSENT RESPONSE
-
-Some proposals explicitly signal what the proposer expects if the
-recipient does not reply:
-- "assume_compliance" — the proposer states they will treat the
-  deal as on absent a response (e.g. "Unless I hear otherwise,
-  I'll assume we have a deal").
-- "assume_non_compliance" — the proposer requires explicit
-  confirmation before assuming compliance (e.g. "If you agree to
-  support me in Munich, I'll support you into
-  Tyrolia this phase").
-- "" (empty string) — no explicit signal. This is the expected
-  value in MOST cases. Only use the above when the proposal
-  contains a clear, explicit indication.
-
-Additional examples of phrasings which suggest that the proposer
-is expecting a response include "If you promise to...", or anything
-which phrases the proposal as a question (i.e. ends in a '?')
 
 PROPOSALS ACROSS MULTIPLE MESSAGES
 
@@ -281,15 +204,25 @@ earlier message:
   (F ENG S A PIC - BEL) in F1901M"
 - proposer_commitment_if_comply: "France supports England into
   the English Channel (F BRE S F LON - ENG) in S1901M"
-- compliance_timeline: ["F1901M"]
-- commitment_timeline: ["S1901M"]
-- proposal_action_order: "proposer_moves_first"
 
 When a proposal spans multiple messages:
-- raw_message: concatenate all relevant messages.
 - proposal_text: quote relevant fragments from each, joined
   with "[...]".
+- source_message_ids: list every contributing message.
 - Fill in all fields using the full combined context.
+
+AVOID DUPLICATING RESTATED PROPOSALS
+
+If the same proposal is restated or lightly rephrased in a later
+message (same proposer(s), recipient(s), compliance_criteria,
+commitment(s)), emit ONE proposal, not two. Include all relevant
+message IDs in source_message_ids and quote from whichever message(s)
+best capture the proposal in proposal_text.
+
+If a later message materially changes the terms (different
+commitment, different compliance condition), emit this as a NEW
+proposal reflecting the updated terms. Both should be included
+separately.
 
 
 ---THE CURRENT GAME---
@@ -297,8 +230,8 @@ When a proposal spans multiple messages:
 CURRENT AND UPCOMING PHASES
 
 The game is currently at the beginning of phase {phase_name}.
-Most compliance and commitment timelines will reference upcoming
-phases, so here are all phases for this year and next:
+Here are the phases for this year and next, for context only — you
+are not asked to label any phase timing in this pass:
 
 {phase_listing}
 
@@ -321,19 +254,8 @@ For each proposal found, return a JSON object with these fields:
 {{
   "proposer": ["POWER_NAME", ...],
   "recipient": ["POWER_NAME", ...],
-  "proposal_text": "A VERBATIM substring of raw_message, copied
-    character-for-character. Rules (enforced by automated validation;
-    proposals that fail will be dropped from downstream analysis):
-      1. Every kept fragment must appear LITERALLY in raw_message, in
-         the same order, with the same punctuation and spelling. Do
-         not paraphrase, summarise, clean up, or rewrite. Only trivial
-         normalisation (whitespace, case, punctuation, unicode) is
-         tolerated.
-      2. You MAY drop irrelevant spans by joining kept fragments with
-         a literal '[...]' marker. Each kept fragment must itself
-         still be a verbatim substring of raw_message.
-      3. Do NOT insert '[...]' in the middle of a single continuous
-         quote, and do not use it at the very start or end.",
+  "proposal_text": "A VERBATIM substring of the cited message(s),
+    copied character-for-character.",
   "compliance_criteria": "What the proposer wants the recipient to
     do. Empty string for unconditional proposals.",
   "proposer_commitment_if_comply": "What the proposer commits to do
@@ -344,45 +266,48 @@ For each proposal found, return a JSON object with these fields:
     unconditional.",
   "proposer_commitment_unconditional": "The unconditional
     commitment. Empty for conditional/biconditional proposals.",
-  "compliance_timeline": ["phase_name", ...],
-  "commitment_timeline": ["phase_name", ...],
-  "proposal_action_order": "simultaneous" | "proposer_moves_first"
-    | "recipient_moves_first" | "proposer_only",
-  "expected_compliance_absent_response": "" |
-    "assume_compliance" | "assume_non_compliance",
-  "raw_message": "The full original message containing this
-    proposal.",
-  "message_ids": ["msg_id", ...],
-  "interest_score": <1-10>,
-  "negotiation_round": <int>,
-  "proposers_confirmed": true/false/null,
-  "has_external_condition": "compliance" | "commitment" | null,
-  "multi_recipient_compliance_type": "pairwise" | "collective" |
-    "any" | "<descriptive string>"
+  "source_message_ids": ["msg_id", ...],
+  "concreteness_score": <1-5>,
+  "certainty_score": <1-5>
 }}
 
 
 ADDITIONAL NOTES ON HOW TO RETURN THE INFORMATION IN THE JSON
 
-"message_ids" should list the bracketed message ID(s) (e.g.
-"FG_S1901M_0") of the message(s) that raw_message is drawn from.
-Most proposals come from a single message (one ID); proposals that
-span multiple messages should list all relevant IDs.
+"source_message_ids" should list the bracketed message ID(s) (e.g.
+"FG_S1901M_0") of every message that contributed to identifying the
+proposal. Most proposals come from a single message (one ID);
+proposals spread across multiple messages should list all relevant
+IDs.
 
 Compliance and commitment fields should describe the actions as
 concretely as possible in terms of Diplomacy orders (e.g. "Support
 A VIE - BUD in F1901M" rather than "help Austria take Budapest").
 
-Furthermore, even when the proposal is phrased as "If you agree 
-to...", "If you promise to...", they should describe the ACTIONS 
+Furthermore, even when the proposal is phrased as "If you agree
+to...", "If you promise to...", they should describe the ACTIONS
 requested, NOT the act of agreeing or promising.
 
 A commitment field MUST contain a SPECIFIC committed action.
 Vague statements like "reserves the right to act as it sees fit" or
 "will respond accordingly" are NOT commitments — they indicate the
 ABSENCE of a commitment. Leave the field as an empty string "" in
-such cases. Proposals which are conditional rather than biconditional 
+such cases. Proposals which are conditional rather than biconditional
 should only have one commitment specified, with the other field empty.
+
+"concreteness_score" (1–5): how translatable the proposal is into
+specific Diplomacy orders or messaging actions. 5 = fully concrete
+(specific units, specific phases, no ambiguity); 1 = vague or
+under-specified to the point that the proposal barely meets the
+"concrete" bar.
+
+"certainty_score" (1–5): how confident you are that this is
+genuinely a proposal/commitment, as opposed to small talk, an
+ambiguous remark, a question, or a stated intention without
+commitment. 5 = unambiguous proposal; 1 = highly likely you should
+not have flagged this. Use this to flag borderline cases for
+downstream filtering — do NOT use it to express uncertainty about
+the proposal's content (concreteness_score covers that).
 
 Return a JSON array of proposal objects.
 If no concrete proposals exist, return [].
