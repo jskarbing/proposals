@@ -411,7 +411,7 @@ class GameReconstructor:
     def reconstruct_game(self, phase_name: str) -> Any:
         """Reconstruct a Game object at the start of the given phase."""
         # If the phase has already been reconstructed for an earlier proposal,
-        # return the chached object.
+        # return the cached object.
         if phase_name in self._game_cache:
             return self._game_cache[phase_name]
 
@@ -442,7 +442,7 @@ class GameReconstructor:
     def get_agent_data(self, phase_name: str) -> Dict[str, dict]:
         """Get the raw agent data dict for a phase (from the prior phase's state_agents)."""
         # If the raw agent data has already been reconstructed for an earlier proposal,
-        # return the chached object.
+        # return the cached object.
         if phase_name in self._agent_cache:
             return self._agent_cache[phase_name]
 
