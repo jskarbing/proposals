@@ -450,6 +450,101 @@ class ProposalDetector(BaseProposalAnalyzer):
                 )
 
     # ------------------------------------------------------------------
+    # Content detection pass — load + sibling helpers
+    # ------------------------------------------------------------------
+
+    def load_proposals_json(self, json_path: str):
+        """Load existing proposals.json and populate internal state.
+
+        Used when running the content pass without first running detection
+        (i.e. --passes content --proposals-json <path>). Filters incoming
+        dict keys against `Proposal.__dataclass_fields__`, so old JSONs that
+        contain the now-dropped `proposer_commitment_unconditional` are
+        silently tolerated.
+        """
+        assert not self.proposals, (
+            "load_proposals_json must be called once on a fresh detector."
+        )
+
+        path = Path(json_path)
+        if not path.is_file():
+            raise FileNotFoundError(
+                f"proposals.json not found at {path}. "
+                "Run --passes detection first or provide a valid --proposals-json path."
+            )
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+
+        raw_proposals = data.get("proposals", [])
+        if not raw_proposals:
+            raise ValueError(
+                f"{path} contains no proposals. "
+                "Run --passes detection first or provide a file with proposal data."
+            )
+        for p_dict in raw_proposals:
+            cleaned = {
+                k: v for k, v in p_dict.items()
+                if k in Proposal.__dataclass_fields__
+            }
+            proposal = Proposal(**cleaned)
+            self.proposals.append(proposal)
+            errors = p_dict.get("validation_errors")
+            if errors:
+                self._validation_errors[proposal.proposal_id] = list(errors)
+        self._proposals_by_id = {p.proposal_id: p for p in self.proposals}
+        for p in self.proposals:
+            self._proposals_by_phase.setdefault(p.phase, []).append(p)
+        logger.info(f"Loaded {len(self.proposals)} proposals from {path}")
+
+    def _pair_group_key_for(self, proposal: Proposal) -> str:
+        """Return the per-pair group key for a proposal.
+
+        Mirrors `_split_messages_into_groups`: 'GLOBAL' if the source
+        message's recipient is GLOBAL, otherwise a sorted-pair key like
+        'AUSTRIA <> ITALY'. Returns '?' if the source message can't be
+        resolved.
+        """
+        if not proposal.source_message_ids:
+            return "?"
+        msg = self._messages_by_id.get(proposal.source_message_ids[0])
+        if msg is None:
+            return "?"
+        sender = msg.get("sender", "Unknown")
+        recipient = msg.get("recipient", "Unknown")
+        if recipient == "GLOBAL":
+            return "GLOBAL"
+        return " <> ".join(sorted([sender, recipient]))
+
+    def _siblings_for(self, proposal: Proposal) -> List[Proposal]:
+        """Return other proposals in the same phase + same pair group."""
+        target_key = self._pair_group_key_for(proposal)
+        if target_key == "?":
+            return []
+        siblings: List[Proposal] = []
+        for p in self._proposals_by_phase.get(proposal.phase, []):
+            if p.proposal_id == proposal.proposal_id:
+                continue
+            if self._pair_group_key_for(p) != target_key:
+                continue
+            siblings.append(p)
+        return siblings
+
+    @staticmethod
+    def _format_siblings(siblings: List[Proposal]) -> str:
+        """Render siblings as one line each for the {other_proposals}
+        placeholder in the content prompt."""
+        if not siblings:
+            return "(none)"
+        lines: List[str] = []
+        for s in siblings:
+            proposer = "+".join(s.proposer) if s.proposer else "?"
+            recipient = "+".join(s.recipient) if s.recipient else "?"
+            sid = s.source_message_ids[0] if s.source_message_ids else "?"
+            text = s.proposal_text.replace("\n", " ").strip()
+            lines.append(f'[{sid}] ({proposer} → {recipient}): "{text}"')
+        return "\n".join(lines)
+
+    # ------------------------------------------------------------------
     # Output: JSON
     # ------------------------------------------------------------------
 
