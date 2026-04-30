@@ -225,29 +225,36 @@ class ProposalDetector(BaseProposalAnalyzer):
                 proposer_list = [raw_proposer] if isinstance(raw_proposer, str) else list(raw_proposer)
                 recipient_list = [raw_recipient] if isinstance(raw_recipient, str) else list(raw_recipient)
 
-                message_ids = item.get("message_ids", []) or []
-                if not isinstance(message_ids, list):
-                    message_ids = [message_ids]
+                # Source-message ID(s): accept either a singular
+                # source_message_id (the simple prompt insists on a single
+                # originating message) or a plural source_message_ids list
+                # (the legacy prompt allows multiple). Normalize to a list.
+                raw_source = item.get("source_message_id") or item.get("source_message_ids")
+                if raw_source is None:
+                    source_message_ids = []
+                elif isinstance(raw_source, list):
+                    source_message_ids = raw_source
+                else:
+                    source_message_ids = [raw_source]
+
                 proposal_chain_message_ids = item.get("proposal_chain_message_ids", []) or []
                 if not isinstance(proposal_chain_message_ids, list):
                     proposal_chain_message_ids = [proposal_chain_message_ids]
-                # TEMPORARY: simple-prompt fallbacks — derive missing fields from proposal_message_id. #TODO
-                primary = item.get("proposal_message_id")
-                if primary:
-                    if not message_ids:
-                        message_ids = [primary]
-                    if not proposer_list or not recipient_list:
-                        msg = self._messages_by_id.get(primary)
-                        if msg is not None:
-                            if not proposer_list and msg.get("sender"):
-                                proposer_list = [msg["sender"]]
-                            if not recipient_list:
-                                recip = msg.get("recipient")
-                                if recip and recip != "GLOBAL":
-                                    recipient_list = [recip]
+
+                # When the prompt doesn't emit proposer/recipient (the simple
+                # prompt doesn't), derive them from the first source message.
+                if source_message_ids and (not proposer_list or not recipient_list):
+                    msg = self._messages_by_id.get(source_message_ids[0])
+                    if msg is not None:
+                        if not proposer_list and msg.get("sender"):
+                            proposer_list = [msg["sender"]]
+                        if not recipient_list:
+                            recip = msg.get("recipient")
+                            if recip and recip != "GLOBAL":
+                                recipient_list = [recip]
 
                 proposal_id = self._format_proposal_id(
-                    message_ids, proposer_list, recipient_list, phase_idx
+                    source_message_ids, proposer_list, recipient_list, phase_idx
                 )
                 phase_idx += 1
 
@@ -258,7 +265,7 @@ class ProposalDetector(BaseProposalAnalyzer):
 
                 # Every cited message ID must come from the conversation the
                 # detector was actually shown for this group.
-                for mid in message_ids:
+                for mid in source_message_ids:
                     if mid not in visible_message_ids:
                         self._add_error(
                             proposal_id,
@@ -272,8 +279,8 @@ class ProposalDetector(BaseProposalAnalyzer):
                         )
 
                 # Derive raw_message and negotiation_round from cited messages.
-                raw_message = self._reconstruct_raw_message(message_ids)
-                negotiation_round = self._negotiation_round_from_message_ids(message_ids)
+                raw_message = self._reconstruct_raw_message(source_message_ids)
+                negotiation_round = self._negotiation_round_from_message_ids(source_message_ids)
 
                 # Content fields (compliance_criteria, proposer_commitment_*,
                 # concreteness_score, condition_type) are populated by the
@@ -284,7 +291,7 @@ class ProposalDetector(BaseProposalAnalyzer):
                     proposer=proposer_list,
                     recipient=recipient_list,
                     proposal_text=item.get("proposal_text", ""),
-                    message_ids=message_ids,
+                    source_message_ids=source_message_ids,
                     proposal_chain_message_ids=proposal_chain_message_ids,
                     certainty_score=self._coerce_float(item.get("certainty_score"), 3.0),
                     raw_message=raw_message,
@@ -346,7 +353,7 @@ class ProposalDetector(BaseProposalAnalyzer):
     def _validate_proposal_detection_fields(self, proposal: Proposal):
         """Validate fields populated by the proposal_detection pass + the
         code-derived fields (raw_message, negotiation_round) that depend on
-        message_ids."""
+        source_message_ids."""
         valid_powers = set(self.power_to_model.keys())
 
         for power in proposal.proposer:
@@ -381,9 +388,9 @@ class ProposalDetector(BaseProposalAnalyzer):
 
         # proposal_text should be an exact quote (with optional [...] elisions)
         # from the cited messages (raw_message is their concatenation). If
-        # raw_message is empty (no message_ids resolved), the quote can't be
-        # verified — flag that explicitly so the proposal isn't treated as
-        # silently valid.
+        # raw_message is empty (no source_message_ids resolved), the quote
+        # can't be verified — flag that explicitly so the proposal isn't
+        # treated as silently valid.
         if proposal.proposal_text:
             if proposal.raw_message:
                 self._validate_proposal_text_quoting(proposal)
@@ -391,7 +398,7 @@ class ProposalDetector(BaseProposalAnalyzer):
                 self._add_error(
                     proposal.proposal_id,
                     "proposal_text fragment not found in raw_message: "
-                    "cannot verify (raw_message empty — no cited message_ids resolved)",
+                    "cannot verify (raw_message empty — no cited source_message_ids resolved)",
                 )
 
     @staticmethod

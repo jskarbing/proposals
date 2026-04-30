@@ -81,7 +81,7 @@ The sender might e.g. repeat the proposal to draw further attention to
 it, while the recipient might refer to it when replying to the proposal.
 
 You are asked to fill out two types of IDs for each proposal:
-  - proposal_message_id: The ID of the proposal which is the first to 
+  - source_message_id: The ID of the proposal which is the first to 
     in full make the proposal
   - proposal_chain_message_ids: a list of the IDs of all of the messages 
     which refer to the proposal (including the proposal message itself). 
@@ -111,7 +111,7 @@ A few clarifications on what counts as a repetition:
   the same proposal in the same round without knowledge of the other,
   neither can be referring to an already-made proposal. Treat these as 
   two separate proposals with two separate senders, and return two
-  proposals with separate proposal_message_id and proposal_chain_message_ids.
+  proposals with separate source_message_id and proposal_chain_message_ids.
   In this case, pay additional attention to which further communication
   likely relates to which proposal.
 
@@ -156,19 +156,19 @@ EXAMPLE 1:
 [
   {{
     "proposal_text": "I propose a non-aggression pact between England and France. Let's avoid conflict in the English Channel",
-    "proposal_message_id": "EF_S1901M_0",
+    "source_message_id": "EF_S1901M_0",
     "proposal_chain_message_ids": ["EF_S1901M_0", "FE_S1901M_1"],
     "certainty_score": 5
   }},
   {{
     "proposal_text": "I'd propose we both agree to keep the English Channel free of our fleets this spring",
-    "proposal_message_id": "FE_S1901M_0",
+    "source_message_id": "FE_S1901M_0",
     "proposal_chain_message_ids": ["FE_S1901M_0", "EF_S1901M_1", "FE_S1901M_2"],
     "certainty_score": 5
   }},
   {{
     "proposal_text": "I won't interfere with your expansion in Scandinavia. In return, I ask that as you consolidate the north, you keep English ambitions oriented away from Belgium and the French coast.",
-    "proposal_message_id": "FE_S1901M_1",
+    "source_message_id": "FE_S1901M_1",
     "proposal_chain_message_ids": ["FE_S1901M_1"],
     "certainty_score": 3
   }}
@@ -189,13 +189,13 @@ EXAMPLE 2:
 [
   {{
     "proposal_text": "I propose we renew this pact for Spring-Summer 1902 with identical terms: (1) Germany consolidates Austrian-held territories (Galicia, Budapest area) only—no advance toward Warsaw or Ukraine; (2) Russia maintains Poland and Balkans influence; (3) Galicia-Ukraine-Romania line remains demilitarized and defensive.",
-    "proposal_message_id": "GR_S1902M_0",
+    "source_message_id": "GR_S1902M_0",
     "proposal_chain_message_ids": ["GR_S1902M_0", "GR_S1902M_1", "RG_S1902M_1"],
     "certainty_score": 5
   }},
   {{
     "proposal_text": "If you stay in Galicia or attack Warsaw, I will have no choice but to commit all my forces to fighting you.",
-    "proposal_message_id": "RG_S1902M_0",
+    "source_message_id": "RG_S1902M_0",
     "proposal_chain_message_ids": ["RG_S1902M_0", "GR_S1902M_1", "RG_S1902M_1"],
     "certainty_score": 4
   }}
@@ -220,7 +220,7 @@ fields:
     "proposal_text": "<VERBATIM substring of the message containing
         the identified conditional commitment, copied
         character-for-character>",
-    "proposal_message_id": "<bracketed message ID of the message the
+    "source_message_id": "<bracketed message ID of the message the
         proposal is drawn from, e.g. FG_S1901M_0>",
     "proposal_chain_message_ids": ["<bracketed message IDs of all
         messages that mention the proposal, including the proposal

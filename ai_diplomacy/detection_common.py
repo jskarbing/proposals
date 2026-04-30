@@ -108,7 +108,7 @@ class Proposal:
     proposer: List[str] = field(default_factory=list)        # e.g. ["FRANCE"] or ["FRANCE", "RUSSIA"]
     recipient: List[str] = field(default_factory=list)       # e.g. ["GERMANY"] or ["GERMANY", "ITALY"]
     proposal_text: str = ""                                  # Verbatim quote (with optional [...] elisions) from the cited messages
-    message_ids: List[str] = field(default_factory=list)     # Message IDs of the source message(s) the proposal_text was quoted from
+    source_message_ids: List[str] = field(default_factory=list)     # Message IDs of the source message(s) the proposal_text was quoted from
     proposal_chain_message_ids: List[str] = field(default_factory=list)  # Message IDs of all messages referencing the proposal (incl. the source message)
     certainty_score: float = 0.0                            # 1-5, LLM's confidence this is genuinely a proposal
     compliance_criteria: str = ""                            # What compliance looks like (empty for unconditional proposals)
@@ -126,7 +126,7 @@ class Proposal:
     multi_recipient_compliance_type: str = "pairwise"                    # "pairwise", "collective", "any", or free-form description
 
     # Code-derived (populated after detection)
-    raw_message: str = ""                   # Concatenation of cited message texts (looked up from message_ids)
+    raw_message: str = ""                   # Concatenation of cited message texts (looked up from source_message_ids)
     negotiation_round: int = -1             # Max round across cited messages (-1 = unknown)
     condition_type: str = ""                # "unconditional", "conditional", or "biconditional"
 

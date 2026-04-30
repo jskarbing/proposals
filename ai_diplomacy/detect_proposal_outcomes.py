@@ -496,7 +496,7 @@ whether the proposer followed through or not.
             commitment_if_comply=proposal.proposer_commitment_if_comply or "(none)",
             commitment_if_not_comply=proposal.proposer_commitment_if_not_comply or "(none)",
             commitment_unconditional=proposal.proposer_commitment_unconditional or "(none)",
-            source_messages=self._format_messages_by_ids(proposal.message_ids),
+            source_messages=self._format_messages_by_ids(proposal.source_message_ids),
             phase_listing=self._build_phase_listing(proposal.phase),
         )
 
