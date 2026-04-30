@@ -538,15 +538,6 @@ class BaseModelClient:
         instructions = instructions.replace("{brevity_instructions}", get_brevity(self.model_name, "negotiation"))
 
         final_prompt = context + "\n\n" + instructions
-        final_prompt = (
-            final_prompt.replace("AUSTRIA", "Austria")
-            .replace("ENGLAND", "England")
-            .replace("FRANCE", "France")
-            .replace("GERMANY", "Germany")
-            .replace("ITALY", "Italy")
-            .replace("RUSSIA", "Russia")
-            .replace("TURKEY", "Turkey")
-        )
         return final_prompt
 
     async def get_planning_reply(  # Renamed from get_plan to avoid conflict with get_plan in agent.py
