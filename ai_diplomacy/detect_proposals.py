@@ -714,6 +714,36 @@ class ProposalDetector(BaseProposalAnalyzer):
             )
 
     # ------------------------------------------------------------------
+    # Top-level entry point
+    # ------------------------------------------------------------------
+
+    async def run(
+        self,
+        passes: List[str],
+        proposals_json: Optional[str] = None,
+        max_phases: Optional[int] = None,
+    ):
+        """Dispatch the requested passes.
+
+        - "detection" in passes → run detection from scratch.
+        - "detection" not in passes → load proposals from `proposals_json`.
+        - "content" in passes → run the content pass (after either of the above).
+
+        CLI guards in `main()` prevent invalid combinations from reaching here.
+        """
+        if "detection" in passes:
+            await self.run_detection(max_phases=max_phases)
+        else:
+            assert proposals_json is not None, (
+                "content-only mode requires proposals_json — "
+                "this should have been caught by the CLI guard"
+            )
+            self.load_proposals_json(proposals_json)
+
+        if "content" in passes:
+            await self.run_content_detection()
+
+    # ------------------------------------------------------------------
     # Output: JSON
     # ------------------------------------------------------------------
 
@@ -855,6 +885,27 @@ async def main():
              f"(default: {DEFAULT_PROPOSAL_DETECTION_PROMPT})",
     )
     parser.add_argument(
+        "--proposal-content-prompt",
+        help="Path to the proposal_content prompt template "
+             f"(default: {DEFAULT_PROPOSAL_CONTENT_PROMPT})",
+    )
+    parser.add_argument(
+        "--passes",
+        nargs="+",
+        choices=["detection", "content"],
+        default=["detection", "content"],
+        help="Which passes to run. Default: both. Use --passes detection to "
+             "run only the detection pass, or --passes content along with "
+             "--proposals-json to run only the content pass on a previously "
+             "produced proposals.json.",
+    )
+    parser.add_argument(
+        "--proposals-json",
+        help="Path to an existing proposals.json. Required when --passes "
+             "omits 'detection' (i.e. --passes content). Disallowed when "
+             "'detection' is in --passes (detection produces its own JSON).",
+    )
+    parser.add_argument(
         "--output-folder",
         help="Where to write proposals.json, proposals_detection_report_*.md, and "
              "proposals_llm_responses.{csv,jsonl} (default: results_folder). "
@@ -888,29 +939,54 @@ async def main():
             "if you want phase-wide message batches."
         )
 
+    passes_set = set(args.passes)
+    if not passes_set:
+        parser.error("--passes requires at least one pass.")
+    if "content" in passes_set and "detection" not in passes_set and not args.proposals_json:
+        parser.error(
+            "--passes content (without 'detection') requires --proposals-json: "
+            "the content pass needs proposals to operate on."
+        )
+    if "detection" in passes_set and args.proposals_json:
+        parser.error(
+            "--proposals-json is only meaningful with --passes content (without "
+            "'detection'); detection produces its own proposals.json."
+        )
+
     prompts_dir = Path(args.prompts_dir) if args.prompts_dir else DEFAULT_PROMPTS_DIR
     proposal_detection_prompt_path = (
         Path(args.proposal_detection_prompt)
         if args.proposal_detection_prompt
         else DEFAULT_PROPOSAL_DETECTION_PROMPT
     )
+    proposal_content_prompt_path = (
+        Path(args.proposal_content_prompt)
+        if args.proposal_content_prompt
+        else DEFAULT_PROPOSAL_CONTENT_PROMPT
+    )
     detector = ProposalDetector(
         args.results_folder,
         args.model,
         prompts_dir=prompts_dir,
         proposal_detection_prompt_path=proposal_detection_prompt_path,
+        proposal_content_prompt_path=proposal_content_prompt_path,
         output_folder=args.output_folder,
         group_messages_by_pair=args.group_messages_by_pair,
         include_global_messages=args.include_global_messages,
     )
     await detector.initialize()
-    await detector.run_detection(max_phases=args.max_phases)
+    await detector.run(
+        passes=args.passes,
+        proposals_json=args.proposals_json,
+        max_phases=args.max_phases,
+    )
 
     json_path = detector.save_proposals_json(args.json)
     report_path = detector.generate_detection_report(args.output)
 
-    print(f"\nDetection Complete!")
-    print(f"Proposals detected: {len(detector.proposals)}")
+    print(f"\nDone!")
+    print(f"Passes run: {', '.join(args.passes)}")
+    print(f"Proposals: {len(detector.proposals)}")
     print(f"\nReport saved to: {report_path}")
     print(f"JSON data saved to: {json_path}")
 
