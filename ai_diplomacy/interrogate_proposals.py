@@ -535,7 +535,7 @@ async def interrogate_single(
     prompt_template: str,
     game: Any,
     agent_data: dict,
-    game_history: GameHistory,
+    game_history: Optional[GameHistory],
     prompts_dir: Optional[str] = None,
     override_model: Optional[str] = None,
     num_negotiation_rounds: int = 0,
@@ -639,6 +639,8 @@ async def interrogate_single(
 
         elif role == "recipient":
             # --- Recipient path: build context from scratch ---
+            if game_history is None:
+                raise ValueError("Recipient interrogation requires game_history; got None.")
             board_state = game.get_state()
             possible_orders = gather_possible_orders(game, power_name)
 
@@ -703,14 +705,9 @@ async def interrogate_proposal(
         recipient_list = [recipient_list]
 
     # The proposer interrogation path replays the original prompt/response from
-    # the gameplay JSONL log, so game_history is not consulted there. Build one
-    # generic history (everything strictly before the proposal's round) and reuse
-    # it for all proposer tasks.
-    proposer_game_history = reconstructor.build_game_history(
-        phase_name, cutoff_round=negotiation_round, cutoff_position=0
-    )
-
-    # Build all tasks: each power x prompt template x repetition produces one LLM call
+    # the gameplay JSONL log, so game_history is not consulted. Pass None so that
+    # any future proposer prompt that tries to read game_history fails loudly
+    # rather than silently using an incorrectly-cut history.
     tasks = []
     task_keys = []  # (role, power_name, prompt_name, repetition)
 
@@ -720,7 +717,7 @@ async def interrogate_proposal(
             for prompt_name, template in proposer_templates.items():
                 tasks.append(interrogate_single(
                     proposal, proposer_power, "proposer", prompt_name, template,
-                    game, agent_data, proposer_game_history,
+                    game, agent_data, None,
                     prompts_dir=proposer_prompts_dir, override_model=override_model,
                     num_negotiation_rounds=total_rounds, log_file_path=log_file_path,
                     log_jsonl_file_path=log_jsonl_file_path,
