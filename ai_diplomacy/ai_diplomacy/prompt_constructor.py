@@ -6,7 +6,7 @@ import logging
 from typing import Dict, List, Optional, Any  # Added Any for game type placeholder
 
 from config import config, get_brevity
-from .utils import load_prompt, get_prompt_path, get_board_state
+from .utils import load_prompt, get_prompt_path, get_board_state, title_case_power_names
 from .possible_order_context import (
     generate_rich_order_context,
     generate_rich_order_context_xml,
@@ -287,17 +287,7 @@ def construct_order_generation_prompt(
     context = context.replace('Messages This Phase\n\n\nEnd Messages', '')
 
     final_prompt = context + "\n\n" + instructions
-
-    # Make the power names more LLM friendly
-    final_prompt = (
-        final_prompt.replace("AUSTRIA", "Austria")
-        .replace("ENGLAND", "England")
-        .replace("FRANCE", "France")
-        .replace("GERMANY", "Germany")
-        .replace("ITALY", "Italy")
-        .replace("RUSSIA", "Russia")
-        .replace("TURKEY", "Turkey")
-    )
+    final_prompt = title_case_power_names(final_prompt)
     logger.debug(f"Final order generation prompt preview for {power_name}: {final_prompt[:500]}...")
 
     return final_prompt

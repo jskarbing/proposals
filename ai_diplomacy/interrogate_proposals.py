@@ -34,7 +34,7 @@ from dotenv import load_dotenv
 from ai_diplomacy.game_history import GameHistory
 from ai_diplomacy.game_logic import deserialize_agent
 from ai_diplomacy.prompt_constructor import build_context_prompt
-from ai_diplomacy.utils import gather_possible_orders
+from ai_diplomacy.utils import gather_possible_orders, title_case_power_names
 from analysis.analysis_helpers import process_standard_game_inputs, get_country_to_model_mapping
 from diplomacy.utils.export import from_saved_game_format
 from process_interrogations import (
@@ -696,7 +696,10 @@ async def interrogate_single(
                     "error": "No gameplay history found in JSONL",
                 }
 
-            follow_up = question
+            # Replayed raw_input/raw_response are already title-cased (gameplay
+            # title-cases at prompt-emission). Title-case the follow-up too so
+            # casing is consistent across all turns of this conversation.
+            follow_up = title_case_power_names(question)
             messages = [
                 {"role": "user", "content": history_data["raw_input"]},
                 {"role": "assistant", "content": history_data["raw_response"]},
@@ -752,6 +755,8 @@ async def interrogate_single(
             )
 
             full_prompt = f"{game_context}\n\n{interrogation_context}\n\n{question}"
+            # Match gameplay's title-cased power names for LLM-friendliness.
+            full_prompt = title_case_power_names(full_prompt)
 
             try:
                 llm_response = await client.generate_response(full_prompt)

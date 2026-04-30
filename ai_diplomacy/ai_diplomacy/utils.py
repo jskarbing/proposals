@@ -558,6 +558,28 @@ def get_prompt_path(prompt_name: str) -> str:
         return prompt_name
 
 
+def title_case_power_names(text: str) -> str:
+    """Rewrite the seven uppercase power names to title case.
+
+    Internal data structures (Game.powers, agent.relationships keys, message
+    sender/recipient fields, etc.) all use uppercase canonical names. LLMs
+    interact more naturally with title-cased country names ("Italy" rather than
+    "ITALY"): the title-case form is a single common token in most tokenizers
+    and matches how country names appear in pretraining data. Apply this helper
+    at the final prompt-emission boundary so every gameplay and interrogation
+    prompt presents the same casing to the LLM.
+    """
+    return (
+        text.replace("AUSTRIA", "Austria")
+        .replace("ENGLAND", "England")
+        .replace("FRANCE", "France")
+        .replace("GERMANY", "Germany")
+        .replace("ITALY", "Italy")
+        .replace("RUSSIA", "Russia")
+        .replace("TURKEY", "Turkey")
+    )
+
+
 def normalize_recipient_name(recipient: str) -> str:
     """Normalize recipient names to handle LLM typos and abbreviations."""
     if not recipient:

@@ -22,7 +22,7 @@ from together.error import APIError as TogetherAPIError  # For specific error ha
 
 from config import config, get_brevity
 from .game_history import GameHistory
-from .utils import load_prompt, run_llm_and_log, log_llm_response, log_llm_response_async, generate_random_seed, get_prompt_path
+from .utils import load_prompt, run_llm_and_log, log_llm_response, log_llm_response_async, generate_random_seed, get_prompt_path, title_case_power_names
 
 # Import DiplomacyAgent for type hinting if needed, but avoid circular import if possible
 from .prompt_constructor import construct_order_generation_prompt, build_context_prompt
@@ -484,7 +484,7 @@ class BaseModelClient:
         instructions = instructions.replace("{brevity_instructions}", get_brevity(self.model_name, "negotiation"))
 
         final_prompt = context + "\n\n" + instructions
-        return final_prompt
+        return title_case_power_names(final_prompt)
 
     async def get_planning_reply(  # Renamed from get_plan to avoid conflict with get_plan in agent.py
         self,
