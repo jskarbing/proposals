@@ -1,0 +1,48 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "proposals"
+version = "0.1.0"
+description = "Diplomacy AI research project"
+requires-python = ">=3.13"
+dependencies = [
+    # Core diplomacy engine dependencies
+    "aiohttp",
+    "bcrypt",
+    "coloredlogs",
+    "python-dateutil",
+    "python-dotenv",
+    "pytz",
+    "requests",
+    "tornado>=5.0",
+    "tqdm",
+    "ujson",
+    # AI/LLM dependencies
+    "anthropic>=0.54.0",
+    "google-genai>=1.21.1",
+    "google-generativeai>=0.8.5",
+    "json-repair>=0.47.2",
+    "json5>=0.12.0",
+    "matplotlib>=3.10.0",
+    "numpy",
+    "openai>=1.90.0",
+    "pandas",
+    "pydantic",
+    "pydantic-settings>=2.10.1",
+    "scipy>=1.10.0",
+    "seaborn>=0.13.2",
+    "together>=1.5.17",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest",
+    "pytest-xdist",
+    "pylint",
+]
+
+[tool.setuptools.packages.find]
+where = ["ai_diplomacy"]
+include = ["diplomacy*", "ai_diplomacy*", "analysis*"]

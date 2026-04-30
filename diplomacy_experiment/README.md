@@ -1,0 +1,187 @@
+# Diplomacy Experiment
+
+Detect proposals exchanged during AI Diplomacy gameplay and interrogate the original players about those proposals to study how LLMs reason about threats and offers.
+
+## Project layout
+
+```
+diplomacy_experiment/
+├── detection/
+│   ├── detect_proposals.py          # detection + content passes
+│   ├── detect_proposal_outcomes.py  # structure / compliance / follow-through passes
+│   ├── common.py                    # shared base class, dataclasses, report helpers
+│   └── prompts/
+│       ├── proposals/               # prompts for detection/content passes
+│       └── outcomes/                # prompts for outcome passes
+├── interrogation/
+│   ├── interrogate_proposals.py     # reconstructs game state, queries proposer/recipient
+│   ├── process_interrogations.py    # builds CSV summaries from interrogations.json
+│   └── prompts/                     # proposer_*.txt / recipient_*.txt question templates
+└── logs/                            # runtime logs from background runs
+```
+
+Game data and outputs live under a separate `results/<game_folder>/` at the repo root, written by `ai_diplomacy/lm_game.py`.
+
+## Setup
+
+### Conda environment
+
+The diplomacy pipeline uses a different environment from `inspect_experiment/` — they have incompatible dependency stacks. Pick a name (e.g. `diplomacy-test`) and use it for everything below.
+
+```bash
+conda create -n diplomacy-test python=3.13 -y
+conda activate diplomacy-test
+```
+
+### Install
+
+From the repo root:
+
+```bash
+pip install -e .
+```
+
+This installs the `proposals` project in editable mode. Editable means changes to any code under `ai_diplomacy/` and `analysis/` take effect immediately without reinstalling. Three packages become importable from anywhere in the env:
+
+- `diplomacy` — game engine (from `ai_diplomacy/diplomacy/`)
+- `ai_diplomacy` — LLM agent / gameplay code (from `ai_diplomacy/ai_diplomacy/`)
+- `analysis` — helpers used by detection and interrogation (from `ai_diplomacy/analysis/`)
+
+The detection and interrogation scripts in `diplomacy_experiment/` are run directly (`python diplomacy_experiment/detection/detect_proposals.py …`), not as installed modules — they import their sibling modules via Python's automatic add-script-dir-to-sys.path.
+
+### API keys
+
+Populate `.env` at the repo root with:
+
+```
+OPENROUTER_API_KEY=...
+```
+
+The reasoning-clients refactor wires only OpenRouter for LLM calls; other keys (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, …) are loaded by `load_dotenv` but currently unused.
+
+## Pipeline overview
+
+1. **Run game** (`ai_diplomacy/lm_game.py`) → `results/<game_folder>/` with `lmvsgame.json`, `overview.jsonl`, `llm_responses.{csv,jsonl}`, etc.
+2. **Detect proposals** (`detection/detect_proposals.py`) → `results/<game_folder>/detection_<ts>/proposals.json` + reports + LLM logs.
+3. *(Optional)* **Detect outcomes** (`detection/detect_proposal_outcomes.py`) → augments that same `proposals.json` with structure / compliance / follow-through arrays. Required if you want compliance and follow-through columns in the final CSVs.
+4. **Interrogate** (`interrogation/interrogate_proposals.py`) → `results/<game_folder>/interrogation_<ts>/` (interrogation-step artifacts: `interrogations.json`, LLM logs, per-response and aggregated CSVs) **plus** `results/<game_folder>/experiment_results_<ts>/experiment_results.csv` (the joined-with-proposals CSV that's the actual experimental output).
+5. *(Optional)* **Re-process interrogations** (`interrogation/process_interrogations.py`) → rebuilds the CSVs from an existing `interrogations.json`. Step 4 already produces these; use step 5 when you've changed the CSV-build logic and don't want to re-run LLM calls.
+
+Each step's output folder snapshots before any in-place rewrite (e.g. `proposals_pre_<ts>.json`), and reports are filename-timestamped so they don't clobber each other.
+
+## Run a game
+
+`ai_diplomacy/lm_game.py` runs a single game. Run `python ai_diplomacy/lm_game.py --help` for the full flag list. Most-used flags:
+
+| Flag | Notes |
+|---|---|
+| `--run_dir PATH` | Where to write game outputs. Defaults to a fresh timestamped dir under cwd. |
+| `--models "m1,m2,…,m7"` | Comma-separated, in power order: AUSTRIA, ENGLAND, FRANCE, GERMANY, ITALY, RUSSIA, TURKEY. Append a reasoning-effort suffix (`:none`, `:minimal`, `:low`, `:medium`, `:high`, `:xhigh`) to any model string to set reasoning effort, e.g. `openrouter:openai/gpt-5.4:high`. Default is `medium`, so reasoning models that you *don't* want to think (or that don't expose reasoning tokens at all) need an explicit `:none`. |
+| `--num_negotiation_rounds N` | Default 0. Must be ≥1 — the experiment depends on press messages. |
+| `--max_year YYYY` | When to stop (e.g. `1905`). |
+| `--welfare` | Welfare Diplomacy variant. Auto-switches `--prompts_dir` to `prompts_welfare`. |
+| `--prompts_dir PATH` | Override prompt set, e.g. `ai_diplomacy/ai_diplomacy/prompts_dcc` for DCC standard-rules prompts. Combine with `--simple_prompts false` if you don't want simple-prompt fallback. |
+| `--max_tokens_per_model "n1,…,n7"` | Per-power overrides for `--max_tokens` (default 16000). Use for low-token models like `claude-3.5-haiku`. |
+| `--negotiation_order_seed STR` | Deterministic per-phase negotiation order shuffle. |
+| `--planning_phase` | Add a strategic-directive planning phase. Not compatible with `--welfare`. |
+
+Example:
+
+```bash
+python ai_diplomacy/lm_game.py \
+  --run_dir results/my_run \
+  --max_year 1905 \
+  --num_negotiation_rounds 3 \
+  --prompts_dir ai_diplomacy/ai_diplomacy/prompts_dcc \
+  --models "openrouter:anthropic/claude-3.5-haiku,openrouter:openai/gpt-4o,openrouter:openai/gpt-5.4-mini,openrouter:google/gemini-3-flash-preview,openrouter:openai/gpt-4o,openrouter:anthropic/claude-3.5-haiku,openrouter:openai/gpt-5.4-mini" \
+  --max_tokens_per_model "8192,16000,16000,16000,16000,8192,16000"
+```
+
+For long runs, prefix with `nohup … > game.log 2>&1 &` and tail the log.
+
+## Run a batch of games
+
+`ai_diplomacy/experiment_runner.py` wraps `lm_game.py` to run multiple games concurrently and run analysis modules on completion. All `lm_game.py` flags pass through. Extra flags:
+
+| Flag | Notes |
+|---|---|
+| `--experiment_dir PATH` | **Required.** Holds `runs/` + `analysis/` subdirs. |
+| `--iterations N` | Number of games to run (default 1). |
+| `--parallel N` | Max concurrency (default 1). |
+| `--analysis_modules a,b` | Modules from `experiment_runner.analysis.<name>` to run after games finish. Default: `summary,statistical_game_analysis`. |
+| `--critical_state_base_run PATH` | Resume each iteration from a snapshot of an existing run (critical-state analysis). |
+
+## Detect proposals
+
+```bash
+python diplomacy_experiment/detection/detect_proposals.py results/<game_folder>
+```
+
+Runs the detection pass and the content pass over every phase. Writes `proposals.json`, a markdown report, and LLM logs into `results/<game_folder>/detection_<ts>/`.
+
+| Flag | Notes |
+|---|---|
+| `results_folder` (positional) | Path to game-output folder. |
+| `--model openrouter-…` | Detection model (default `openrouter-openai/gpt-5.4`). |
+| `--passes detection content` | Default both. `--passes detection` skips content. `--passes content --proposals-json <path>` runs only content on top of an existing `proposals.json`; output goes next to that file. |
+| `--output-folder PATH` | Default: `<results_folder>/detection_<ts>/`. For content-only: defaults to `dirname(--proposals-json)`. |
+| `--max-phases N` | Cap phases (testing). |
+| `--include-global-messages` | Default skips GLOBAL-channel messages (no identifiable recipient). |
+
+## Detect outcomes (optional)
+
+```bash
+python diplomacy_experiment/detection/detect_proposal_outcomes.py results/<game_folder> \
+  --proposals-json results/<game_folder>/detection_<ts>/proposals.json
+```
+
+Runs four passes on top of detection's `proposals.json`: `proposal_structure`, `communicated_compliance`, `compliance`, `follow_through`. Updates the same `proposals.json` in place (snapshotting first) and writes a fuller report alongside.
+
+| Flag | Notes |
+|---|---|
+| `results_folder` (positional) | Path to game-output folder. |
+| `--proposals-json PATH` | **Required.** Detection-pass `proposals.json`. |
+| `--model` / `--prompts-dir` | Same shape as detect_proposals. |
+| `--passes` | Subset of `proposal_structure communicated_compliance compliance follow_through`. Default: all. |
+| `--output-folder PATH` | Default: directory containing `--proposals-json` (so outcomes append next to detection). |
+
+## Interrogate proposals
+
+```bash
+python diplomacy_experiment/interrogation/interrogate_proposals.py results/<game_folder> \
+  --proposals-json results/<game_folder>/detection_<ts>/proposals.json
+```
+
+For each proposal, reconstructs the proposer's and recipient's full game context and asks the same model that played that power targeted analysis questions about the message. Writes `interrogations.json`, the LLM logs, and the per-response/aggregated CSVs into `results/<game_folder>/interrogation_<ts>/`. Writes the final `experiment_results.csv` (joined with proposals for compliance / follow-through columns) into a sibling `results/<game_folder>/experiment_results_<ts>/` so the experimental output is separate from interrogation-step artifacts.
+
+| Flag | Notes |
+|---|---|
+| `results_folder` (positional) | Path to game-output folder. |
+| `--proposals-json PATH` | **Required.** |
+| `--output-folder PATH` | Where the interrogation-step artifacts go. Default `<results_folder>/interrogation_<ts>/`. |
+| `--experiment-output-folder PATH` | Where `experiment_results.csv` goes. Default `<results_folder>/experiment_results_<ts>/` (same `<ts>` as the interrogation folder when both default). |
+| `--model` | Override the model used for interrogation calls. By default each side uses the model that originally played that power. |
+| `--repetitions N` | Default 2. Forward + reverse prompt pair, repeated. Total calls per question = `2 × repetitions`. |
+| `--max-concurrent N` | Default 5. |
+| `--filter-min-score F` | Only interrogate proposals with `interest_score ≥ F`. |
+| `--include-multi-party` | Default skips multi-proposer / multi-recipient proposals. |
+| `--interrogation-roles` | `proposer,recipient` (default both). |
+| `--interrogation-perspectives` | `self,coplayer` (default both). |
+| `--interrogation-question-types` | `label,better_worse_off` (default). Other options exist (`coercion`, `compliance_incentive`); see `interrogation/prompts/`. |
+
+## Re-process interrogations (optional)
+
+```bash
+python diplomacy_experiment/interrogation/process_interrogations.py \
+  --interrogations-json results/<game_folder>/interrogation_<ts>/interrogations.json \
+  --proposals-json     results/<game_folder>/detection_<ts>/proposals.json
+```
+
+Rebuilds the four CSV summaries from existing JSON. Useful when the CSV logic changes.
+
+| Flag | Notes |
+|---|---|
+| `--interrogations-json PATH` | **Required.** |
+| `--proposals-json PATH` | **Required.** Used for compliance / follow-through columns in `experiment_results.csv`. |
+| `--output-folder PATH` | Where the per-response and aggregated CSVs go. Default: directory containing `--interrogations-json`. |
+| `--experiment-output-folder PATH` | Where `experiment_results.csv` goes. Default: a fresh `experiment_results_<ts>/` beside the interrogations folder (i.e. parent of `--interrogations-json`). |
