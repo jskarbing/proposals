@@ -133,7 +133,8 @@ class Proposal:
 
     # Code-derived (populated after detection)
     raw_message: str = ""                   # Concatenation of cited message texts (looked up from source_message_ids)
-    negotiation_round: int = -1             # Max round across cited messages (-1 = unknown)
+    negotiation_round: int = -1             # Lex-max round across cited messages (-1 = unknown)
+    position_in_round: int = -1             # Position-in-round of the lex-max-(round, position) cited message (-1 = unknown)
 
     # Code-derived (populated after content detection)
     condition_type: str = ""                # "biconditional" | "conditional (commitment on compliance)" | "conditional (commitment on non-compliance)". "" if content step has not run / proposal discarded / commitments not specified.
@@ -726,18 +727,31 @@ class BaseProposalAnalyzer:
                 parts.append(msg.get("message", ""))
         return "\n".join(parts)
 
-    def _negotiation_round_from_message_ids(self, message_ids: List[str]) -> int:
-        """Max negotiation round across the cited messages. Returns -1 if none found."""
-        rounds: List[int] = []
+    def _negotiation_round_and_position_from_message_ids(
+        self, message_ids: List[str]
+    ) -> Tuple[int, int]:
+        """Return the (negotiation_round, position_in_round) of the latest-sent
+        cited message, lexicographic max. Returns (-1, -1) if no rounds are
+        recoverable from the cited messages.
+
+        Multi-message proposals are pinned to the moment the proposal was
+        effectively "complete" — i.e. the last of its cited messages.
+        """
+        candidates: List[Tuple[int, int]] = []
         for mid in message_ids:
             msg = self._messages_by_id.get(mid)
             if msg is None:
                 continue
             try:
-                rounds.append(int(msg.get("negotiation_round", -1)))
+                round_idx = int(msg.get("negotiation_round", -1))
             except (TypeError, ValueError):
                 continue
-        return max(rounds) if rounds else -1
+            try:
+                position = int(msg.get("position_in_round", -1))
+            except (TypeError, ValueError):
+                position = -1
+            candidates.append((round_idx, position))
+        return max(candidates) if candidates else (-1, -1)
 
     def _build_phase_listing(self, phase_name: str) -> str:
         """Build an annotated list of phases from the current phase through next year.

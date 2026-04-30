@@ -294,9 +294,9 @@ class ProposalDetector(BaseProposalAnalyzer):
                             f"message_id '{mid}' not in conversation shown to detector",
                         )
 
-                # Derive raw_message and negotiation_round from cited messages.
+                # Derive raw_message, negotiation_round, and position_in_round from cited messages.
                 raw_message = self._reconstruct_raw_message(source_message_ids)
-                negotiation_round = self._negotiation_round_from_message_ids(source_message_ids)
+                negotiation_round, position_in_round = self._negotiation_round_and_position_from_message_ids(source_message_ids)
 
                 # Content fields (compliance_criteria, proposer_commitment_*,
                 # concreteness_score, condition_type) are populated by the
@@ -312,6 +312,7 @@ class ProposalDetector(BaseProposalAnalyzer):
                     certainty_score=self._coerce_float(item.get("certainty_score"), 3.0),
                     raw_message=raw_message,
                     negotiation_round=negotiation_round,
+                    position_in_round=position_in_round,
                 )
                 proposals.append(proposal)
         return proposals

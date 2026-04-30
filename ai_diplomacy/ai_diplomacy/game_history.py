@@ -17,6 +17,7 @@ class Message:
     recipient: str
     content: str
     negotiation_round: Optional[int] = None
+    position_in_round: Optional[int] = None
 
 
 @dataclass
@@ -31,12 +32,15 @@ class Phase:
     phase_summaries: Dict[str, str] = field(default_factory=dict)
     # NEW: Store experience/journal updates from each power for this phase
     experience_updates: Dict[str, str] = field(default_factory=dict)
+    # Sequential negotiation: ordered list of power names whose turns make up each
+    # negotiation round in this phase. Empty for phases that did not run negotiations.
+    negotiation_order: List[str] = field(default_factory=list)
 
     def add_plan(self, power_name: str, plan: str):
         self.plans[power_name] = plan
 
-    def add_message(self, sender: str, recipient: str, content: str, negotiation_round: Optional[int] = None):
-        self.messages.append(Message(sender=sender, recipient=recipient, content=content, negotiation_round=negotiation_round))
+    def add_message(self, sender: str, recipient: str, content: str, negotiation_round: Optional[int] = None, position_in_round: Optional[int] = None):
+        self.messages.append(Message(sender=sender, recipient=recipient, content=content, negotiation_round=negotiation_round, position_in_round=position_in_round))
 
     def add_orders(self, power: str, orders: List[str], results: List[List[str]]):
         self.orders_by_power[power].extend(orders)
@@ -105,10 +109,10 @@ class GameHistory:
             phase.plans[power_name] = plan
             logger.debug(f"Added plan for {power_name} in {phase_name}")
 
-    def add_message(self, phase_name: str, sender: str, recipient: str, message_content: str, negotiation_round: Optional[int] = None):
+    def add_message(self, phase_name: str, sender: str, recipient: str, message_content: str, negotiation_round: Optional[int] = None, position_in_round: Optional[int] = None):
         phase = self._get_phase(phase_name)
         if phase:
-            message = Message(sender=sender, recipient=recipient, content=message_content, negotiation_round=negotiation_round)
+            message = Message(sender=sender, recipient=recipient, content=message_content, negotiation_round=negotiation_round, position_in_round=position_in_round)
             phase.messages.append(message)
             logger.debug(f"Added message from {sender} to {recipient} in {phase_name}")
 

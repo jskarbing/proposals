@@ -109,6 +109,16 @@ def parse_arguments():
         help="Number of negotiation rounds per phase.",
     )
     parser.add_argument(
+        "--negotiation_order_seed",
+        type=str,
+        default=None,
+        help=(
+            "Optional seed string for the per-phase sequential negotiation speaker order. "
+            "If set, each phase derives a deterministic shuffle from (seed, phase_name); "
+            "if omitted, a fresh unseeded shuffle is used per phase."
+        ),
+    )
+    parser.add_argument(
         "--models",
         type=str,
         default="",
@@ -383,6 +393,7 @@ async def main():
                 game_history = await conduct_negotiations(
                     game, agents, game_history, model_error_stats,
                     max_rounds=run_config.num_negotiation_rounds, log_file_path=llm_log_file_path,
+                    negotiation_order_seed=getattr(run_config, "negotiation_order_seed", None),
                 )
             if run_config.planning_phase:
                 await planning_phase(

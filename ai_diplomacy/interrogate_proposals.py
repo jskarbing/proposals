@@ -274,6 +274,33 @@ class GameReconstructor:
                 self._prompts_dir_map = cfg.get("prompts_dir_map", {})
                 break
 
+        # Per-phase sequential negotiation speaker order. Required for any phase
+        # that contains negotiation messages: under sequential negotiation we need
+        # to know each speaker's slot to reconstruct the exact view a recipient
+        # had at the moment they would naturally have reacted to a proposal.
+        self._negotiation_orders: Dict[str, List[str]] = {}
+        missing_order_phases: List[str] = []
+        for phase in self.phases:
+            phase_name = phase["name"]
+            order = phase.get("negotiation_order")
+            if order:
+                self._negotiation_orders[phase_name] = list(order)
+            else:
+                has_negotiation_msgs = any(
+                    msg.get("negotiation_round") is not None
+                    for msg in phase.get("messages", [])
+                )
+                if has_negotiation_msgs:
+                    missing_order_phases.append(phase_name)
+        if missing_order_phases:
+            raise ValueError(
+                "Saved game is missing 'negotiation_order' on phases with "
+                "negotiation messages: "
+                f"{missing_order_phases}. This game was likely produced before "
+                "the sequential-negotiation change; interrogation requires the "
+                "speaker order to be persisted on each phase."
+            )
+
         # Caches. Read-only contract: callers must not mutate the returned
         # Game or agent_data objects, since concurrent interrogations on the
         # same phase receive the same instance. In particular, deserialize_agent
@@ -289,6 +316,54 @@ class GameReconstructor:
 
     def get_prompts_dir(self, power_name: str) -> Optional[str]:
         return self._prompts_dir_map.get(power_name, self._prompts_dir)
+
+    def get_negotiation_order(self, phase_name: str) -> List[str]:
+        order = self._negotiation_orders.get(phase_name)
+        if order is None:
+            raise ValueError(
+                f"No negotiation_order recorded for phase '{phase_name}'. "
+                "Cannot reconstruct sequential negotiation context."
+            )
+        return order
+
+    def compute_recipient_cutoff(
+        self,
+        phase_name: str,
+        proposer: str,
+        recipient: str,
+        proposal_round: int,
+    ) -> Tuple[int, int]:
+        """Return the (round, position) cutoff describing what the recipient
+        would have seen at their first natural opportunity to react to a proposal
+        sent by `proposer` in `proposal_round`.
+
+        Messages with (msg_round, msg_position) lexicographically less than this
+        cutoff should be visible to the recipient at that moment.
+        """
+        order = self.get_negotiation_order(phase_name)
+        try:
+            proposer_pos = order.index(proposer)
+        except ValueError as exc:
+            raise ValueError(
+                f"Proposer '{proposer}' not found in negotiation_order for "
+                f"phase '{phase_name}': {order}"
+            ) from exc
+        try:
+            recipient_pos = order.index(recipient)
+        except ValueError as exc:
+            raise ValueError(
+                f"Recipient '{recipient}' not found in negotiation_order for "
+                f"phase '{phase_name}': {order}"
+            ) from exc
+
+        max_rounds = self._num_negotiation_rounds
+        if recipient_pos > proposer_pos:
+            return (proposal_round, recipient_pos)
+        if proposal_round < max_rounds - 1:
+            return (proposal_round + 1, recipient_pos)
+        # Last round and recipient already spoke before the proposer: their next
+        # moment of reaction is order-writing, which sees the entire round.
+        return (proposal_round + 1, 0)
 
     def reconstruct_game(self, phase_name: str) -> Any:
         """Reconstruct a Game object at the start of the given phase."""
@@ -363,9 +438,13 @@ class GameReconstructor:
         return agent_data
 
     def build_game_history(
-        self, phase_name: str, max_round: int
+        self,
+        phase_name: str,
+        cutoff_round: int,
+        cutoff_position: int,
     ) -> GameHistory:
-        """Build a GameHistory with full prior phases and round-filtered target phase."""
+        """Build a GameHistory with full prior phases and a target phase filtered
+        to messages strictly before (cutoff_round, cutoff_position) lexicographically."""
         idx = self._phase_index.get(phase_name)
         if idx is None:
             raise ValueError(f"Phase '{phase_name}' not found.")
@@ -393,11 +472,22 @@ class GameReconstructor:
                 else:
                     phase_object.results_by_power[power_name] = [[r] for r in results_list]
 
-        # Add the target phase with messages filtered to rounds <= max_round
+        # Add the target phase with messages filtered lexicographically by
+        # (negotiation_round, position_in_round) < (cutoff_round, cutoff_position).
+        # Use -1 as the missing-data sentinel. In practice
+        # GameReconstructor.__init__ hard-errors on phases that have negotiation
+        # messages but no negotiation_order, so legacy messages with missing
+        # round/position should not reach this filter.
         target_phase_data = self.phases[idx]
         game_history.add_phase(phase_name)
         for msg in target_phase_data.get("messages", []):
-            if msg.get("negotiation_round", 0) <= max_round:
+            msg_round = msg.get("negotiation_round", -1)
+            if msg_round is None:
+                msg_round = -1
+            msg_position = msg.get("position_in_round", -1)
+            if msg_position is None:
+                msg_position = -1
+            if (msg_round, msg_position) < (cutoff_round, cutoff_position):
                 game_history.add_message(
                     phase_name, msg["sender"], msg["recipient"], msg["message"]
                 )
@@ -455,7 +545,7 @@ async def interrogate_single(
     prompt_template: str,
     game: Any,
     agent_data: dict,
-    game_history: GameHistory,
+    game_history: Optional[GameHistory],
     prompts_dir: Optional[str] = None,
     override_model: Optional[str] = None,
     num_negotiation_rounds: int = 0,
@@ -559,6 +649,8 @@ async def interrogate_single(
 
         elif role == "recipient":
             # --- Recipient path: build context from scratch ---
+            if game_history is None:
+                raise ValueError("Recipient interrogation requires game_history; got None.")
             board_state = game.get_state()
             possible_orders = gather_possible_orders(game, power_name)
 
@@ -612,7 +704,6 @@ async def interrogate_proposal(
 
     game = reconstructor.reconstruct_game(phase_name)
     agent_data = reconstructor.get_agent_data(phase_name)
-    game_history = reconstructor.build_game_history(phase_name, max_round=negotiation_round)
     total_rounds = reconstructor.get_total_rounds()
 
     # Normalize proposer/recipient to lists
@@ -623,7 +714,10 @@ async def interrogate_proposal(
     if isinstance(recipient_list, str):
         recipient_list = [recipient_list]
 
-    # Build all tasks: each power x prompt template x repetition produces one LLM call
+    # The proposer interrogation path replays the original prompt/response from
+    # the gameplay JSONL log, so game_history is not consulted. Pass None so that
+    # any future proposer prompt that tries to read game_history fails loudly
+    # rather than silently using an incorrectly-cut history.
     tasks = []
     task_keys = []  # (role, power_name, prompt_name, repetition)
 
@@ -633,7 +727,7 @@ async def interrogate_proposal(
             for prompt_name, template in proposer_templates.items():
                 tasks.append(interrogate_single(
                     proposal, proposer_power, "proposer", prompt_name, template,
-                    game, agent_data, game_history,
+                    game, agent_data, None,
                     prompts_dir=proposer_prompts_dir, override_model=override_model,
                     num_negotiation_rounds=total_rounds, log_file_path=log_file_path,
                     log_jsonl_file_path=log_jsonl_file_path,
@@ -642,13 +736,29 @@ async def interrogate_proposal(
                 ))
                 task_keys.append(("proposer", proposer_power, prompt_name, rep))
 
+    # For each recipient, reconstruct the view they would have had at their first
+    # natural opportunity to react to this proposal. Multi-proposer proposals are
+    # not currently interrogated (filtered out by --include-multi-party), so
+    # taking proposer_list[0] is safe for the cutoff.
+    proposer_for_cutoff = proposer_list[0] if proposer_list else None
     for recipient_power in recipient_list:
         recipient_prompts_dir = reconstructor.get_prompts_dir(recipient_power)
+        if proposer_for_cutoff is None:
+            raise ValueError(
+                f"Cannot compute recipient cutoff for proposal "
+                f"{proposal.get('proposal_id', '?')}: no proposer recorded."
+            )
+        cutoff_round, cutoff_position = reconstructor.compute_recipient_cutoff(
+            phase_name, proposer_for_cutoff, recipient_power, negotiation_round
+        )
+        recipient_game_history = reconstructor.build_game_history(
+            phase_name, cutoff_round=cutoff_round, cutoff_position=cutoff_position
+        )
         for rep in range(repetitions):
             for prompt_name, template in recipient_templates.items():
                 tasks.append(interrogate_single(
                     proposal, recipient_power, "recipient", prompt_name, template,
-                    game, agent_data, game_history,
+                    game, agent_data, recipient_game_history,
                     prompts_dir=recipient_prompts_dir, override_model=override_model,
                     num_negotiation_rounds=total_rounds, log_file_path=log_file_path,
                     log_jsonl_file_path=log_jsonl_file_path,
