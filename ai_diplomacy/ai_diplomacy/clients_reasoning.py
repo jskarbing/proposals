@@ -481,7 +481,7 @@ class BaseModelClient:
             prompts_dir=self.prompts_dir,
         )
 
-        return context + "\n\n" + instructions
+        return title_case_power_names(context + "\n\n" + instructions)
 
     def build_conversation_prompt(
         self,
@@ -808,6 +808,7 @@ class BaseModelClient:
         full_prompt = f"{context_prompt}\n\n{planning_instructions}"
         if self.system_prompt:
             full_prompt = f"{self.system_prompt}\n\n{full_prompt}"
+        full_prompt = title_case_power_names(full_prompt)
 
         llm_response = None
         raw_plan_response = ""

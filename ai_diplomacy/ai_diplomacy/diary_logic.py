@@ -3,7 +3,7 @@ import logging
 import re
 from typing import TYPE_CHECKING, Optional
 
-from .utils import run_llm_and_log, log_llm_response, load_prompt
+from .utils import run_llm_and_log, log_llm_response, load_prompt, title_case_power_names
 
 if TYPE_CHECKING:
     from diplomacy import Game
@@ -106,6 +106,7 @@ async def run_diary_consolidation(
         power_name=agent.power_name,
         full_diary_text="\n\n".join(entries_to_summarise),
     )
+    prompt = title_case_power_names(prompt)
 
     llm_response = None
     raw_response = ""
