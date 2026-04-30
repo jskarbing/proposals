@@ -205,6 +205,16 @@ def parse_arguments():
         action="store_true",
         help="Enable Welfare Diplomacy variant (maximize your own welfare points, no winner)"
     )
+    parser.add_argument(
+        "--shuffle_possible_orders",
+        action="store_true",
+        help=(
+            "Shuffle each unit's possible-orders list per call instead of sorting it. "
+            "Default is sorted (deterministic across runs, helps prompt caching, and "
+            "keeps gameplay/interrogation prompts comparable). Use this to deliberately "
+            "vary the order the LLM sees moves in across games."
+        ),
+    )
 
     return parser.parse_args()
 
@@ -271,6 +281,13 @@ async def main():
     else:
         config.COUNTRY_SPECIFIC_PROMPTS = False
         logger.info("Using generic prompts for all powers")
+
+    # Handle possible-orders ordering flag (sort vs shuffle in gather_possible_orders)
+    config.SORT_POSSIBLE_ORDERS = not args.shuffle_possible_orders
+    logger.info(
+        "Possible orders will be %s per call",
+        "shuffled" if args.shuffle_possible_orders else "sorted",
+    )
 
     if args.max_year == None:
         if args.end_at_phase:
