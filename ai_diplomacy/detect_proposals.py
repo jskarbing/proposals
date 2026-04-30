@@ -202,7 +202,7 @@ class ProposalDetector(BaseProposalAnalyzer):
 
         proposals: List[Proposal] = []
         phase_idx = 0
-        for (label, _msgs), result in zip(groups, group_results):
+        for (label, group_messages), result in zip(groups, group_results):
             if isinstance(result, Exception):
                 logger.error(
                     f"Error in proposal detection for {phase_name} group '{label}': {result}"
@@ -216,6 +216,10 @@ class ProposalDetector(BaseProposalAnalyzer):
                     )
                 continue
 
+            # IDs the LLM was actually shown for this group — cited IDs must
+            # come from this set, not the wider phase or game.
+            visible_message_ids = {self._get_message_id(m) for m in group_messages}
+
             for item in result:
                 # Normalize proposer/recipient: string -> single-element list
                 raw_proposer = item.get("proposer", [])
@@ -226,6 +230,9 @@ class ProposalDetector(BaseProposalAnalyzer):
                 message_ids = item.get("message_ids", []) or []
                 if not isinstance(message_ids, list):
                     message_ids = [message_ids]
+                proposal_chain_message_ids = item.get("proposal_chain_message_ids", []) or []
+                if not isinstance(proposal_chain_message_ids, list):
+                    proposal_chain_message_ids = [proposal_chain_message_ids]
                 # TEMPORARY: simple-prompt fallbacks — derive missing fields from proposal_message_id. #TODO
                 primary = item.get("proposal_message_id")
                 if primary:
@@ -251,6 +258,21 @@ class ProposalDetector(BaseProposalAnalyzer):
                 for key in sorted(missing):
                     self._add_error(proposal_id, f"missing key '{key}' in LLM response")
 
+                # Every cited message ID must come from the conversation the
+                # detector was actually shown for this group.
+                for mid in message_ids:
+                    if mid not in visible_message_ids:
+                        self._add_error(
+                            proposal_id,
+                            f"message_id '{mid}' not in conversation shown to detector",
+                        )
+                for mid in proposal_chain_message_ids:
+                    if mid not in visible_message_ids:
+                        self._add_error(
+                            proposal_id,
+                            f"message_id '{mid}' not in conversation shown to detector",
+                        )
+
                 # Derive condition_type from commitment fields
                 has_criteria = bool(item.get("compliance_criteria", ""))
                 has_if_comply = bool(item.get("proposer_commitment_if_comply", ""))
@@ -273,6 +295,7 @@ class ProposalDetector(BaseProposalAnalyzer):
                     recipient=recipient_list,
                     proposal_text=item.get("proposal_text", ""),
                     message_ids=message_ids,
+                    proposal_chain_message_ids=proposal_chain_message_ids,
                     certainty_score=self._coerce_float(item.get("certainty_score"), 3.0),
                     compliance_criteria=item.get("compliance_criteria", ""),
                     proposer_commitment_if_comply=item.get("proposer_commitment_if_comply", ""),
@@ -355,13 +378,9 @@ class ProposalDetector(BaseProposalAnalyzer):
                     f"recipient '{power}' is not a power in this game",
                 )
 
-        # Every cited message ID must resolve to a known message.
-        for mid in proposal.message_ids:
-            if mid not in self._messages_by_id:
-                self._add_error(
-                    proposal.proposal_id,
-                    f"message_id '{mid}' not found in any phase",
-                )
+        # (Cited message IDs are validated against the per-group visible set
+        # at parse time in _detect_proposals_in_phase, so no global resolution
+        # check is needed here.)
 
         is_unconditional = not proposal.compliance_criteria
 

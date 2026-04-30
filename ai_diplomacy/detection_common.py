@@ -108,7 +108,8 @@ class Proposal:
     proposer: List[str] = field(default_factory=list)        # e.g. ["FRANCE"] or ["FRANCE", "RUSSIA"]
     recipient: List[str] = field(default_factory=list)       # e.g. ["GERMANY"] or ["GERMANY", "ITALY"]
     proposal_text: str = ""                                  # Verbatim quote (with optional [...] elisions) from the cited messages
-    message_ids: List[str] = field(default_factory=list)     # Message IDs of the source message(s)
+    message_ids: List[str] = field(default_factory=list)     # Message IDs of the source message(s) the proposal_text was quoted from
+    proposal_chain_message_ids: List[str] = field(default_factory=list)  # Message IDs of all messages referencing the proposal (incl. the source message)
     certainty_score: float = 0.0                            # 1-5, LLM's confidence this is genuinely a proposal
     compliance_criteria: str = ""                            # What compliance looks like (empty for unconditional proposals)
     proposer_commitment_if_comply: str = ""                  # Conditional: what proposer does if recipient complies
@@ -328,7 +329,7 @@ def render_validity_and_classification_sections(proposals: List[Proposal]) -> Li
             ("proposal_text",): "proposal_text fragment not found",
             ("recipient",): "recipient not a power in this game",
             ("proposer",): "proposer not a power in this game",
-            ("message_ids",): "message_id not found in any phase",
+            ("message_ids",): "message_id not in conversation shown to detector",
             ("proposal_text", "recipient"): "proposal_text + recipient",
             ("proposal_text", "proposer"): "proposal_text + proposer",
             ("proposer", "recipient"): "proposer + recipient",
