@@ -116,8 +116,8 @@ async def conduct_negotiations(
                 if model_name in model_error_stats:
                     model_error_stats[model_name]["conversation_errors"] += 1
                 else:
-                    model_error_stats.setdefault(power_name, {}).setdefault("conversation_errors", 0)
-                    model_error_stats[power_name]["conversation_errors"] += 1
+                    model_error_stats.setdefault(model_name, {}).setdefault("conversation_errors", 0)
+                    model_error_stats[model_name]["conversation_errors"] += 1
                 continue
 
             if messages is None:
@@ -125,8 +125,8 @@ async def conduct_negotiations(
                 if model_name in model_error_stats:
                     model_error_stats[model_name]["conversation_errors"] += 1
                 else:
-                    model_error_stats.setdefault(power_name, {}).setdefault("conversation_errors", 0)
-                    model_error_stats[power_name]["conversation_errors"] += 1
+                    model_error_stats.setdefault(model_name, {}).setdefault("conversation_errors", 0)
+                    model_error_stats[model_name]["conversation_errors"] += 1
                 continue
 
             if not messages:
