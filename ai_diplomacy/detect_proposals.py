@@ -40,7 +40,7 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 
-DEFAULT_PROPOSAL_DETECTION_PROMPT = DEFAULT_PROMPTS_DIR / "proposal_detection_prompt.txt"
+DEFAULT_PROPOSAL_DETECTION_PROMPT = DEFAULT_PROMPTS_DIR / "simple_proposal_detection_prompt.txt"
 
 
 # ---------------------------------------------------------------------------
@@ -55,7 +55,7 @@ class ProposalDetector(BaseProposalAnalyzer):
     _PUNCTUATION_RE = re.compile(r"[^\w\s]", re.UNICODE)
 
     _EXPECTED_DETECTION_KEYS = {
-        "proposal_text", "proposal_message_id",
+        "proposal_text", "source_message_id",
         "proposal_chain_message_ids", "certainty_score",
     }
     _VALID_RECIPIENT_EXTRAS = {"UNKNOWN"}  # allowed non-power values in recipient list
@@ -586,13 +586,24 @@ async def main():
     )
     parser.add_argument(
         "--group-messages-by-pair",
-        action="store_true",
+        action=argparse.BooleanOptionalAction,
+        default=True,
         help="Run one LLM call per power-pair (and one for GLOBAL) per phase, "
              "so the model sees one channel's traffic at a time. Pair direction "
-             "is collapsed (AUSTRIA <> ITALY).",
+             "is collapsed (AUSTRIA <> ITALY). Default: enabled. Pass "
+             "--no-group-messages-by-pair to disable, but only if you also pass "
+             "your own --proposal-detection-prompt — the default prompt assumes "
+             "per-pair grouping.",
     )
 
     args = parser.parse_args()
+
+    if not args.group_messages_by_pair and not args.proposal_detection_prompt:
+        parser.error(
+            "--no-group-messages-by-pair requires --proposal-detection-prompt: "
+            "the default prompt assumes per-pair grouping. Pass a custom prompt "
+            "if you want phase-wide message batches."
+        )
 
     prompts_dir = Path(args.prompts_dir) if args.prompts_dir else DEFAULT_PROMPTS_DIR
     proposal_detection_prompt_path = (
