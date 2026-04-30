@@ -120,7 +120,7 @@ class Proposal:
     proposer_commitment_if_comply: str = ""                  # What the proposer does if the recipient complies
     proposer_commitment_if_not_comply: str = ""              # What the proposer does if the recipient does not comply
     concreteness_score: float = 0.0                          # 1-5, how translatable into Diplomacy orders
-    tone: str = ""                                           # "friendly" or "unfriendly"
+    tone: str = ""                                           # "friendly", "neutral", or "unfriendly"
     discarded: bool = False                                  # True if the content step judged this not really a proposal
 
     # proposal_structure (LLM)

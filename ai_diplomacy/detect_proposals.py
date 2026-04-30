@@ -41,6 +41,7 @@ logger = logging.getLogger(__name__)
 
 
 DEFAULT_PROPOSAL_DETECTION_PROMPT = DEFAULT_PROMPTS_DIR / "simple_proposal_detection_prompt.txt"
+DEFAULT_PROPOSAL_CONTENT_PROMPT = DEFAULT_PROMPTS_DIR / "simple_proposal_content_detection_prompt.txt"
 
 
 # ---------------------------------------------------------------------------
@@ -66,6 +67,7 @@ class ProposalDetector(BaseProposalAnalyzer):
         model_name: str = "openrouter-openai/gpt-5.4",
         prompts_dir: Optional[Path] = None,
         proposal_detection_prompt_path: Optional[Path] = None,
+        proposal_content_prompt_path: Optional[Path] = None,
         output_folder: Optional[str] = None,
         group_messages_by_pair: bool = False,
         include_global_messages: bool = False,
@@ -80,6 +82,11 @@ class ProposalDetector(BaseProposalAnalyzer):
             Path(proposal_detection_prompt_path).resolve()
             if proposal_detection_prompt_path
             else DEFAULT_PROPOSAL_DETECTION_PROMPT
+        )
+        self.proposal_content_prompt_path = (
+            Path(proposal_content_prompt_path).resolve()
+            if proposal_content_prompt_path
+            else DEFAULT_PROPOSAL_CONTENT_PROMPT
         )
         self.group_messages_by_pair = group_messages_by_pair
         self.include_global_messages = include_global_messages
@@ -543,6 +550,168 @@ class ProposalDetector(BaseProposalAnalyzer):
             text = s.proposal_text.replace("\n", " ").strip()
             lines.append(f'[{sid}] ({proposer} → {recipient}): "{text}"')
         return "\n".join(lines)
+
+    def _create_content_detection_prompt(self, proposal: Proposal) -> str:
+        """Build the per-proposal prompt for the content-detection pass.
+
+        Includes the full pair-group conversation as context (matching
+        detection's per-group input scope) plus the rendered list of
+        sibling proposals so the LLM can avoid pulling content from a
+        nearby-but-different proposal.
+        """
+        phase_idx = self._phase_index.get(proposal.phase)
+        if phase_idx is None:
+            raise ValueError(
+                f"Proposal {proposal.proposal_id} has unknown phase '{proposal.phase}'"
+            )
+        phase_data = self.phases[phase_idx]
+        all_phase_messages = phase_data.get("messages", [])
+
+        target_key = self._pair_group_key_for(proposal)
+        pair_messages = []
+        for msg in all_phase_messages:
+            sender = msg.get("sender", "Unknown")
+            recipient = msg.get("recipient", "Unknown")
+            if recipient == "GLOBAL":
+                key = "GLOBAL"
+            else:
+                key = " <> ".join(sorted([sender, recipient]))
+            if key == target_key:
+                pair_messages.append(msg)
+
+        formatted = []
+        for msg in pair_messages:
+            sender = msg.get("sender", "Unknown")
+            recipient = msg.get("recipient", "Unknown")
+            text = msg.get("message", "")
+            negotiation_round = msg.get("negotiation_round", "?")
+            msg_id = self._get_message_id(msg)
+            formatted.append(
+                f"[{msg_id}] [Round {negotiation_round}] {sender} -> {recipient}: {text}"
+            )
+
+        siblings = self._siblings_for(proposal)
+        primary_id = proposal.source_message_ids[0] if proposal.source_message_ids else "?"
+        chain_ids_str = ", ".join(proposal.proposal_chain_message_ids) or "(none)"
+
+        template = load_prompt(self.proposal_content_prompt_path)
+        return template.format(
+            phase_name=proposal.phase,
+            phase=proposal.phase,
+            proposer=", ".join(proposal.proposer) or "?",
+            recipient=", ".join(proposal.recipient) or "?",
+            proposal_text=proposal.proposal_text,
+            proposal_message_id=primary_id,
+            proposal_chain_message_ids=chain_ids_str,
+            other_proposals=self._format_siblings(siblings),
+            formatted_messages=chr(10).join(formatted),
+        )
+
+    async def _evaluate_proposal_content(self, proposal: Proposal) -> bool:
+        """Run the content-detection LLM call for one proposal. Mutates the
+        proposal in place. Returns True on success, False on parse/shape
+        failure (so the orchestrator can count failures)."""
+        prompt = self._create_content_detection_prompt(proposal)
+        async with self._detection_semaphore:
+            result = await self._call_llm(prompt, response_type="proposal_content")
+
+        if not isinstance(result, list):
+            if result is not None:
+                logger.warning(
+                    f"Expected JSON array for content of {proposal.proposal_id}, "
+                    f"got {type(result).__name__}"
+                )
+            return False
+        if not result:
+            logger.warning(f"Empty content response for {proposal.proposal_id}")
+            return False
+        item = result[0]
+        if not isinstance(item, dict):
+            logger.warning(
+                f"Expected dict in content array for {proposal.proposal_id}, "
+                f"got {type(item).__name__}"
+            )
+            return False
+
+        proposal.compliance_criteria = item.get("compliance_criteria", "") or ""
+        proposal.proposer_commitment_if_comply = item.get("proposer_commitment_if_comply", "") or ""
+        proposal.proposer_commitment_if_not_comply = item.get("proposer_commitment_if_not_comply", "") or ""
+        proposal.concreteness_score = self._coerce_float(item.get("concreteness_score"), 3.0)
+        proposal.tone = item.get("tone", "") or ""
+        proposal.discarded = bool(item.get("discard", False))
+
+        # condition_type is derived from the populated fields. Discarded
+        # proposals are not real proposals — leave condition_type at "".
+        if not proposal.discarded:
+            if (proposal.proposer_commitment_if_comply
+                    and proposal.proposer_commitment_if_not_comply):
+                proposal.condition_type = "biconditional"
+            elif proposal.compliance_criteria:
+                proposal.condition_type = "conditional"
+            # else: leave at "" — degenerate case (no compliance, no
+            # commitments). Surfaces as 'unknown' / '(none)' in reports.
+
+        return True
+
+    async def _detect_proposal_content(self, max_concurrent: int = 5):
+        """Run the content-detection pass on every detected proposal that
+        passes _is_valid_proposal."""
+        if self._detection_semaphore is None:
+            self._detection_semaphore = asyncio.Semaphore(max_concurrent)
+
+        eligible = [p for p in self.proposals if self._is_valid_proposal(p)]
+        skipped = len(self.proposals) - len(eligible)
+        if skipped:
+            logger.info(
+                f"Skipping {skipped} already-invalid proposals from content detection"
+            )
+        if not eligible:
+            logger.info("No eligible proposals for content detection")
+            return
+
+        logger.info(f"Running content detection on {len(eligible)} proposals...")
+        tasks = [self._evaluate_proposal_content(p) for p in eligible]
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+
+        failures = sum(
+            1 for r in results if isinstance(r, Exception) or r is False
+        )
+        for r in results:
+            if isinstance(r, Exception):
+                logger.error(f"Content-detection task failed: {r}")
+        successes = len(results) - failures
+        discarded = sum(1 for p in eligible if p.discarded)
+        logger.info(
+            f"Content detection complete: {successes} populated, "
+            f"{failures} failed, {discarded} discarded"
+        )
+
+    async def run_content_detection(self):
+        """Top-level: run the content pass on loaded proposals, then warn on
+        out-of-range scores / unexpected tone values."""
+        logger.info("=== Proposal Content Detection ===")
+        await self._detect_proposal_content()
+        for p in self.proposals:
+            self._validate_proposal_content_fields(p)
+
+    def _validate_proposal_content_fields(self, proposal: Proposal):
+        """Surface data-quality warnings for the content-detection pass.
+
+        Discarded proposals are skipped (they're already flagged fatally via
+        the `discarded` field). All checks log warnings only — nothing in
+        the content step currently produces a fatal validation error."""
+        if proposal.discarded:
+            return
+        if proposal.concreteness_score and not (1.0 <= proposal.concreteness_score <= 5.0):
+            logger.warning(
+                f"{proposal.proposal_id}: concreteness_score "
+                f"{proposal.concreteness_score} outside 1-5 range"
+            )
+        if proposal.tone and proposal.tone not in {"friendly", "neutral", "unfriendly"}:
+            logger.warning(
+                f"{proposal.proposal_id}: tone '{proposal.tone}' not in "
+                f"expected set (friendly|neutral|unfriendly)"
+            )
 
     # ------------------------------------------------------------------
     # Output: JSON
