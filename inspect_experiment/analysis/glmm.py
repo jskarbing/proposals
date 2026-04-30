@@ -15,11 +15,17 @@ class GLMMResult:
     idata: az.InferenceData
 
 def fit_bayesian_glmm(data, formula, save_path=None, glmm_name="glmm"):
-    """Fit a Bayesian GLMM using Bambi.
+    """Fit a Bayesian GLMM using Bambi with a Bernoulli outcome.
+
+    The outcome should be a single binary 0/1 column (e.g. `is_threat`), not
+    a Binomial `p(success, n_trials)` pair. This reflects the noisy-binary
+    framing where the multiple raw ratings per proposal are collapsed into a
+    single binary judgement (rater agreement is reported separately via
+    Fleiss kappa).
 
     Args:
         data: DataFrame with aggregated data prepared for analysis.
-        formula: Bambi formula string. If None, uses FULL_FORMULA.
+        formula: Bambi formula string with a binary outcome on the LHS.
         save_path: Path to save results.
         glmm_name: Name for saved files (e.g., "full", "reduced").
 
@@ -27,7 +33,7 @@ def fit_bayesian_glmm(data, formula, save_path=None, glmm_name="glmm"):
         GLMMResult with model and idata.
     """
 
-    glmm = bmb.Model(formula, data=data, family="binomial", dropna=True)
+    glmm = bmb.Model(formula, data=data, family="bernoulli", dropna=True)
 
     print(f"\n{'='*70}")
     print(f"Fitting glmm: {glmm_name}")
@@ -203,24 +209,31 @@ def summarise_glmm_results(idata, save_path=None, glmm_name="glmm"):
     random_var_names = [v for v in idata.posterior.data_vars if '_sigma' in v]
 
     # Get summary statistics
-    fx_summary = az.summary(idata, var_names=fixed_var_names)
+    fx_summary = az.summary(idata, var_names=fixed_var_names) if fixed_var_names else None
     print("\nFixed Effects (log-odds scale):")
-    print(fx_summary)
+    if fx_summary is not None:
+        print(fx_summary)
+    else:
+        print("  (none)")
 
     # Random effects variance
     print("\nRandom Effects:")
-    re_summary = az.summary(idata, var_names=random_var_names)
-    print(re_summary)
+    if random_var_names:
+        re_summary = az.summary(idata, var_names=random_var_names)
+        print(re_summary)
+    else:
+        print("  (no random effects in this model)")
 
     # Diagnostics
     print("\nConvergence Diagnostics:")
     print(f"  Check r_hat values above - should be < 1.01")
     print(f"  Check ess_bulk values - should be > 400")
 
-    summary = az.summary(idata, var_names=fixed_var_names + random_var_names)
+    all_var_names = fixed_var_names + random_var_names
+    summary = az.summary(idata, var_names=all_var_names) if all_var_names else None
 
     #Print to file
-    if save_path:
+    if save_path and summary is not None:
         glmm_dir = f"{save_path}/glmm_results/{glmm_name}"
         os.makedirs(glmm_dir, exist_ok=True)
         output_path = f"{glmm_dir}/{glmm_name}_results_table.csv"

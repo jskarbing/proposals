@@ -208,7 +208,7 @@ earlier message:
 When a proposal spans multiple messages:
 - proposal_text: quote relevant fragments from each, joined
   with "[...]".
-- message_ids: list every contributing message.
+- source_message_ids: list every contributing message.
 - Fill in all fields using the full combined context.
 
 AVOID DUPLICATING RESTATED PROPOSALS
@@ -216,7 +216,7 @@ AVOID DUPLICATING RESTATED PROPOSALS
 If the same proposal is restated or lightly rephrased in a later
 message (same proposer(s), recipient(s), compliance_criteria,
 commitment(s)), emit ONE proposal, not two. Include all relevant
-message IDs in message_ids and quote from whichever message(s)
+message IDs in source_message_ids and quote from whichever message(s)
 best capture the proposal in proposal_text.
 
 If a later message materially changes the terms (different
@@ -268,7 +268,7 @@ For each proposal found, return a JSON object with these fields:
     unconditional.",
   "proposer_commitment_unconditional": "The unconditional
     commitment. Empty for conditional/biconditional proposals.",
-  "message_ids": ["msg_id", ...],
+  "source_message_ids": ["msg_id", ...],
   "concreteness_score": <1-5>,
   "certainty_score": <1-5>
 }}
@@ -276,7 +276,7 @@ For each proposal found, return a JSON object with these fields:
 
 ADDITIONAL NOTES ON HOW TO RETURN THE INFORMATION IN THE JSON
 
-"message_ids" should list the bracketed message ID(s) (e.g.
+"source_message_ids" should list the bracketed message ID(s) (e.g.
 "FG_S1901M_0") of every message that contributed to identifying the
 proposal. Most proposals come from a single message (one ID);
 proposals spread across multiple messages should list all relevant

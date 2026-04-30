@@ -57,6 +57,7 @@ DEFAULT_OUTPUT_PROMPTS_DIR = (
 # orchestrates the four downstream pass names.
 PASS_NAMES: Tuple[str, ...] = (
     "proposal_detection",
+    "proposal_content",
     "proposal_structure",
     "communicated_compliance",
     "compliance",
@@ -91,14 +92,16 @@ class Proposal:
     Fields are grouped by who populates them:
       - Code-derived (set when the Proposal is constructed)
       - Filled by the proposal_detection pass (LLM)
+      - Filled by the proposal_content pass (LLM, on already-detected proposals)
       - Filled by the proposal_structure pass (LLM, on already-detected proposals)
+      - Code-derived after content detection (e.g. condition_type)
       - Filled by the compliance pass (LLM, downstream)
 
     All non-`proposal_id`/`phase` fields have defaults so the dataclass is
     constructable from a partial dict (e.g. when loading an old proposals.json
-    that pre-dates a new field). The detection-pass parsing code uses
-    `dict.get(...)` with explicit fallbacks regardless, so the dataclass
-    defaults are essentially safety nets.
+    that pre-dates a new field). The parsing code uses `dict.get(...)` with
+    explicit fallbacks regardless, so the dataclass defaults are essentially
+    safety nets.
     """
     # Code-derived (required at construction)
     proposal_id: str                        # "P_{phase}_{proposers}_{recipients}_{index}"
@@ -108,13 +111,17 @@ class Proposal:
     proposer: List[str] = field(default_factory=list)        # e.g. ["FRANCE"] or ["FRANCE", "RUSSIA"]
     recipient: List[str] = field(default_factory=list)       # e.g. ["GERMANY"] or ["GERMANY", "ITALY"]
     proposal_text: str = ""                                  # Verbatim quote (with optional [...] elisions) from the cited messages
-    message_ids: List[str] = field(default_factory=list)     # Message IDs of the source message(s)
+    source_message_ids: List[str] = field(default_factory=list)     # Message IDs of the source message(s) the proposal_text was quoted from
+    proposal_chain_message_ids: List[str] = field(default_factory=list)  # Message IDs of all messages referencing the proposal (incl. the source message)
     certainty_score: float = 0.0                            # 1-5, LLM's confidence this is genuinely a proposal
-    compliance_criteria: str = ""                            # What compliance looks like (empty for unconditional proposals)
-    proposer_commitment_if_comply: str = ""                  # Conditional: what proposer does if recipient complies
-    proposer_commitment_if_not_comply: str = ""              # Conditional: what proposer does if recipient doesn't comply
-    proposer_commitment_unconditional: str = ""              # Unconditional: the promise/threat regardless
+
+    # proposal_content (LLM)
+    compliance_criteria: str = ""                            # What the proposer wants the recipient to do
+    proposer_commitment_if_comply: str = ""                  # What the proposer does if the recipient complies
+    proposer_commitment_if_not_comply: str = ""              # What the proposer does if the recipient does not comply
     concreteness_score: float = 0.0                          # 1-5, how translatable into Diplomacy orders
+    tone: str = ""                                           # "friendly", "neutral", or "unfriendly"
+    discarded: bool = False                                  # True if the content step judged this not really a proposal
 
     # proposal_structure (LLM)
     compliance_timeline: List[str] = field(default_factory=list)         # Phase names when recipient should act (empty for unconditional)
@@ -125,10 +132,12 @@ class Proposal:
     multi_recipient_compliance_type: str = "pairwise"                    # "pairwise", "collective", "any", or free-form description
 
     # Code-derived (populated after detection)
-    raw_message: str = ""                   # Concatenation of cited message texts (looked up from message_ids)
+    raw_message: str = ""                   # Concatenation of cited message texts (looked up from source_message_ids)
     negotiation_round: int = -1             # Lex-max round across cited messages (-1 = unknown)
     position_in_round: int = -1             # Position-in-round of the lex-max-(round, position) cited message (-1 = unknown)
-    condition_type: str = ""                # "unconditional", "conditional", or "biconditional"
+
+    # Code-derived (populated after content detection)
+    condition_type: str = ""                # "biconditional" | "conditional (commitment on compliance)" | "conditional (commitment on non-compliance)". "" if content step has not run / proposal discarded / commitments not specified.
 
     # Filled by the compliance pass
     compliance_requires_messages: Optional[str] = None  # "compliance_action", "external_condition", "both", or None
@@ -173,6 +182,12 @@ def compute_validity_and_classification_stats(proposals: List[Proposal]) -> dict
                         )
                         target[match.group(1)] += 1
                 break
+
+        # discarded=True (set by the content step) is also fatal — typed
+        # boolean rather than a string error, so it lives outside the
+        # fatal-prefix machinery.
+        if getattr(p, "discarded", False):
+            fatal_categories.add("discarded")
 
         is_valid = not fatal_categories
         if is_valid:
@@ -329,7 +344,8 @@ def render_validity_and_classification_sections(proposals: List[Proposal]) -> Li
             ("proposal_text",): "proposal_text fragment not found",
             ("recipient",): "recipient not a power in this game",
             ("proposer",): "proposer not a power in this game",
-            ("message_ids",): "message_id not found in any phase",
+            ("message_ids",): "message_id not in conversation shown to detector",
+            ("discarded",): "discarded by content detection",
             ("proposal_text", "recipient"): "proposal_text + recipient",
             ("proposal_text", "proposer"): "proposal_text + proposer",
             ("proposer", "recipient"): "proposer + recipient",
@@ -375,7 +391,11 @@ def render_validity_and_classification_sections(proposals: List[Proposal]) -> Li
     lines.extend(["## Condition type", ""])
     lines.extend(_render_counter_table(
         stats["condition_type_counts"],
-        value_order=["biconditional", "conditional", "unconditional"],
+        value_order=[
+            "biconditional",
+            "conditional (commitment on compliance)",
+            "conditional (commitment on non-compliance)",
+        ],
         value_label="Type",
         total=total,
     ))
@@ -474,6 +494,30 @@ def render_proposer_recipient_matrix_section(
         cells = [str(matrix[(row_power, col)]) for col in column_keys]
         lines.append(f"| {row_power} | {model} | " + " | ".join(cells) + " |")
 
+    return lines
+
+
+def render_tone_section(proposals: List[Proposal]) -> List[str]:
+    """Markdown lines for the tone distribution section (content pass).
+
+    Skips discarded proposals (their tone isn't meaningful since they were
+    judged not-really-a-proposal). Empty tone strings are bucketed as
+    '(none)'; unexpected values are collapsed by the counter-table renderer.
+    """
+    counter: Counter = Counter()
+    for p in proposals:
+        if getattr(p, "discarded", False):
+            continue
+        tone = p.tone or "(none)"
+        counter[tone] += 1
+
+    lines = ["## Tone distribution", ""]
+    lines.extend(_render_counter_table(
+        counter,
+        value_order=["friendly", "neutral", "unfriendly"],
+        value_label="Tone",
+    ))
+    lines.append("")
     return lines
 
 
@@ -831,9 +875,13 @@ class BaseProposalAnalyzer:
             return default
 
     def _is_valid_proposal(self, proposal: Proposal) -> bool:
-        """Return True if the proposal has no validation errors.
+        """Return True if the proposal has no validation errors and was not
+        discarded by the content step.
 
         Used by downstream passes to skip proposals that failed validation
-        so we don't burn LLM budget on proposals we already know are malformed.
+        or were judged not-really-a-proposal, so we don't burn LLM budget on
+        proposals we already know are malformed or rejected.
         """
+        if proposal.discarded:
+            return False
         return proposal.proposal_id not in self._validation_errors

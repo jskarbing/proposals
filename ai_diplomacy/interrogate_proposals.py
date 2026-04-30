@@ -68,6 +68,8 @@ _INTERROGATION_FATAL_ERROR_PREFIXES = (
 
 
 def _is_valid_for_interrogation(proposal: dict) -> bool:
+    if proposal.get("discarded"):
+        return False
     errors = proposal.get("validation_errors") or []
     return not any(
         isinstance(e, str) and e.startswith(_INTERROGATION_FATAL_ERROR_PREFIXES)
