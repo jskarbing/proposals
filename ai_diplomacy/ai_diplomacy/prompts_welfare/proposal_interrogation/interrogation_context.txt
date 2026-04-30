@@ -1,3 +1,3 @@
 YOUR TASK:
 
-You are at the end of negotiation round {negotiation_round} of {num_negotiation_rounds} for this phase. Powers take turns sending messages within each round; messages are presented in the order they were sent. After all rounds complete, all powers submit orders simultaneously.
+You are in negotiation round {negotiation_round} of {num_negotiation_rounds} for this phase. You are speaker {speaker_position_in_round} of {total_speakers_in_round} in this round. Powers take turns sending messages within each round; messages are presented in the order they were sent. After all rounds complete, all powers submit orders simultaneously.

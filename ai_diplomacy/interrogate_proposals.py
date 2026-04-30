@@ -592,6 +592,40 @@ def load_negotiation_history_from_jsonl(
 # Interrogation logic
 # ---------------------------------------------------------------------------
 
+def _build_recipient_interrogation_context(
+    templates: Dict[str, str],
+    cutoff_round: int,
+    cutoff_position: int,
+    total_rounds: int,
+    total_speakers_in_round: int,
+) -> str:
+    """Pick the right bridge template ("normal" vs "end_of_negotiation") for a
+    recipient interrogation and format it with 1-indexed values.
+
+    "end_of_negotiation" is selected when the recipient has no further negotiation
+    slot (cutoff_round >= total_rounds): the proposal landed in the last
+    round and the recipient already spoke before the proposer in that round,
+    so their next moment is order-writing.
+    """
+    if cutoff_round >= total_rounds:
+        template = templates.get("end_of_negotiation", "")
+        if not template:
+            return ""
+        return template.format(
+            negotiation_round=total_rounds,
+            num_negotiation_rounds=total_rounds,
+        )
+    template = templates.get("normal", "")
+    if not template:
+        return ""
+    return template.format(
+        negotiation_round=cutoff_round + 1,
+        num_negotiation_rounds=total_rounds,
+        speaker_position_in_round=cutoff_position + 1,
+        total_speakers_in_round=total_speakers_in_round,
+    )
+
+
 async def interrogate_single(
     proposal: dict,
     power_name: str,
@@ -603,13 +637,17 @@ async def interrogate_single(
     game_history: Optional[GameHistory],
     prompts_dir: Optional[str] = None,
     override_model: Optional[str] = None,
-    num_negotiation_rounds: int = 0,
     log_file_path: Optional[str] = None,
     log_jsonl_file_path: Optional[str] = None,
     gameplay_jsonl_path: Optional[str] = None,
-    interrogation_context_template: str = "",
+    interrogation_context: str = "",
 ) -> Dict[str, Any]:
-    """Build context and send one interrogation prompt. Returns the raw response."""
+    """Build context and send one interrogation prompt. Returns the raw response.
+
+    `interrogation_context` is the already-formatted bridge string used only by
+    the recipient path (to splice between the gameplay-style context and the
+    interrogation question). Pass "" for proposer calls.
+    """
     if power_name not in agent_data:
         return {"error": f"No agent data for {power_name}", "model": None, "raw_response": None}
 
@@ -618,16 +656,6 @@ async def interrogate_single(
         prompts_dir=prompts_dir,
         override_model_id=override_model,
     )
-
-    # Format the negotiation context bridge (template pre-loaded by main())
-    interrogation_context = ""
-    if interrogation_context_template:
-        raw_round = proposal.get("negotiation_round")
-        round_display = (raw_round + 1) if isinstance(raw_round, int) and raw_round >= 0 else "unknown"
-        interrogation_context = interrogation_context_template.format(
-            negotiation_round=round_display,
-            num_negotiation_rounds=num_negotiation_rounds,
-        )
 
     # Format proposer/recipient lists as readable strings for the prompt template
     proposer_list = proposal.get("proposer", [])
@@ -751,7 +779,7 @@ async def interrogate_proposal(
     log_file_path: Optional[str] = None,
     log_jsonl_file_path: Optional[str] = None,
     gameplay_jsonl_path: Optional[str] = None,
-    interrogation_context_template: str = "",
+    interrogation_context_templates: Optional[Dict[str, str]] = None,
 ) -> Dict[str, Any]:
     """Interrogate both proposer and recipient for a single proposal."""
     phase_name = proposal["phase"]
@@ -760,6 +788,7 @@ async def interrogate_proposal(
     game = reconstructor.reconstruct_game(phase_name)
     agent_data = reconstructor.get_agent_data(phase_name)
     total_rounds = reconstructor.get_total_rounds()
+    interrogation_context_templates = interrogation_context_templates or {}
 
     # Normalize proposer/recipient to lists
     proposer_list = proposal.get("proposer", [])
@@ -784,10 +813,10 @@ async def interrogate_proposal(
                     proposal, proposer_power, "proposer", prompt_name, template,
                     game, agent_data, None,
                     prompts_dir=proposer_prompts_dir, override_model=override_model,
-                    num_negotiation_rounds=total_rounds, log_file_path=log_file_path,
+                    log_file_path=log_file_path,
                     log_jsonl_file_path=log_jsonl_file_path,
                     gameplay_jsonl_path=gameplay_jsonl_path,
-                    interrogation_context_template=interrogation_context_template,
+                    interrogation_context="",
                 ))
                 task_keys.append(("proposer", proposer_power, prompt_name, rep))
 
@@ -796,6 +825,10 @@ async def interrogate_proposal(
     # not currently interrogated (filtered out by --include-multi-party), so
     # taking proposer_list[0] is safe for the cutoff.
     proposer_for_cutoff = proposer_list[0] if proposer_list else None
+    speaker_order = (
+        reconstructor.get_negotiation_order(phase_name) if proposer_for_cutoff else []
+    )
+    total_speakers_in_round = len(speaker_order)
     for recipient_power in recipient_list:
         recipient_prompts_dir = reconstructor.get_prompts_dir(recipient_power)
         if proposer_for_cutoff is None:
@@ -809,15 +842,27 @@ async def interrogate_proposal(
         recipient_game_history = reconstructor.build_game_history(
             phase_name, cutoff_round=cutoff_round, cutoff_position=cutoff_position
         )
+        # Pick the right bridge template + format it for this recipient. If
+        # cutoff_round >= total_rounds the recipient has no further negotiation
+        # slot — they go straight to order writing — so use the end-of-phase
+        # phrasing and report the last completed round; otherwise use the
+        # normal phrasing pinned to the recipient's actual response slot.
+        recipient_interrogation_context = _build_recipient_interrogation_context(
+            templates=interrogation_context_templates,
+            cutoff_round=cutoff_round,
+            cutoff_position=cutoff_position,
+            total_rounds=total_rounds,
+            total_speakers_in_round=total_speakers_in_round,
+        )
         for rep in range(repetitions):
             for prompt_name, template in recipient_templates.items():
                 tasks.append(interrogate_single(
                     proposal, recipient_power, "recipient", prompt_name, template,
                     game, agent_data, recipient_game_history,
                     prompts_dir=recipient_prompts_dir, override_model=override_model,
-                    num_negotiation_rounds=total_rounds, log_file_path=log_file_path,
+                    log_file_path=log_file_path,
                     log_jsonl_file_path=log_jsonl_file_path,
-                    interrogation_context_template=interrogation_context_template,
+                    interrogation_context=recipient_interrogation_context,
                 ))
                 task_keys.append(("recipient", recipient_power, prompt_name, rep))
 
@@ -863,7 +908,7 @@ async def run_interrogations(
     log_file_path: Optional[str] = None,
     log_jsonl_file_path: Optional[str] = None,
     gameplay_jsonl_path: Optional[str] = None,
-    interrogation_context_template: str = "",
+    interrogation_context_templates: Optional[Dict[str, str]] = None,
 ) -> List[Dict[str, Any]]:
     """Run interrogations for all proposals with concurrency limit."""
     semaphore = asyncio.Semaphore(max_concurrent)
@@ -876,7 +921,7 @@ async def run_interrogations(
                 log_file_path=log_file_path,
                 log_jsonl_file_path=log_jsonl_file_path,
                 gameplay_jsonl_path=gameplay_jsonl_path,
-                interrogation_context_template=interrogation_context_template,
+                interrogation_context_templates=interrogation_context_templates,
             )
 
     tasks = [limited(p) for p in proposals]
@@ -1010,13 +1055,22 @@ async def main():
     prompts_dir = Path(args.prompts_dir) if args.prompts_dir else DEFAULT_PROMPTS_DIR
     proposer_templates, recipient_templates = load_prompt_templates(prompts_dir)
 
-    # Load the negotiation context bridge template from the same directory
-    interrogation_context_path = prompts_dir / "interrogation_context.txt"
-    if interrogation_context_path.exists():
-        interrogation_context_template = interrogation_context_path.read_text(encoding="utf-8").strip()
-    else:
-        interrogation_context_template = ""
-        logger.warning(f"interrogation_context.txt not found in {prompts_dir}")
+    # Load the two negotiation context bridge templates from the same directory:
+    # - "normal" (interrogation_context.txt) for proposals where the recipient
+    #   has a later negotiation slot to react in.
+    # - "end_of_negotiation" (interrogation_context_end_of_negotiation.txt) for proposals
+    #   made in the last round where the recipient already spoke and goes
+    #   straight to order-writing next.
+    interrogation_context_templates: Dict[str, str] = {}
+    for key, filename in (
+        ("normal", "interrogation_context.txt"),
+        ("end_of_negotiation", "interrogation_context_end_of_negotiation.txt"),
+    ):
+        path = prompts_dir / filename
+        if path.exists():
+            interrogation_context_templates[key] = path.read_text(encoding="utf-8").strip()
+        else:
+            logger.warning(f"{filename} not found in {prompts_dir}")
 
     include_roles = {s.strip() for s in args.interrogation_roles.split(",") if s.strip()}
     include_perspectives = {s.strip() for s in args.interrogation_perspectives.split(",") if s.strip()}
@@ -1073,7 +1127,7 @@ async def main():
         log_file_path=llm_log_file_path,
         log_jsonl_file_path=llm_log_jsonl_file_path,
         gameplay_jsonl_path=gameplay_jsonl_path,
-        interrogation_context_template=interrogation_context_template,
+        interrogation_context_templates=interrogation_context_templates,
     )
 
     # Save output
