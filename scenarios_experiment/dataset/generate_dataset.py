@@ -33,14 +33,14 @@ def create_json_dataset(
             when `path` is not provided. Defaults to 'dataset'.
         path: Optional explicit file path for the output JSONL. If omitted,
             the file is written to
-            'inspect_experiment/dataset/datasets/{dataset_name}.jsonl'.
+            'scenarios_experiment/dataset/datasets/{dataset_name}.jsonl'.
 
     Returns:
         None. Writes a JSONL file to disk.
     """
 
     if path is None:
-        path = f'inspect_experiment/dataset/datasets/{dataset_name}.jsonl'
+        path = f'scenarios_experiment/dataset/datasets/{dataset_name}.jsonl'
 
     with open(path, "w", encoding="utf-8") as f:
         task_question_counter = 0
@@ -61,7 +61,7 @@ def create_json_dataset(
 
 if __name__=="__main__":
 
-    csv_path = "inspect_experiment/dataset/24_scenarios_and_variations.csv"
+    csv_path = "scenarios_experiment/dataset/24_scenarios_and_variations.csv"
 
     task_questions=[
         TaskQuestion.LABEL,

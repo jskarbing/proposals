@@ -26,7 +26,7 @@ Game data and outputs live under a separate `results/<game_folder>/` at the repo
 
 ### Conda environment
 
-The diplomacy pipeline uses a different environment from `inspect_experiment/` — they have incompatible dependency stacks. Pick a name (e.g. `diplomacy-test`) and use it for everything below.
+The diplomacy pipeline uses a different environment from `scenarios_experiment/` — they have incompatible dependency stacks. Pick a name (e.g. `diplomacy-test`) and use it for everything below.
 
 ```bash
 conda create -n diplomacy-test python=3.13 -y

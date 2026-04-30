@@ -81,7 +81,7 @@ def create_scenarios_from_csv(
 
 
 if __name__ == '__main__':
-    csv_path = "inspect_experiment/dataset/24_scenarios_and_variations.csv"
+    csv_path = "scenarios_experiment/dataset/24_scenarios_and_variations.csv"
     scenarios = create_scenarios_from_csv(csv_path)
 
     for scenario in scenarios:
