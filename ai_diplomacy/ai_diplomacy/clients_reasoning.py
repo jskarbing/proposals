@@ -514,7 +514,6 @@ class BaseModelClient:
             # Load generic conversation instructions
             instructions = load_prompt(get_prompt_path("conversation_instructions.txt"), prompts_dir=self.prompts_dir)
 
-        # KEEP ORIGINAL: Use build_context_prompt as before
         context = build_context_prompt(
             game,
             board_state,
