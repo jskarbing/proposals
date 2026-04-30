@@ -10,7 +10,7 @@ Control 18 supply centers. Nothing else will do.
 3. The required number of orders equals (your supply centers − your current units).
     * Positive: submit exactly that many BUILD orders, only at unoccupied home centers you control.
     * Negative: submit exactly that many DISBAND orders (one per unit you choose to remove).
-    * Zero: submit an empty list (allowed in Welfare even if SCs > units, if you'd rather earn WP than expand).
+    * Zero: submit an empty list.
   - Submit EXACTLY the required number — no more, no less. Any extras are silently dropped by the engine and you cannot control which orders survive, so over-submitting will cost you control over which units are built or disbanded.
 
 # Adjustment Phase Orders:
