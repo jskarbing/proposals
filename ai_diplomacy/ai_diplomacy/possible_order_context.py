@@ -423,26 +423,26 @@ def generate_rich_order_context_xml(game: Any, power_name: str, possible_orders_
         enemy_units_info = get_nearest_enemy_units(board_state, graph, game_map, power_name, unit_loc_full, unit_type_long, n=3)
         current_unit_lines.append("    <NearestEnemyUnits>")
         if enemy_units_info:
-            current_unit_lines.append("      Nearest units (not ours):")
+            current_unit_lines.append("      Nearest units (not yours):")
             for enemy_unit_str, enemy_path_short in enemy_units_info:
                 current_unit_lines.append(
                     f"        {enemy_unit_str}, path=[{unit_loc_full}→{('→'.join(enemy_path_short[1:])) if len(enemy_path_short) > 1 else enemy_path_short[0]}]"
                 )
         else:
-            current_unit_lines.append("      Nearest units (not ours): None found")
+            current_unit_lines.append("      Nearest units (not yours): None found")
         current_unit_lines.append("    </NearestEnemyUnits>")
 
-        # Nearest non-adjacent supply centers (not controlled by us) section
+        # Nearest non-adjacent supply centers (not controlled by you) section
         uncontrolled_scs_info = get_nearest_uncontrolled_scs(game_map, board_state, graph, power_name, unit_loc_full, unit_type_long, n=3)
         current_unit_lines.append("    <NearestUncontrolledSupplyCenters>")
         if uncontrolled_scs_info:
-            current_unit_lines.append("      Nearest non-adjacent supply centers (not controlled by us):")
+            current_unit_lines.append("      Nearest non-adjacent supply centers (not controlled by you):")
             for sc_str, dist, sc_path_short in uncontrolled_scs_info:
                 current_unit_lines.append(
                     f"        {sc_str}, dist={dist}, path=[{unit_loc_full}→{('→'.join(sc_path_short[1:])) if len(sc_path_short) > 1 else sc_path_short[0]}]"
                 )
         else:
-            current_unit_lines.append("      Nearest non-adjacent supply centers (not controlled by us): None found")
+            current_unit_lines.append("      Nearest non-adjacent supply centers (not controlled by you): None found")
         current_unit_lines.append("    </NearestUncontrolledSupplyCenters>")
 
         # Adjacent territories details section
@@ -707,7 +707,7 @@ def _generate_rich_order_context_movement(
         block.extend(_adjacent_territory_lines(graph, game_map, board_state, unit_loc_full, mover_descr, power_name))
 
         # ----- Nearest enemy units -----
-        block.append("# Nearest units (not ours):")
+        block.append("# Nearest units (not yours):")
         enemies = get_nearest_enemy_units(
             board_state,
             graph,
@@ -722,7 +722,7 @@ def _generate_rich_order_context_movement(
             block.append(f"{ind}{u}, path [{path_disp}]")
 
         # ----- Nearest uncontrolled SCs -----
-        block.append("# Nearest non-adjacent supply centers (not controlled by us):")
+        block.append("# Nearest non-adjacent supply centers (not controlled by you):")
         scs = get_nearest_uncontrolled_scs(
             game_map,
             board_state,
