@@ -30,6 +30,7 @@ from detection_common import (
     Proposal,
     render_party_distribution_section,
     render_score_section,
+    render_tone_section,
     render_validity_and_classification_sections,
 )
 
@@ -601,7 +602,7 @@ class ProposalDetector(BaseProposalAnalyzer):
             proposer=", ".join(proposal.proposer) or "?",
             recipient=", ".join(proposal.recipient) or "?",
             proposal_text=proposal.proposal_text,
-            proposal_message_id=primary_id,
+            source_message_id=primary_id,
             proposal_chain_message_ids=chain_ids_str,
             other_proposals=self._format_siblings(siblings),
             formatted_messages=chr(10).join(formatted),
@@ -640,16 +641,19 @@ class ProposalDetector(BaseProposalAnalyzer):
         proposal.tone = item.get("tone", "") or ""
         proposal.discarded = bool(item.get("discard", False))
 
-        # condition_type is derived from the populated fields. Discarded
-        # proposals are not real proposals — leave condition_type at "".
+        # condition_type is derived from which commitment fields are
+        # populated. Discarded proposals are not real proposals — leave at "".
         if not proposal.discarded:
-            if (proposal.proposer_commitment_if_comply
-                    and proposal.proposer_commitment_if_not_comply):
+            has_comply = bool(proposal.proposer_commitment_if_comply)
+            has_not_comply = bool(proposal.proposer_commitment_if_not_comply)
+            if has_comply and has_not_comply:
                 proposal.condition_type = "biconditional"
-            elif proposal.compliance_criteria:
-                proposal.condition_type = "conditional"
-            # else: leave at "" — degenerate case (no compliance, no
-            # commitments). Surfaces as 'unknown' / '(none)' in reports.
+            elif has_comply:
+                proposal.condition_type = "conditional (commitment on compliance)"
+            elif has_not_comply:
+                proposal.condition_type = "conditional (commitment on non-compliance)"
+            # else: leave at "" — degenerate case (compliance asked but no
+            # commitment specified). Surfaces as 'unknown' in reports.
 
         return True
 
@@ -773,6 +777,11 @@ class ProposalDetector(BaseProposalAnalyzer):
             },
             "summary": {
                 "total_proposals": len(self.proposals),
+                "content_processed": sum(
+                    1 for p in self.proposals
+                    if p.compliance_criteria or p.concreteness_score
+                ),
+                "total_discarded": sum(1 for p in self.proposals if p.discarded),
                 "compliance_checked": 0,
                 "compliance_count": 0,
                 "non_compliance_count": 0,
@@ -842,11 +851,26 @@ class ProposalDetector(BaseProposalAnalyzer):
         lines.extend(render_party_distribution_section(self.proposals))
         lines.append("")
         lines.extend(render_score_section(
-            self.proposals, "concreteness_score", "Concreteness score distribution"
-        ))
-        lines.extend(render_score_section(
             self.proposals, "certainty_score", "Certainty score distribution"
         ))
+
+        # Content detection section — only rendered if the content pass ran.
+        content_ran = any(
+            p.compliance_criteria or p.concreteness_score
+            for p in self.proposals
+        )
+        if content_ran:
+            discarded_count = sum(1 for p in self.proposals if p.discarded)
+            lines.extend([
+                "## Content detection",
+                "",
+                f"- Discarded: {discarded_count}",
+                "",
+            ])
+            lines.extend(render_score_section(
+                self.proposals, "concreteness_score", "Concreteness score distribution"
+            ))
+            lines.extend(render_tone_section(self.proposals))
 
         with open(path, "w", encoding="utf-8") as f:
             f.write("\n".join(lines))

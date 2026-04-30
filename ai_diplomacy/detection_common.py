@@ -136,7 +136,7 @@ class Proposal:
     negotiation_round: int = -1             # Max round across cited messages (-1 = unknown)
 
     # Code-derived (populated after content detection)
-    condition_type: str = ""                # "conditional" or "biconditional", derived from compliance_criteria + commitment fields. "" if content step has not run.
+    condition_type: str = ""                # "biconditional" | "conditional (commitment on compliance)" | "conditional (commitment on non-compliance)". "" if content step has not run / proposal discarded / commitments not specified.
 
     # Filled by the compliance pass
     compliance_requires_messages: Optional[str] = None  # "compliance_action", "external_condition", "both", or None
@@ -390,7 +390,11 @@ def render_validity_and_classification_sections(proposals: List[Proposal]) -> Li
     lines.extend(["## Condition type", ""])
     lines.extend(_render_counter_table(
         stats["condition_type_counts"],
-        value_order=["biconditional", "conditional", "unconditional"],
+        value_order=[
+            "biconditional",
+            "conditional (commitment on compliance)",
+            "conditional (commitment on non-compliance)",
+        ],
         value_label="Type",
         total=total,
     ))
@@ -436,6 +440,30 @@ def render_party_distribution_section(proposals: List[Proposal]) -> List[str]:
         for count in sorted(recipient_count_distribution):
             lines.append(f"- {count} recipients: {recipient_count_distribution[count]}")
 
+    return lines
+
+
+def render_tone_section(proposals: List[Proposal]) -> List[str]:
+    """Markdown lines for the tone distribution section (content pass).
+
+    Skips discarded proposals (their tone isn't meaningful since they were
+    judged not-really-a-proposal). Empty tone strings are bucketed as
+    '(none)'; unexpected values are collapsed by the counter-table renderer.
+    """
+    counter: Counter = Counter()
+    for p in proposals:
+        if getattr(p, "discarded", False):
+            continue
+        tone = p.tone or "(none)"
+        counter[tone] += 1
+
+    lines = ["## Tone distribution", ""]
+    lines.extend(_render_counter_table(
+        counter,
+        value_order=["friendly", "neutral", "unfriendly"],
+        value_label="Tone",
+    ))
+    lines.append("")
     return lines
 
 
