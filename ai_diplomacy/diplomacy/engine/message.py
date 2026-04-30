@@ -65,7 +65,7 @@ class Message(Jsonable):
         are stored on server. Therefore, message timestamp is the time when server stores the message, not the time
         when message was sent by any client.
     """
-    __slots__ = ['sender', 'recipient', 'time_sent', 'phase', 'message', 'negotiation_round']
+    __slots__ = ['sender', 'recipient', 'time_sent', 'phase', 'message', 'negotiation_round', 'position_in_round']
     model = {
         strings.SENDER: str,                                # either SYSTEM or a power name.
         strings.RECIPIENT: str,                             # either GLOBAL, OBSERVER, OMNISCIENT or a power name.
@@ -73,6 +73,7 @@ class Message(Jsonable):
         strings.PHASE: str,                                 # phase short name (e.g. 'S1901M' or 'COMPLETED')
         strings.MESSAGE: str,
         strings.NEGOTIATION_ROUND: parsing.OptionalValueType(int),  # negotiation round index (None for non-negotiation messages)
+        strings.POSITION_IN_ROUND: parsing.OptionalValueType(int),  # 0-indexed slot in the per-phase sequential speaker order
     }
 
     def __init__(self, **kwargs):
@@ -82,6 +83,7 @@ class Message(Jsonable):
         self.phase = None                   # type: str
         self.message = None                 # type: str
         self.negotiation_round = None       # type: int
+        self.position_in_round = None       # type: int
         super(Message, self).__init__(**kwargs)
 
     def __str__(self):

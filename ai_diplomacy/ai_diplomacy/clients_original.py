@@ -443,6 +443,8 @@ class BaseModelClient:
         agent_private_diary_str: Optional[str] = None,  # Added
         negotiation_round: Optional[int] = None,
         num_negotiation_rounds: Optional[int] = None,
+        speaker_position_in_round: Optional[int] = None,
+        total_speakers_in_round: Optional[int] = None,
     ) -> str:
         # MINIMAL CHANGE: Just change to load unformatted version conditionally
         # Check if country-specific prompts are enabled
@@ -458,7 +460,6 @@ class BaseModelClient:
             # Load generic conversation instructions
             instructions = load_prompt(get_prompt_path("conversation_instructions.txt"), prompts_dir=self.prompts_dir)
 
-        # KEEP ORIGINAL: Use build_context_prompt as before
         context = build_context_prompt(
             game,
             board_state,
@@ -476,6 +477,10 @@ class BaseModelClient:
             instructions = instructions.replace("{negotiation_round}", str(negotiation_round + 1))
         if num_negotiation_rounds is not None and "{num_negotiation_rounds}" in instructions:
             instructions = instructions.replace("{num_negotiation_rounds}", str(num_negotiation_rounds))
+        if speaker_position_in_round is not None and "{speaker_position_in_round}" in instructions:
+            instructions = instructions.replace("{speaker_position_in_round}", str(speaker_position_in_round + 1))
+        if total_speakers_in_round is not None and "{total_speakers_in_round}" in instructions:
+            instructions = instructions.replace("{total_speakers_in_round}", str(total_speakers_in_round))
         instructions = instructions.replace("{brevity_instructions}", get_brevity(self.model_name, "negotiation"))
 
         final_prompt = context + "\n\n" + instructions
@@ -542,6 +547,8 @@ class BaseModelClient:
         agent_private_diary_str: Optional[str] = None,
         negotiation_round: Optional[int] = None,
         num_negotiation_rounds: Optional[int] = None,
+        speaker_position_in_round: Optional[int] = None,
+        total_speakers_in_round: Optional[int] = None,
     ) -> List[Dict[str, str]]:
         """
         Generates a negotiation message, considering agent state.
@@ -563,6 +570,8 @@ class BaseModelClient:
                 agent_private_diary_str=agent_private_diary_str,
                 negotiation_round=negotiation_round,
                 num_negotiation_rounds=num_negotiation_rounds,
+                speaker_position_in_round=speaker_position_in_round,
+                total_speakers_in_round=total_speakers_in_round,
             )
 
             logger.debug(f"[{self.model_name}] Conversation prompt for {power_name}:\n{raw_input_prompt}")
@@ -697,6 +706,7 @@ class BaseModelClient:
                     raw_response=raw_response,
                     success=success_status,
                     negotiation_round=negotiation_round,
+                    position_in_round=speaker_position_in_round,
                     response_id=getattr(self, 'last_response_id', None),
                 )
             return messages_to_return

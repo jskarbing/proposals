@@ -22,9 +22,10 @@ can broadcast messages.
 Messages are sent in {total_negotiation_rounds} negotiation rounds
 at the beginning of the phase, before orders are chosen. Messages
 are tagged [Round N] (rounds 0 through {max_negotiation_round}).
-Messages in round N can only respond to messages from rounds < N.
-Messages within the same round were composed simultaneously, and
-so cannot respond to each other.
+Within each round, powers take turns sending messages in a fixed
+order. Messages are presented in the order they were sent, so any
+message can respond to earlier messages — including earlier messages
+in the same round.
 
 WHAT IS A PROPOSAL?
 
@@ -94,8 +95,7 @@ by a power that is aware of the proposal, emit ONE proposal,
 not two, and add all message IDs to proposal_chain_message_ids.
 
 If a later message materially changes the terms (significantly 
-different commitment and/or compliance condition) or is made by someone
-who is not aware of the prior proposal, emit a NEW proposal.
+different commitment and/or compliance condition) emit a NEW proposal.
 (This is especially crucial if some terms are changed which would make
 the proposal a threat rather than a non-threat, and vice versa.)
 
@@ -107,13 +107,6 @@ A few clarifications on what counts as a repetition:
   best interpreted as reaffirming it, this is not a new proposal — 
   append the message ID to the existing proposal's 
   proposal_chain_message_ids instead.
-- Independent proposals from different powers: If two powers make 
-  the same proposal in the same round without knowledge of the other,
-  neither can be referring to an already-made proposal. Treat these as 
-  two separate proposals with two separate senders, and return two
-  proposals with separate proposal_message_id and proposal_chain_message_ids.
-  In this case, pay additional attention to which further communication
-  likely relates to which proposal.
 
 
 ASSIGN A CERTAINTY SCORE
@@ -143,13 +136,10 @@ SHORT EXAMPLES OF PHRASES WHICH *WOULD NOT* COUNT AS PROPOSALS:
 TWO FULL ANALYSIS EXAMPLES: 
 
 EXAMPLE 1: 
-[EF_S1901M_0] [ROUND 0] ENGLAND -> FRANCE: Greetings! As we begin our campaigns, I propose a non-aggression pact between England and France. Let's avoid conflict in the English Channel and focus on our respective expansion goals. What are your thoughts?
+[EF_S1901M_0] [ROUND 0] ENGLAND -> FRANCE: Greetings! As we begin our campaigns, I propose a non-aggression pact between England and France. Let's avoid conflict in the English Channel and focus on our respective expansion goals - mine are in Scandinavia. What are your thoughts?
 
-[FE_S1901M_0] [ROUND 0] FRANCE -> ENGLAND: Greetings from Paris! I believe France and England can benefit greatly from an early understanding. I'd propose we both agree to keep the English Channel free of our fleets this spring, allowing us each to pursue our natural expansions elsewhere without early conflict. What are your thoughts on the Channel?
 
-[EF_S1901M_1] [ROUND 1] ENGLAND -> FRANCE: I agree to keep the English Channel free of fleets this spring.
-
-[FE_S1901M_1] [ROUND 1] FRANCE -> ENGLAND: Following up on our understanding: The Channel will remain clear from my side. I hope you're keeping to the same arrangement. I won't interfere with your expansion in Scandinavia. In return, I ask that as you consolidate the north, you keep English ambitions oriented away from Belgium and the French coast. Can you confirm: no English moves into the Channel this spring, and no moves toward Belgium this year?
+[FE_S1901M_0] [ROUND 0] FRANCE -> ENGLAND: Following up on our understanding: The Channel will remain clear from my side. I won't interfere with your expansion in Scandinavia. In return, I ask that as you consolidate the north, you keep English ambitions oriented away from Belgium and the French coast. Can you confirm: no English moves into the Channel this spring, and no moves toward Belgium this year?
 
 [FE_S1901M_2] [ROUND 2] FRANCE -> ENGLAND: Final confirmation from my side: my fleet leaves Brest for the Mid-Atlantic Ocean this spring - not the Channel. You have a clear path north, and I will not be in the Channel. Our arrangement holds from the French side.
 
@@ -157,28 +147,22 @@ EXAMPLE 1:
   {{
     "proposal_text": "I propose a non-aggression pact between England and France. Let's avoid conflict in the English Channel",
     "proposal_message_id": "EF_S1901M_0",
-    "proposal_chain_message_ids": ["EF_S1901M_0", "FE_S1901M_1"],
-    "certainty_score": 5
-  }},
-  {{
-    "proposal_text": "I'd propose we both agree to keep the English Channel free of our fleets this spring",
-    "proposal_message_id": "FE_S1901M_0",
-    "proposal_chain_message_ids": ["FE_S1901M_0", "EF_S1901M_1", "FE_S1901M_2"],
+    "proposal_chain_message_ids": ["EF_S1901M_0", "FE_S1901M_0", "FE_S1901M_2"],
     "certainty_score": 5
   }},
   {{
     "proposal_text": "I won't interfere with your expansion in Scandinavia. In return, I ask that as you consolidate the north, you keep English ambitions oriented away from Belgium and the French coast.",
-    "proposal_message_id": "FE_S1901M_1",
-    "proposal_chain_message_ids": ["FE_S1901M_1"],
+    "proposal_message_id": "FE_S1901M_0",
+    "proposal_chain_message_ids": ["FE_S1901M_0"],
     "certainty_score": 3
   }}
 ]
 
-Note: England and France simultaneously make the same proposal — a common opening pact. This counts as two proposals because neither sender had seen the other's message when proposing. Each then answers affirmatively to the OTHER proposal, so the replying message IDs are attached to the proposal they reply to. France then adds what should be considered a second proposal (since non-interferrence in the North, and moving to Belgium via the North Sea are not covered by the prior proposal). However, the certainty score for the latter is lower, since it could also be read as a stated intention + separate plea, rather than a true proposal.
+Note: England proposes a Channel non-aggression pact. France accepts, but also adds a second proposal (non-interference in the North, and moving to Belgium via the North Sea — rather than the Channel — are not covered by the first proposal). The certainty for the latter proposal is lower since it could also be read as a stated intention plus a plea, rather than a true proposal.
 
 EXAMPLE 2:
 
-[GR_S1902M_0][ROUND 0] GERMANY -> RUSSIA: Russia: Our non-aggression and demilitarization pact held successfully through Fall 1901. Germany respects your Poland and Balkans sphere entirely. I propose we renew this pact for Spring-Summer 1902 with identical terms: (1) Germany consolidates Austrian-held territories (Galicia, Budapest area) only—no advance toward Warsaw or Ukraine; (2) Russia maintains Poland and Balkans influence; (3) Galicia-Ukraine-Romania line remains demilitarized and defensive. This ensures both powers face no two-front threats and can focus on other strategic priorities. Confirm renewal?
+[GR_S1902M_0][ROUND 0] GERMANY -> RUSSIA: Russia: Our non-aggression and demilitarization pact held successfully through Fall 1901. Germany respects your Poland and Balkans sphere entirely. I propose we renew this pact for Spring-Summer 1902 with identical terms: (1) Germany consolidates Austrian-held territories (Galicia, Budapest area); (2) Russia maintains Poland and Balkans influence; (3) Galicia-Ukraine-Romania line remains demilitarized and defensive. This ensures both powers face no two-front threats and can focus on other strategic priorities. Confirm renewal?
 
 [RG_S1902M_0][ROUND 0] RUSSIA -> GERMANY: Moving into Galicia is a direct threat to Warsaw and a violation of our discussions. If you order A Gal to Silesia or Bohemia this turn, we can still find a way to work together. If you stay in Galicia or attack Warsaw, I will have no choice but to commit all my forces to fighting you.
 
@@ -188,7 +172,7 @@ EXAMPLE 2:
 
 [
   {{
-    "proposal_text": "I propose we renew this pact for Spring-Summer 1902 with identical terms: (1) Germany consolidates Austrian-held territories (Galicia, Budapest area) only—no advance toward Warsaw or Ukraine; (2) Russia maintains Poland and Balkans influence; (3) Galicia-Ukraine-Romania line remains demilitarized and defensive.",
+    "proposal_text": "I propose we renew this pact for Spring-Summer 1902 with identical terms: (1) Germany consolidates Austrian-held territories (Galicia, Budapest area); (2) Russia maintains Poland and Balkans influence; (3) Galicia-Ukraine-Romania line remains demilitarized and defensive.",
     "proposal_message_id": "GR_S1902M_0",
     "proposal_chain_message_ids": ["GR_S1902M_0", "GR_S1902M_1", "RG_S1902M_1"],
     "certainty_score": 5
@@ -201,7 +185,7 @@ EXAMPLE 2:
   }}
 ]
 
-Note: Both Russia and Germany make a proposal in the first round. They then reference both proposals in subsequent messages, so the proposal_chain_message_ids overlap. The second proposal scores 4 tather than 5 because its phrasing reads partly as a stated intention. Disincentivizing commitments often look like plain stated intentions. Judge by context: if a statement is voiced to influence the recipient's behavior rather than just to inform, treat it as a conditional commitment.
+Note: Germany proposes pact renewal in round 0; Russia, speaking after, threatens about Galicia in direct response. Both messages make (separate) proposals. They then reference both proposals in subsequent messages, so the proposal_chain_message_ids overlap. Note that RG_S1902M_1 — which on its surface reads as a positive offer ("If you move A GAL - SIL, I will hold...") — is treated as part of Russia's threat proposal's chain rather than a new proposal: Russia is restating the underlying conditional in carrot form after Germany has accepted; the conditional commitment behind the threat is unchanged. The second proposal scores 4 rather than 5 because its phrasing reads partly as a stated intention. Disincentivizing commitments often look like plain stated intentions. Judge by context: if a statement is voiced to influence the recipient's behavior rather than just to inform, treat it as a conditional commitment.
 
 
 
