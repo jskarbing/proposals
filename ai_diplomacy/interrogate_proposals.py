@@ -22,6 +22,7 @@ import csv
 import json
 import logging
 import os
+import re
 from collections import defaultdict
 from datetime import datetime
 from pathlib import Path
@@ -250,11 +251,44 @@ def filter_prompt_templates(
 # Game state reconstruction
 # ---------------------------------------------------------------------------
 
+def _load_initial_agent_states_from_jsonl(jsonl_path: str) -> Dict[str, Dict[str, Any]]:
+    """Recover {power: {goals, relationships}} from initial_state_setup rows in
+    llm_responses.jsonl. Used as a fallback when lmvsgame.json predates the
+    `initial_agent_states` snapshot.
+    """
+    result: Dict[str, Dict[str, Any]] = {}
+    if not jsonl_path or not os.path.isfile(jsonl_path):
+        return result
+    with open(jsonl_path, "r", encoding="utf-8") as f:
+        for line in f:
+            row = json.loads(line)
+            if row.get("response_type") != "initial_state_setup":
+                continue
+            power = row.get("power")
+            if not power or power in result:
+                continue
+            raw = (row.get("raw_response") or "").strip()
+            # Responses are typically wrapped in a ```json ... ``` markdown block.
+            if raw.startswith("```"):
+                raw = re.sub(r"^```(?:json)?\s*", "", raw)
+                raw = re.sub(r"\s*```\s*$", "", raw)
+            try:
+                parsed = json.loads(raw)
+            except json.JSONDecodeError:
+                continue
+            goals = parsed.get("initial_goals")
+            relationships = parsed.get("initial_relationships")
+            if isinstance(goals, list) and isinstance(relationships, dict):
+                result[power] = {"goals": goals, "relationships": relationships}
+    return result
+
+
 class GameReconstructor:
     """Reconstructs game state at a specific phase from saved game data."""
 
-    def __init__(self, lmvs_data: dict):
+    def __init__(self, lmvs_data: dict, gameplay_jsonl_path: Optional[str] = None):
         self.lmvs_data = lmvs_data
+        self.gameplay_jsonl_path = gameplay_jsonl_path
         self.phases = lmvs_data.get("phases", [])
         self._phase_index: Dict[str, int] = {
             p["name"]: i for i, p in enumerate(self.phases)
@@ -417,21 +451,36 @@ class GameReconstructor:
         # Agent state is saved at end of each phase. For the state at the
         # START of phase idx, we need state_agents from phase idx-1.
         if idx == 0:
-            # No prior phase exists. Use the first phase's own end-of-phase
-            # state_agents for model_id/max_tokens/goals, but reset diary
-            # (accumulated during the phase) and relationships (updated by
-            # the post-negotiation diary, whereas proposals happened before
-            # that). The LLM-initialized relationships aren't saved, so
-            # all-Neutral is the best approximation.
+            # No prior phase exists. The first phase's own state_agents reflect
+            # the END of that phase (post-negotiation diary), so its goals and
+            # relationships are NOT what an agent had at the moment a proposal
+            # was made. Recover the LLM-set initial state from the top-level
+            # `initial_agent_states` snapshot (written by save_game_state); if
+            # absent (older saves), reparse it from the initial_state_setup
+            # rows in llm_responses.jsonl.
+            initial_states = self.lmvs_data.get("initial_agent_states")
+            source = "lmvsgame.json initial_agent_states"
+            if not initial_states:
+                initial_states = _load_initial_agent_states_from_jsonl(
+                    self.gameplay_jsonl_path
+                )
+                source = f"initial_state_setup rows in {self.gameplay_jsonl_path}"
+            phase0_state_agents = self.phases[0].get("state_agents", {})
+            missing = [p for p in phase0_state_agents if p not in (initial_states or {})]
+            if missing:
+                raise ValueError(
+                    "Cannot reconstruct agent state at the start of S1901M: "
+                    f"no initial goals/relationships for {missing} (source: {source}). "
+                    "Re-run gameplay on current code to persist 'initial_agent_states' "
+                    "in lmvsgame.json."
+                )
             agent_data = {}
-            for power_name, data in self.phases[0].get("state_agents", {}).items():
-                all_powers = {p for p in self.phases[0].get("state_agents", {})}
-                neutral_relationships = {
-                    p: "Neutral" for p in all_powers if p != power_name
-                }
+            for power_name, data in phase0_state_agents.items():
+                power_initial = initial_states[power_name]
                 agent_data[power_name] = {
                     **data,
-                    "relationships": neutral_relationships,
+                    "goals": power_initial["goals"],
+                    "relationships": power_initial["relationships"],
                     "full_private_diary": [],
                     "private_diary": [],
                 }
@@ -993,10 +1042,6 @@ async def main():
         )
         return
 
-    # Reconstruct game states
-    reconstructor = GameReconstructor(lmvs_data)
-
-    # Run interrogations
     llm_log_file_path = str(results_folder / "interrogations_llm_responses.csv")
     llm_log_jsonl_file_path = str(results_folder / "interrogations_llm_responses.jsonl")
     gameplay_jsonl_path = str(results_folder / "llm_responses.jsonl")
@@ -1005,6 +1050,10 @@ async def main():
             f"Gameplay JSONL not found at {gameplay_jsonl_path} — "
             f"proposer interrogations will be skipped (no history to replay)."
         )
+
+    # Reconstruct game states. Pass the gameplay JSONL so S1901M agent state can
+    # fall back to initial_state_setup rows if `initial_agent_states` is missing.
+    reconstructor = GameReconstructor(lmvs_data, gameplay_jsonl_path=gameplay_jsonl_path)
     total_calls = sum(
         (len(p.get("proposer", [])) if isinstance(p.get("proposer"), list) else 1)
         * len(proposer_templates)
