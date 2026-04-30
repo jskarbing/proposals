@@ -264,6 +264,8 @@ def _load_initial_agent_states_from_jsonl(jsonl_path: str) -> Dict[str, Dict[str
             row = json.loads(line)
             if row.get("response_type") != "initial_state_setup":
                 continue
+            if not str(row.get("success", "")).startswith("Success"):
+                continue
             power = row.get("power")
             if not power or power in result:
                 continue
