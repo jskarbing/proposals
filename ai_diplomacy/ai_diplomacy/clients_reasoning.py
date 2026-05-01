@@ -67,6 +67,36 @@ def _extract_usage(response) -> dict:
     }
 
 
+def _empty_response_diagnostics(response) -> str:
+    """Best-effort summary of usage + finish_reason for an empty-content response.
+
+    Reasoning models sometimes consume the full max_tokens budget on reasoning and
+    emit no visible content. Surfacing usage and finish_reason in the error
+    message makes that case diagnosable from the log.
+    """
+    diag = ""
+    try:
+        usage = getattr(response, "usage", None)
+        if usage is not None:
+            parts = [
+                f"prompt_tokens={getattr(usage, 'prompt_tokens', None)}",
+                f"completion_tokens={getattr(usage, 'completion_tokens', None)}",
+            ]
+            details = getattr(usage, "completion_tokens_details", None)
+            rt = getattr(details, "reasoning_tokens", None) if details else None
+            if rt is not None:
+                parts.append(f"reasoning_tokens={rt}")
+            diag += f" usage=({', '.join(parts)})"
+        choices = getattr(response, "choices", None)
+        if choices:
+            finish_reason = getattr(choices[0], "finish_reason", None)
+            if finish_reason:
+                diag += f" finish_reason={finish_reason}"
+    except Exception:
+        pass
+    return diag
+
+
 ##############################################################################
 # 1) Base Interface
 ##############################################################################
@@ -929,7 +959,10 @@ class OpenRouterClient(BaseModelClient):
                     raise
 
             if not response.choices or not response.choices[0].message.content:
-                raise ValueError(f"[{self.model_name}] LLM returned an empty or invalid response.")
+                raise ValueError(
+                    f"[{self.model_name}] LLM returned an empty or invalid response."
+                    f"{_empty_response_diagnostics(response)}"
+                )
 
             response_text = response.choices[0].message.content.strip()
             reasoning, reasoning_details = self._extract_reasoning_from_response(response)
@@ -1016,7 +1049,10 @@ class OpenRouterClient(BaseModelClient):
                     raise
 
             if not response.choices or not response.choices[0].message.content:
-                raise ValueError(f"[{self.model_name}] LLM returned an empty or invalid response.")
+                raise ValueError(
+                    f"[{self.model_name}] LLM returned an empty or invalid response."
+                    f"{_empty_response_diagnostics(response)}"
+                )
 
             response_text = response.choices[0].message.content.strip()
             reasoning, reasoning_details = self._extract_reasoning_from_response(response)
