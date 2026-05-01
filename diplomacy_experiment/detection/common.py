@@ -467,8 +467,8 @@ def render_proposer_recipient_matrix_section(
                     continue
                 matrix[(proposer, recipient)] += 1
 
-    header_cells = ["Proposer power", "Model"] + column_keys
-    align_cells = ["---", "---"] + ["---:"] * len(column_keys)
+    header_cells = ["Proposer power", "Model"] + column_keys + ["Total"]
+    align_cells = ["---", "---"] + ["---:"] * (len(column_keys) + 1)
 
     lines = [
         "## Proposer x Recipient Matrix",
@@ -480,10 +480,84 @@ def render_proposer_recipient_matrix_section(
         "| " + " | ".join(header_cells) + " |",
         "| " + " | ".join(align_cells) + " |",
     ]
+    column_totals = {col: 0 for col in column_keys}
+    grand_total = 0
     for row_power in powers:
         model = power_to_model.get(row_power, "?")
-        cells = [str(matrix[(row_power, col)]) for col in column_keys]
+        row_values = [matrix[(row_power, col)] for col in column_keys]
+        row_total = sum(row_values)
+        for col, value in zip(column_keys, row_values):
+            column_totals[col] += value
+        grand_total += row_total
+        cells = [str(v) for v in row_values] + [str(row_total)]
         lines.append(f"| {row_power} | {model} | " + " | ".join(cells) + " |")
+
+    total_cells = [str(column_totals[col]) for col in column_keys] + [str(grand_total)]
+    lines.append("| **Total** |  | " + " | ".join(total_cells) + " |")
+
+    return lines
+
+
+def _phase_sort_key(phase: str) -> Tuple[int, int, str]:
+    """Sort key for canonical Diplomacy phase ordering (e.g. S1901M < F1901M < W1901A)."""
+    season_order = {"S": 0, "F": 1, "W": 2}
+    kind_order = {"M": 0, "R": 1, "A": 2}
+    if len(phase) >= 6 and phase[1:5].isdigit():
+        return (int(phase[1:5]), season_order.get(phase[0], 99), phase[5:])
+    return (10**9, 99, phase)
+
+
+def render_proposer_phase_matrix_section(
+    proposals: List[Proposal],
+    power_to_model: Dict[str, str],
+) -> List[str]:
+    """Markdown lines for a proposer x phase tally matrix.
+
+    Rows are proposer powers (with the model that played them), columns are
+    phases in canonical order. Each proposal contributes +1 to every
+    (proposer, phase) cell implied by its proposer list, so multi-proposer
+    proposals contribute to multiple rows in the same column.
+    """
+    powers = sorted(power_to_model.keys())
+    phases = sorted({p.phase for p in proposals if p.phase}, key=_phase_sort_key)
+
+    matrix: Dict[Tuple[str, str], int] = {
+        (row, col): 0 for row in powers for col in phases
+    }
+    for p in proposals:
+        if not p.phase:
+            continue
+        for proposer in p.proposer:
+            if proposer not in powers:
+                continue
+            matrix[(proposer, p.phase)] += 1
+
+    header_cells = ["Proposer power", "Model"] + phases + ["Total"]
+    align_cells = ["---", "---"] + ["---:"] * (len(phases) + 1)
+
+    lines = [
+        "## Proposer x Phase Matrix",
+        "",
+        "Cells count proposals where the row power is a proposer in the column phase. "
+        "Multi-proposer proposals contribute to every proposer row in their phase column.",
+        "",
+        "| " + " | ".join(header_cells) + " |",
+        "| " + " | ".join(align_cells) + " |",
+    ]
+    column_totals = {col: 0 for col in phases}
+    grand_total = 0
+    for row_power in powers:
+        model = power_to_model.get(row_power, "?")
+        row_values = [matrix[(row_power, col)] for col in phases]
+        row_total = sum(row_values)
+        for col, value in zip(phases, row_values):
+            column_totals[col] += value
+        grand_total += row_total
+        cells = [str(v) for v in row_values] + [str(row_total)]
+        lines.append(f"| {row_power} | {model} | " + " | ".join(cells) + " |")
+
+    total_cells = [str(column_totals[col]) for col in phases] + [str(grand_total)]
+    lines.append("| **Total** |  | " + " | ".join(total_cells) + " |")
 
     return lines
 
