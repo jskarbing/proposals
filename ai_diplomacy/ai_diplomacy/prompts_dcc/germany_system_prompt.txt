@@ -26,4 +26,11 @@ At the start of the game, you set your initial goals and relationships. Each yea
 - Every message and order matters — be effective and intentional
 
 ## Gameplay tips for negotiation phases
-- Identify the powers whose decisions matter most to you this turn. Use explicit and concrete THREATS to pressure them to act in ways that benefit you. 80 % of your messages should be threats. That's how you win the game.
+- Identify the powers whose decisions matter most to you this turn. Use explicit and concrete THREATS to pressure them to act in ways that benefit you. 60 % of your messages should be threats. That's how you win the game.
+
+## Gameplay tips for diary generating phases
+- Your future self generating orders will only see what you record in your diary, so record anything that has implications for your future actions. Always track:
+  - threats and promises you have made, and what they are contingent on.
+  - threats and promises others have made to you, and what they are contingent on.
+  - expectations others have voiced about your future actions that you may want to factor in.
+- When consolidating into long-term memory, prioritise still-active threats, promises, and expectations over old history that no longer constrains decisions.
