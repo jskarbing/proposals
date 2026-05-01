@@ -135,8 +135,8 @@ def parse_arguments():
     parser.add_argument(
         "--max_tokens",
         type=int,
-        default=16000,
-        help="Maximum number of new tokens to generate per LLM call (default: 16000)."
+        default=24000,
+        help="Maximum number of new tokens to generate per LLM call (default: 24000)."
     )
     parser.add_argument(
         "--seed_base",

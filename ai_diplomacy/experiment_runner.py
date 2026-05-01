@@ -174,8 +174,8 @@ def _add_lm_game_flags(p: argparse.ArgumentParser) -> None:
     p.add_argument(
         "--max_tokens",
         type=int,
-        default=16000,
-        help="Maximum number of new tokens to generate per LLM call (default: 16000).",
+        default=24000,
+        help="Maximum number of new tokens to generate per LLM call (default: 24000).",
     )
     p.add_argument(
         "--max_tokens_per_model",
