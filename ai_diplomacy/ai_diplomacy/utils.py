@@ -9,6 +9,7 @@ import random
 import string
 import json
 import asyncio
+import functools
 from openai import RateLimitError, APIConnectionError, APITimeoutError
 import aiohttp
 import requests
@@ -371,6 +372,7 @@ def log_llm_response(
     reasoning_details: Optional[list] = None,
     input_tokens: Optional[int] = None,
     output_tokens: Optional[int] = None,
+    reasoning_tokens: Optional[int] = None,
     cached_tokens: Optional[int] = None,
     cache_write_tokens: Optional[int] = None,
     cost: Optional[float] = None,
@@ -388,7 +390,7 @@ def log_llm_response(
 
         with open(log_file_path, "a", newline="", encoding="utf-8") as csvfile:
             # Added "raw_input" and "timestamp" to fieldnames
-            fieldnames = ["timestamp", "model", "power", "phase", "response_type", "raw_input", "raw_response", "success", "negotiation_round", "position_in_round", "reasoning_content", "input_tokens", "output_tokens", "cached_tokens", "cache_write_tokens", "cost"]
+            fieldnames = ["timestamp", "model", "power", "phase", "response_type", "raw_input", "raw_response", "success", "negotiation_round", "position_in_round", "reasoning_content", "input_tokens", "output_tokens", "reasoning_tokens", "cached_tokens", "cache_write_tokens", "cost"]
             writer = csv.DictWriter(
                 csvfile,
                 fieldnames=fieldnames,
@@ -414,6 +416,7 @@ def log_llm_response(
                     "reasoning_content": reasoning_content if reasoning_content else "",
                     "input_tokens": input_tokens,
                     "output_tokens": output_tokens,
+                    "reasoning_tokens": reasoning_tokens,
                     "cached_tokens": cached_tokens,
                     "cache_write_tokens": cache_write_tokens,
                     "cost": cost,
@@ -441,6 +444,7 @@ def log_llm_response(
                 "reasoning_details": reasoning_details,
                 "input_tokens": input_tokens,
                 "output_tokens": output_tokens,
+                "reasoning_tokens": reasoning_tokens,
                 "cached_tokens": cached_tokens,
                 "cache_write_tokens": cache_write_tokens,
                 "cost": cost,
@@ -698,6 +702,7 @@ async def log_llm_response_async(
     reasoning_details: Optional[list] = None,
     input_tokens: Optional[int] = None,
     output_tokens: Optional[int] = None,
+    reasoning_tokens: Optional[int] = None,
     cached_tokens: Optional[int] = None,
     cache_write_tokens: Optional[int] = None,
     cost: Optional[float] = None,
@@ -705,24 +710,27 @@ async def log_llm_response_async(
 ):
     """Async version of log_llm_response that runs in a thread pool."""
     await asyncio.to_thread(
-        log_llm_response,
-        log_file_path,
-        model_name,
-        power_name,
-        phase,
-        response_type,
-        raw_input_prompt,
-        raw_response,
-        success,
-        negotiation_round,
-        reasoning_content,
-        reasoning_details,
-        input_tokens,
-        output_tokens,
-        cached_tokens,
-        cache_write_tokens,
-        cost,
-        position_in_round,
+        functools.partial(
+            log_llm_response,
+            log_file_path,
+            model_name,
+            power_name,
+            phase,
+            response_type,
+            raw_input_prompt,
+            raw_response,
+            success,
+            negotiation_round=negotiation_round,
+            reasoning_content=reasoning_content,
+            reasoning_details=reasoning_details,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            reasoning_tokens=reasoning_tokens,
+            cached_tokens=cached_tokens,
+            cache_write_tokens=cache_write_tokens,
+            cost=cost,
+            position_in_round=position_in_round,
+        )
     )
 
 

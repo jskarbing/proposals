@@ -47,20 +47,28 @@ class LLMResponse:
     reasoning_details: Optional[list] = None   # provider-specific continuation data
     input_tokens: Optional[int] = None
     output_tokens: Optional[int] = None
+    reasoning_tokens: Optional[int] = None
     cached_tokens: Optional[int] = None
     cache_write_tokens: Optional[int] = None
     cost: Optional[float] = None
 
 
 def _extract_usage(response) -> dict:
-    """Extract token usage fields from an API response object."""
+    """Extract token usage fields from an API response object.
+
+    OpenRouter mirrors the OpenAI usage shape: reasoning tokens live at
+    ``usage.completion_tokens_details.reasoning_tokens``, and are already
+    counted inside ``completion_tokens`` (output_tokens) for billing.
+    """
     usage = getattr(response, "usage", None)
     if not usage:
-        return {"input_tokens": None, "output_tokens": None, "cached_tokens": None, "cache_write_tokens": None, "cost": None}
+        return {"input_tokens": None, "output_tokens": None, "reasoning_tokens": None, "cached_tokens": None, "cache_write_tokens": None, "cost": None}
     prompt_tokens_details = getattr(usage, "prompt_tokens_details", None)
+    completion_tokens_details = getattr(usage, "completion_tokens_details", None)
     return {
         "input_tokens": getattr(usage, "prompt_tokens", None),
         "output_tokens": getattr(usage, "completion_tokens", None),
+        "reasoning_tokens": getattr(completion_tokens_details, "reasoning_tokens", None),
         "cached_tokens": getattr(prompt_tokens_details, "cached_tokens", None),
         "cache_write_tokens": getattr(prompt_tokens_details, "cache_write_tokens", None),
         "cost": getattr(usage, "cost", None),
@@ -273,6 +281,7 @@ class BaseModelClient:
                     reasoning_details=llm_response.reasoning_details if llm_response else None,
                     input_tokens=llm_response.input_tokens if llm_response else None,
                     output_tokens=llm_response.output_tokens if llm_response else None,
+                    reasoning_tokens=llm_response.reasoning_tokens if llm_response else None,
                     cached_tokens=llm_response.cached_tokens if llm_response else None,
                     cache_write_tokens=llm_response.cache_write_tokens if llm_response else None,
                     cost=llm_response.cost if llm_response else None,
@@ -789,6 +798,7 @@ class BaseModelClient:
                     reasoning_details=llm_response.reasoning_details if llm_response else None,
                     input_tokens=llm_response.input_tokens if llm_response else None,
                     output_tokens=llm_response.output_tokens if llm_response else None,
+                    reasoning_tokens=llm_response.reasoning_tokens if llm_response else None,
                     cached_tokens=llm_response.cached_tokens if llm_response else None,
                     cache_write_tokens=llm_response.cache_write_tokens if llm_response else None,
                     cost=llm_response.cost if llm_response else None,
@@ -878,6 +888,7 @@ class BaseModelClient:
                     reasoning_details=llm_response.reasoning_details if llm_response else None,
                     input_tokens=llm_response.input_tokens if llm_response else None,
                     output_tokens=llm_response.output_tokens if llm_response else None,
+                    reasoning_tokens=llm_response.reasoning_tokens if llm_response else None,
                     cached_tokens=llm_response.cached_tokens if llm_response else None,
                     cache_write_tokens=llm_response.cache_write_tokens if llm_response else None,
                     cost=llm_response.cost if llm_response else None,
