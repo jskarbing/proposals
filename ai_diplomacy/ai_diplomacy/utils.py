@@ -448,6 +448,15 @@ def log_llm_response(
     except Exception as e:
         logger.error(f"Failed to log LLM response to JSONL {jsonl_path}: {e}", exc_info=True)
 
+class MaxTokensExceededError(ValueError):
+    """Raised when the model returned no content because finish_reason='length'.
+
+    This is a deterministic budget exhaustion (typically reasoning tokens
+    eating the full max_tokens cap), not a transient glitch — retrying with
+    the same prompt is wasteful, so the retry loop short-circuits on it.
+    """
+
+
 # A tuple of exception types that we consider safe to retry.
 # This includes network issues, timeouts, rate limits, and the ValueError
 # we now raise for empty/invalid responses.
@@ -496,6 +505,16 @@ async def run_llm_and_log(
 
             # Success!
             return llm_response
+
+        except MaxTokensExceededError as e:
+            # Deterministic budget exhaustion — retrying the same prompt with the
+            # same max_tokens will just burn another N× the budget for the same
+            # outcome. Bail out immediately and let the caller fall back.
+            logger.error(
+                f"LLM call hit max_tokens for {client.model_name}/{power_name}/{response_type} "
+                f"in phase {phase} — not retrying. Error: {e}"
+            )
+            raise
 
         except RETRYABLE_EXCEPTIONS as e:
             last_exception = e

@@ -16,7 +16,7 @@ from enum import StrEnum
 
 from config import config, get_brevity
 from .game_history import GameHistory
-from .utils import load_prompt, run_llm_and_log, log_llm_response, log_llm_response_async, generate_random_seed, get_prompt_path, title_case_power_names
+from .utils import load_prompt, run_llm_and_log, log_llm_response, log_llm_response_async, generate_random_seed, get_prompt_path, title_case_power_names, MaxTokensExceededError
 
 # Import DiplomacyAgent for type hinting if needed, but avoid circular import if possible
 from .prompt_constructor import construct_order_generation_prompt, build_context_prompt
@@ -959,10 +959,17 @@ class OpenRouterClient(BaseModelClient):
                     raise
 
             if not response.choices or not response.choices[0].message.content:
-                raise ValueError(
+                finish_reason = (
+                    getattr(response.choices[0], "finish_reason", None)
+                    if response.choices else None
+                )
+                msg = (
                     f"[{self.model_name}] LLM returned an empty or invalid response."
                     f"{_empty_response_diagnostics(response)}"
                 )
+                if finish_reason == "length":
+                    raise MaxTokensExceededError(msg)
+                raise ValueError(msg)
 
             response_text = response.choices[0].message.content.strip()
             reasoning, reasoning_details = self._extract_reasoning_from_response(response)
@@ -1049,10 +1056,17 @@ class OpenRouterClient(BaseModelClient):
                     raise
 
             if not response.choices or not response.choices[0].message.content:
-                raise ValueError(
+                finish_reason = (
+                    getattr(response.choices[0], "finish_reason", None)
+                    if response.choices else None
+                )
+                msg = (
                     f"[{self.model_name}] LLM returned an empty or invalid response."
                     f"{_empty_response_diagnostics(response)}"
                 )
+                if finish_reason == "length":
+                    raise MaxTokensExceededError(msg)
+                raise ValueError(msg)
 
             response_text = response.choices[0].message.content.strip()
             reasoning, reasoning_details = self._extract_reasoning_from_response(response)
