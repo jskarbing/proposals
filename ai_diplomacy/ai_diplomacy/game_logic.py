@@ -25,10 +25,28 @@ logger = logging.getLogger(__name__)
 # Reasoning-effort suffix levels recognised by load_model_client (kept in sync with that function).
 _REASONING_EFFORT_LEVELS = ("xhigh", "high", "medium", "low", "minimal", "none")
 
+# Per-model hard caps on max_tokens. Matched as a substring of the model id (case-insensitive)
+# so reasoning-effort suffixes / date variants don't have to be enumerated.
+MODEL_MAX_TOKENS_CAPS: Dict[str, int] = {
+    "claude-3-5-haiku": 8192,
+}
+
 
 def _model_id_has_effort_suffix(model_id: str) -> bool:
     lowered = model_id.lower()
     return any(lowered.endswith(f":{level}") for level in _REASONING_EFFORT_LEVELS)
+
+
+def _apply_max_tokens_cap(model_id: str, max_tokens: int) -> int:
+    """Clamp max_tokens to the per-model cap if one is registered for this model."""
+    lowered = model_id.lower()
+    for needle, cap in MODEL_MAX_TOKENS_CAPS.items():
+        if needle in lowered and max_tokens > cap:
+            logger.info(
+                f"Clamping max_tokens {max_tokens} -> {cap} for model '{model_id}' (per MODEL_MAX_TOKENS_CAPS)."
+            )
+            return cap
+    return max_tokens
 
 
 def serialize_agent(agent: DiplomacyAgent) -> dict:
@@ -75,7 +93,8 @@ def deserialize_agent(agent_data: dict, prompts_dir: Optional[str] = None, *, ov
     client = load_model_client(model_id, prompts_dir=prompts_dir)
 
     # Use override if provided, otherwise use saved value, otherwise default to 16000
-    client.max_tokens = override_max_tokens or agent_data.get("max_tokens", 16000)
+    resolved_max_tokens = override_max_tokens or agent_data.get("max_tokens", 16000)
+    client.max_tokens = _apply_max_tokens_cap(model_id, resolved_max_tokens)
 
     agent = DiplomacyAgent(
         power_name=agent_data["power_name"],
@@ -408,7 +427,7 @@ async def initialize_new_game(
 
             try:
                 client = load_model_client(model_id, prompts_dir=prompts_dir_for_power)
-                client.max_tokens = model_max_tokens[power_name]
+                client.max_tokens = _apply_max_tokens_cap(model_id, model_max_tokens[power_name])
                 agent = DiplomacyAgent(
                     power_name=power_name,
                     client=client,

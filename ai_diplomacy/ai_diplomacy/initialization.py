@@ -214,6 +214,7 @@ async def initialize_agent_state_ext(
                 reasoning_details=llm_response.reasoning_details if llm_response else None,
                 input_tokens=llm_response.input_tokens if llm_response else None,
                 output_tokens=llm_response.output_tokens if llm_response else None,
+                reasoning_tokens=llm_response.reasoning_tokens if llm_response else None,
                 cached_tokens=llm_response.cached_tokens if llm_response else None,
                 cache_write_tokens=llm_response.cache_write_tokens if llm_response else None,
                 cost=llm_response.cost if llm_response else None,

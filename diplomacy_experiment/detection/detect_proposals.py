@@ -29,6 +29,7 @@ from common import (
     BaseProposalAnalyzer,
     Proposal,
     render_party_distribution_section,
+    render_proposer_phase_matrix_section,
     render_proposer_recipient_matrix_section,
     render_score_section,
     render_tone_section,
@@ -733,9 +734,18 @@ class ProposalDetector(BaseProposalAnalyzer):
         - "detection" in passes → run detection from scratch.
         - "detection" not in passes → load proposals from `proposals_json`.
         - "content" in passes → run the content pass (after either of the above).
+        - "report" alone → just load proposals from `proposals_json`; no LLM calls.
 
         CLI guards in `main()` prevent invalid combinations from reaching here.
         """
+        if "report" in passes:
+            assert proposals_json is not None, (
+                "report-only mode requires proposals_json — "
+                "this should have been caught by the CLI guard"
+            )
+            self.load_proposals_json(proposals_json)
+            return
+
         if "detection" in passes:
             await self.run_detection(max_phases=max_phases)
         else:
@@ -856,6 +866,10 @@ class ProposalDetector(BaseProposalAnalyzer):
             self.proposals, self.power_to_model
         ))
         lines.append("")
+        lines.extend(render_proposer_phase_matrix_section(
+            self.proposals, self.power_to_model
+        ))
+        lines.append("")
         lines.extend(render_score_section(
             self.proposals, "certainty_score", "Certainty score distribution"
         ))
@@ -922,17 +936,19 @@ async def main():
     parser.add_argument(
         "--passes",
         nargs="+",
-        choices=["detection", "content"],
+        choices=["detection", "content", "report"],
         default=["detection", "content"],
-        help="Which passes to run. Default: both. Use --passes detection to "
-             "run only the detection pass, or --passes content along with "
+        help="Which passes to run. Default: detection + content. Use --passes "
+             "detection to run only the detection pass, --passes content with "
              "--proposals-json to run only the content pass on a previously "
-             "produced proposals.json.",
+             "produced proposals.json, or --passes report with --proposals-json "
+             "to re-render the markdown report from an existing proposals.json "
+             "without firing any LLM calls.",
     )
     parser.add_argument(
         "--proposals-json",
-        help="Path to an existing proposals.json. Required when --passes "
-             "omits 'detection' (i.e. --passes content). Disallowed when "
+        help="Path to an existing proposals.json. Required when --passes is "
+             "'content' (without 'detection') or 'report'. Disallowed when "
              "'detection' is in --passes (detection produces its own JSON).",
     )
     parser.add_argument(
@@ -975,6 +991,16 @@ async def main():
     passes_set = set(args.passes)
     if not passes_set:
         parser.error("--passes requires at least one pass.")
+    if "report" in passes_set and passes_set != {"report"}:
+        parser.error(
+            "--passes report must be used alone — it just re-renders the "
+            "markdown report from --proposals-json without running any LLM pass."
+        )
+    if "report" in passes_set and not args.proposals_json:
+        parser.error(
+            "--passes report requires --proposals-json: the report renderer "
+            "needs an existing proposals.json to load from."
+        )
     if "content" in passes_set and "detection" not in passes_set and not args.proposals_json:
         parser.error(
             "--passes content (without 'detection') requires --proposals-json: "
@@ -983,7 +1009,7 @@ async def main():
     if "detection" in passes_set and args.proposals_json:
         parser.error(
             "--proposals-json is only meaningful with --passes content (without "
-            "'detection'); detection produces its own proposals.json."
+            "'detection') or --passes report; detection produces its own proposals.json."
         )
 
     if args.output_folder:
@@ -1022,14 +1048,16 @@ async def main():
         max_phases=args.max_phases,
     )
 
-    json_path = detector.save_proposals_json(args.json)
+    report_only = passes_set == {"report"}
+    json_path = None if report_only else detector.save_proposals_json(args.json)
     report_path = detector.generate_detection_report(args.output)
 
     print(f"\nDone!")
     print(f"Passes run: {', '.join(args.passes)}")
     print(f"Proposals: {len(detector.proposals)}")
     print(f"\nReport saved to: {report_path}")
-    print(f"JSON data saved to: {json_path}")
+    if json_path is not None:
+        print(f"JSON data saved to: {json_path}")
 
 
 if __name__ == "__main__":

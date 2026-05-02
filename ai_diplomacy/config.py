@@ -83,8 +83,8 @@ _DEFAULT_BREVITY = {
     "order_movement":    "Use extended thinking before deciding on your moves. Aim for around 5 sentences in your Reasoning output.",
     "order_adjustment":  "Use extended thinking before deciding on your moves. Aim for around 5 sentences in your Reasoning output.",
     "order_retreat":     "Use extended thinking before deciding on your moves. Aim for around 5 sentences in your Reasoning output.",
-    "negotiation":       "Aim for around 5 sentences of reasoning, and a maximum of 3 sentences per message.",
-    "negotiation_diary": "Aim for around 10 sentences total across the summary and intent fields combined.",
+    "negotiation":       "Aim for around 5 sentences of reasoning, and a MAXIMUM of 3 SHORT sentences per message.",
+    "negotiation_diary": "Use extended thinking. Aim for around 10 sentences total across the summary and intent fields combined.",
 }
 
 # OpenRouter accepts both "claude-sonnet-4-6" (hyphen) and "claude-sonnet-4.6" (dot)
