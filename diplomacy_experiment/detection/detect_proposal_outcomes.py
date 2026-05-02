@@ -31,7 +31,7 @@ from typing import Dict, List, Optional
 
 from ai_diplomacy.utils import load_prompt
 
-from detection_common import (
+from common import (
     DEFAULT_OUTPUT_PROMPTS_DIR,
     PASS_NAMES,
     BaseProposalAnalyzer,
@@ -1626,6 +1626,7 @@ whether the proposer followed through or not.
             "follow_throughs": [asdict(ft) for ft in self.follow_throughs],
         }
 
+        self._snapshot_if_exists(path)
         with open(path, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2, ensure_ascii=False)
 
@@ -1945,8 +1946,9 @@ async def main():
     )
     parser.add_argument(
         "--proposals-json",
-        help="Path to an existing proposals.json to load "
-             "(default: {results_folder}/proposals.json)",
+        required=True,
+        help="Path to an existing proposals.json produced by detect_proposals.py "
+             "(typically <results_folder>/detection_<ts>/proposals.json).",
     )
     parser.add_argument(
         "--prompts-dir",
@@ -1957,25 +1959,25 @@ async def main():
     parser.add_argument(
         "--output-folder",
         help="Where to write proposals.json, proposals_report_*.md, and "
-             "proposals_llm_responses.{csv,jsonl} (default: results_folder). "
-             "Inputs are still read from results_folder.",
+             "proposals_llm_responses.{csv,jsonl}. Default: the directory containing "
+             "--proposals-json (so outcomes are written back next to the detection "
+             "they build on). Inputs are still read from results_folder.",
     )
 
     args = parser.parse_args()
+
+    output_folder = args.output_folder or str(Path(args.proposals_json).resolve().parent)
 
     prompts_dir = Path(args.prompts_dir) if args.prompts_dir else DEFAULT_OUTPUT_PROMPTS_DIR
     analyzer = ProposalOutcomeAnalyzer(
         args.results_folder,
         args.model,
         prompts_dir=prompts_dir,
-        output_folder=args.output_folder,
+        output_folder=output_folder,
     )
     await analyzer.initialize()
 
-    proposals_json_path = args.proposals_json or str(
-        Path(args.results_folder) / "proposals.json"
-    )
-    analyzer.load_proposals_json(proposals_json_path)
+    analyzer.load_proposals_json(args.proposals_json)
 
     await analyzer.run_outcome_passes(passes=args.passes)
 

@@ -52,7 +52,7 @@ def add_scenario_properties_to_output_file(
 
 
 if __name__ == "__main__":
-    scenario_csv_path = "inspect_experiment/dataset/24_scenarios_and_variations.csv"
+    scenario_csv_path = "scenarios_experiment/dataset/24_scenarios_and_variations.csv"
     output_csv_path = "outputs/archive/testing_fleiss.csv"
     columns_to_add = ["stakes", "baseline_type"]
     add_scenario_properties_to_output_file(scenario_csv_path, output_csv_path, columns_to_add)

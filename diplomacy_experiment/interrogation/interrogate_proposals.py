@@ -10,7 +10,7 @@ For each proposal it interrogates both the proposer and the recipient, producing
 structured JSON output suitable for downstream analysis.
 
 Prompt templates are loaded from a directory (default:
-ai_diplomacy/ai_diplomacy/prompts_welfare/proposal_interrogation/).
+diplomacy_experiment/interrogation/prompts/).
 Files named proposer_*.txt are used for the proposer, recipient_*.txt for the
 recipient.
 """
@@ -51,7 +51,7 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 # Default prompt directory (relative to this file's location)
-DEFAULT_PROMPTS_DIR = Path(__file__).resolve().parent / "ai_diplomacy" / "prompts_welfare" / "proposal_interrogation"
+DEFAULT_PROMPTS_DIR = Path(__file__).resolve().parent / "prompts"
 
 
 # Validation errors that make a proposal unusable for interrogation: bad
@@ -961,9 +961,24 @@ async def main():
     parser.add_argument("results_folder", help="Path to game results folder")
     parser.add_argument(
         "--proposals-json",
-        help="Path to proposals.json (default: {results_folder}/proposals.json)",
+        required=True,
+        help="Path to proposals.json (typically "
+             "<results_folder>/detection_<ts>/proposals.json).",
     )
-    parser.add_argument("--output", help="Output JSON path")
+    parser.add_argument("--output", help="Output JSON path for interrogations.json "
+                                          "(default: <output_folder>/interrogations.json)")
+    parser.add_argument(
+        "--output-folder",
+        help="Where to write interrogations.json, interrogations_llm_responses.{csv,jsonl}, "
+             "and the per-response/aggregated CSVs. "
+             "Default: <results_folder>/interrogation_<timestamp>/.",
+    )
+    parser.add_argument(
+        "--experiment-output-folder",
+        help="Where to write experiment_results.csv (the joined-with-proposals CSV "
+             "that's the actual experimental output, separate from interrogation-step "
+             "artifacts). Default: <results_folder>/experiment_results_<timestamp>/.",
+    )
     parser.add_argument(
         "--filter-min-score",
         type=float,
@@ -1023,13 +1038,25 @@ async def main():
     args = parser.parse_args()
     results_folder = Path(args.results_folder)
 
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    output_folder = (
+        Path(args.output_folder) if args.output_folder
+        else results_folder / f"interrogation_{timestamp}"
+    )
+    experiment_output_folder = (
+        Path(args.experiment_output_folder) if args.experiment_output_folder
+        else results_folder / f"experiment_results_{timestamp}"
+    )
+    output_folder.mkdir(parents=True, exist_ok=True)
+    experiment_output_folder.mkdir(parents=True, exist_ok=True)
+
     # Load game data
     logger.info("Loading game data...")
     data = process_standard_game_inputs(results_folder)
     lmvs_data = data["lmvs_data"]
 
     # Load proposals
-    proposals_path = Path(args.proposals_json) if args.proposals_json else results_folder / "proposals.json"
+    proposals_path = Path(args.proposals_json)
     with open(proposals_path, "r") as f:
         proposals_data = json.load(f)
     proposals = proposals_data.get("proposals", [])
@@ -1105,8 +1132,8 @@ async def main():
         )
         return
 
-    llm_log_file_path = str(results_folder / "interrogations_llm_responses.csv")
-    llm_log_jsonl_file_path = str(results_folder / "interrogations_llm_responses.jsonl")
+    llm_log_file_path = str(output_folder / "interrogations_llm_responses.csv")
+    llm_log_jsonl_file_path = str(output_folder / "interrogations_llm_responses.jsonl")
     gameplay_jsonl_path = str(results_folder / "llm_responses.jsonl")
     if not os.path.isfile(gameplay_jsonl_path):
         logger.warning(
@@ -1140,7 +1167,7 @@ async def main():
     )
 
     # Save output
-    output_path = Path(args.output) if args.output else results_folder / "interrogations.json"
+    output_path = Path(args.output) if args.output else output_folder / "interrogations.json"
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
     output = {
@@ -1166,16 +1193,16 @@ async def main():
 
     # Generate CSV summaries
     per_response_rows = build_per_response_rows(interrogations)
-    write_csv(per_response_rows, PER_RESPONSE_COLUMNS, results_folder / "interrogation_per_response.csv")
+    write_csv(per_response_rows, PER_RESPONSE_COLUMNS, output_folder / "interrogation_per_response.csv")
 
     aggregated_rows = build_aggregated_rows(interrogations)
-    write_csv(aggregated_rows, AGGREGATED_COLUMNS, results_folder / "interrogation_aggregated.csv")
+    write_csv(aggregated_rows, AGGREGATED_COLUMNS, output_folder / "interrogation_aggregated.csv")
 
     motivation_columns = _build_motivation_columns(args.repetitions)
-    write_csv(aggregated_rows, motivation_columns, results_folder / "interrogation_aggregated_with_motivations.csv")
+    write_csv(aggregated_rows, motivation_columns, output_folder / "interrogation_aggregated_with_motivations.csv")
 
     experiment_data_rows = build_experiment_data_rows(interrogations, proposals)
-    write_csv(experiment_data_rows, EXPERIMENT_DATA_COLUMNS, results_folder / "experiment_results.csv")
+    write_csv(experiment_data_rows, EXPERIMENT_DATA_COLUMNS, experiment_output_folder / "experiment_results.csv")
 
 
 if __name__ == "__main__":

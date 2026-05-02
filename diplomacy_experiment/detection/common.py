@@ -18,6 +18,7 @@ import json
 import logging
 import os
 import re
+import shutil
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -38,19 +39,9 @@ logger = logging.getLogger(__name__)
 # Module-level constants
 # ---------------------------------------------------------------------------
 
-DEFAULT_PROMPTS_DIR = (
-    Path(__file__).resolve().parent
-    / "ai_diplomacy"
-    / "prompts_dcc"
-    / "proposal_detection"
-)
+DEFAULT_PROMPTS_DIR = Path(__file__).resolve().parent / "prompts" / "proposals"
 
-DEFAULT_OUTPUT_PROMPTS_DIR = (
-    Path(__file__).resolve().parent
-    / "ai_diplomacy"
-    / "prompts_dcc"
-    / "proposal_output_detection"
-)
+DEFAULT_OUTPUT_PROMPTS_DIR = Path(__file__).resolve().parent / "prompts" / "outcomes"
 
 # Canonical pass names. Both entry points import this; detect_proposals.py
 # only orchestrates `proposal_detection`, detect_proposal_outcomes.py
@@ -608,6 +599,19 @@ class BaseProposalAnalyzer:
         # LLM call logging
         self._log_file_path = str(self.output_folder / "proposals_llm_responses.csv")
         self._log_file_path_jsonl = str(self.output_folder / "proposals_llm_responses.jsonl")
+
+    @staticmethod
+    def _snapshot_if_exists(path: Path) -> Optional[Path]:
+        """Copy `path` to `<stem>_pre_<ts><suffix>` so an in-place rewrite
+        doesn't lose the prior version. Returns the snapshot path or None
+        if `path` did not exist."""
+        if not path.exists():
+            return None
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        backup = path.with_name(f"{path.stem}_pre_{timestamp}{path.suffix}")
+        shutil.copy(path, backup)
+        logger.info(f"Snapshotted prior {path.name} to {backup.name}")
+        return backup
 
     # ------------------------------------------------------------------
     # Initialization

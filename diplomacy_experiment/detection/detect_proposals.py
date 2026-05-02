@@ -24,7 +24,7 @@ from typing import List, Optional, Tuple
 
 from ai_diplomacy.utils import load_prompt
 
-from detection_common import (
+from common import (
     DEFAULT_PROMPTS_DIR,
     BaseProposalAnalyzer,
     Proposal,
@@ -812,6 +812,7 @@ class ProposalDetector(BaseProposalAnalyzer):
             "follow_throughs": [],
         }
 
+        self._snapshot_if_exists(path)
         with open(path, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2, ensure_ascii=False)
 
@@ -937,7 +938,10 @@ async def main():
     parser.add_argument(
         "--output-folder",
         help="Where to write proposals.json, proposals_detection_report_*.md, and "
-             "proposals_llm_responses.{csv,jsonl} (default: results_folder). "
+             "proposals_llm_responses.{csv,jsonl}. "
+             "Default for initial detection: <results_folder>/detection_<timestamp>/. "
+             "Default for content-only pass: the directory containing --proposals-json "
+             "(so the content pass writes back next to the detection it builds on). "
              "Inputs are still read from results_folder.",
     )
     parser.add_argument(
@@ -982,6 +986,14 @@ async def main():
             "'detection'); detection produces its own proposals.json."
         )
 
+    if args.output_folder:
+        output_folder = args.output_folder
+    elif args.proposals_json:
+        output_folder = str(Path(args.proposals_json).resolve().parent)
+    else:
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        output_folder = str(Path(args.results_folder) / f"detection_{timestamp}")
+
     prompts_dir = Path(args.prompts_dir) if args.prompts_dir else DEFAULT_PROMPTS_DIR
     proposal_detection_prompt_path = (
         Path(args.proposal_detection_prompt)
@@ -999,7 +1011,7 @@ async def main():
         prompts_dir=prompts_dir,
         proposal_detection_prompt_path=proposal_detection_prompt_path,
         proposal_content_prompt_path=proposal_content_prompt_path,
-        output_folder=args.output_folder,
+        output_folder=output_folder,
         group_messages_by_pair=args.group_messages_by_pair,
         include_global_messages=args.include_global_messages,
     )

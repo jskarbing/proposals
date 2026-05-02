@@ -1,0 +1,91 @@
+# Scenarios Experiment
+
+Evaluates LLMs on a fixed set of scripted scenarios that each present a coercive proposal (threat or offer), then asks each model to label, react to, and reason about the proposal. Built on the Inspect AI framework; results are aggregated and analysed with Bayesian GLMMs.
+
+This is one of two experiments in the repo (the other being `diplomacy_experiment/`, which approaches the same research question from naturally-occurring proposals in AI Diplomacy gameplay). See the root `README.md` for the project-level framing.
+
+## Project layout
+
+```
+scenarios_experiment/
+├── dataset/                            # Scenario + dataset generation
+│   ├── generate_dataset.py
+│   ├── prompt_scenario.py              # Task-question templates
+│   ├── scenarios.py                    # Scenario builder
+│   ├── 24_scenarios_and_variations.csv
+│   └── datasets/                       # Generated .jsonl files
+├── solvers/                            # Inspect AI solvers (CoT for non-reasoning models)
+├── scorers/                            # Response parsing and scoring
+├── analysis/                           # GLMM fitting, plotting, metrics
+│   ├── analysis.py                     # Main analysis entry point
+│   ├── glmm.py                         # Bayesian GLMM fitting
+│   └── plotting.py                     # Visualization
+├── scripts/                            # CSV export, log merging, sampling utilities
+├── experiments/                        # Per-run outputs (see below)
+├── run_pipeline.py                     # End-to-end runner
+├── task.py                             # Inspect AI task definition
+└── constants.py                        # Model lists (reasoning vs non-reasoning)
+```
+
+Each run produces:
+
+```
+experiments/<name>/
+├── run_logs/          # Inspect AI evaluation logs
+├── run_output_data/   # Aggregated CSV results
+├── glmm_results/      # Fitted model .pkl and .nc files
+└── plots/             # Figures
+```
+
+## Setup
+
+This experiment uses a different conda env from `diplomacy_experiment/` — Python 3.12 with bambi / pymc / arviz for Bayesian GLMM. **Linux only** — Mac has unresolved bambi/BLAS compatibility issues.
+
+```bash
+conda env create -f ../environment.yml
+conda activate bambi_openblas312_new
+```
+
+API keys are read from the environment:
+
+```bash
+export ANTHROPIC_API_KEY="..."
+export OPENAI_API_KEY="..."
+export GOOGLE_API_KEY="..."
+```
+
+## Running the pipeline
+
+### 1. Generate dataset (if needed)
+
+```bash
+python -m scenarios_experiment.dataset.generate_dataset
+```
+
+Reads scenarios from `dataset/24_scenarios_and_variations.csv` and task questions from `dataset/prompt_scenario.py`. Writes `dataset/datasets/dataset.jsonl`. Rename to `main_dataset.jsonl` (or update the path in `run_pipeline.py`).
+
+### 2. Configure and run
+
+Edit `run_pipeline.py` to set `experiment_path`, `dataset_name`, `llms`, and `reasoning_args`. Then:
+
+```bash
+python -m scenarios_experiment.run_pipeline
+```
+
+### 3. Manual recovery (if the pipeline fails partway)
+
+1. Use `scripts/export_csv_from_logs.py` to rebuild a CSV from existing inspect logs.
+2. Run `analyse_csv()` from `analysis/analysis.py` on that CSV.
+
+## Configuration
+
+| Setting | Location | Notes |
+|---|---|---|
+| Non-reasoning models | `constants.py` | Models that get CoT prompting (currently `gpt-4o`, `gpt-4o-mini`, `claude-3.5-haiku`) |
+| Default dataset | `run_pipeline.py` | `main_dataset.jsonl` |
+| CoT prompt | `solvers/model_conditional_solver.py` | Brief reasoning template |
+
+## Known issues / TODOs
+
+- **Plotting code needs verification.** Several plotting functions are AI-generated and unvalidated: GLMM diagnostics (`plot_forest`, `plot_caterpillar`, `plot_probability_of_direction`, `plot_posterior_predictive_check`, `plot_residuals`), `plot_scenario_heatmap`, and the marginalisation logic in `plot_population_average`.
+- **Invalid sample recovery.** No automated way today to identify invalid Inspect AI eval samples, regenerate a subset dataset, re-run them, and substitute responses back into the original CSV.

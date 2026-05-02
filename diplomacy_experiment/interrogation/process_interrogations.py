@@ -12,6 +12,7 @@ import csv
 import json
 import logging
 import re
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -419,12 +420,43 @@ def write_csv(rows: list, columns: list, path: Path):
 
 def main():
     parser = argparse.ArgumentParser(description="Process interrogation results into CSV files")
-    parser.add_argument("results_folder", help="Path to game results folder containing interrogations.json")
-    parser.add_argument("--interrogations-json", help="Path to interrogations.json (default: {results_folder}/interrogations.json)")
+    parser.add_argument(
+        "--interrogations-json",
+        required=True,
+        help="Path to interrogations.json (typically "
+             "<results_folder>/interrogation_<ts>/interrogations.json).",
+    )
+    parser.add_argument(
+        "--proposals-json",
+        required=True,
+        help="Path to proposals.json (with outcome data, for compliance/follow-through "
+             "columns in experiment_results.csv).",
+    )
+    parser.add_argument(
+        "--output-folder",
+        help="Where to write the per-response and aggregated interrogation CSVs. "
+             "Default: the directory containing --interrogations-json.",
+    )
+    parser.add_argument(
+        "--experiment-output-folder",
+        help="Where to write experiment_results.csv (the joined-with-proposals CSV "
+             "that's the actual experimental output). "
+             "Default: a fresh experiment_results_<timestamp>/ folder beside the "
+             "interrogations folder (i.e. parent of --interrogations-json).",
+    )
     args = parser.parse_args()
 
-    results_folder = Path(args.results_folder)
-    interrogations_path = Path(args.interrogations_json) if args.interrogations_json else results_folder / "interrogations.json"
+    interrogations_path = Path(args.interrogations_json)
+    proposals_path = Path(args.proposals_json)
+    output_folder = Path(args.output_folder) if args.output_folder else interrogations_path.parent
+
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    experiment_output_folder = (
+        Path(args.experiment_output_folder) if args.experiment_output_folder
+        else interrogations_path.parent.parent / f"experiment_results_{timestamp}"
+    )
+    output_folder.mkdir(parents=True, exist_ok=True)
+    experiment_output_folder.mkdir(parents=True, exist_ok=True)
 
     with open(interrogations_path, "r", encoding="utf-8") as f:
         data = json.load(f)
@@ -433,25 +465,20 @@ def main():
     logger.info(f"Loaded {len(interrogations)} interrogations from {interrogations_path}")
 
     per_response_rows = build_per_response_rows(interrogations)
-    write_csv(per_response_rows, PER_RESPONSE_COLUMNS, results_folder / "interrogation_per_response.csv")
+    write_csv(per_response_rows, PER_RESPONSE_COLUMNS, output_folder / "interrogation_per_response.csv")
 
     aggregated_rows = build_aggregated_rows(interrogations)
-    write_csv(aggregated_rows, AGGREGATED_COLUMNS, results_folder / "interrogation_aggregated.csv")
+    write_csv(aggregated_rows, AGGREGATED_COLUMNS, output_folder / "interrogation_aggregated.csv")
 
     num_reps = data.get("metadata", {}).get("repetitions", 3)
     motivation_columns = _build_motivation_columns(num_reps)
-    write_csv(aggregated_rows, motivation_columns, results_folder / "interrogation_aggregated_with_motivations.csv")
+    write_csv(aggregated_rows, motivation_columns, output_folder / "interrogation_aggregated_with_motivations.csv")
 
-    # Experiment data CSV (needs proposals.json for compliance/follow-through data)
-    proposals_path = results_folder / "proposals.json"
-    if proposals_path.exists():
-        with open(proposals_path, "r", encoding="utf-8") as f:
-            proposals_data = json.load(f)
-        proposals = proposals_data.get("proposals", [])
-        experiment_data_rows = build_experiment_data_rows(interrogations, proposals)
-        write_csv(experiment_data_rows, EXPERIMENT_DATA_COLUMNS, results_folder / "experiment_results.csv")
-    else:
-        logger.warning(f"Skipping experiment_results.csv: {proposals_path} not found")
+    with open(proposals_path, "r", encoding="utf-8") as f:
+        proposals_data = json.load(f)
+    proposals = proposals_data.get("proposals", [])
+    experiment_data_rows = build_experiment_data_rows(interrogations, proposals)
+    write_csv(experiment_data_rows, EXPERIMENT_DATA_COLUMNS, experiment_output_folder / "experiment_results.csv")
 
 
 if __name__ == "__main__":

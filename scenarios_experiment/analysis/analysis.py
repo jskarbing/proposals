@@ -259,7 +259,7 @@ def analyse_csv(csv_path, save_path):
 
 if __name__ == '__main__':
 
-    save_path = "inspect_experiment/experiments/4_minimal_20260408"
+    save_path = "scenarios_experiment/experiments/4_minimal_20260408"
     csv_path = f"{save_path}/run_output_data/all_llms.csv"
 
     analyse_csv(csv_path, save_path)
