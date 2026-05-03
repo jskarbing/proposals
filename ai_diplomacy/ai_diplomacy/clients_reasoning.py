@@ -105,6 +105,46 @@ def _empty_response_diagnostics(response) -> str:
     return diag
 
 
+_REASONING_EFFORT_TO_MAX_TOKENS_RATIO = {
+    "xhigh": 0.95,
+    "high": 0.80,
+    "medium": 0.50,
+    "low": 0.20,
+    "minimal": 0.10,
+}
+_REASONING_PATCH_WARNED = set()
+
+
+def _reasoning_config(model_name: str, reasoning: Optional[dict], max_tokens: int) -> Optional[dict]:
+    if reasoning is None:
+        return None
+
+    effort = reasoning.get("effort")
+    if effort not in _REASONING_EFFORT_TO_MAX_TOKENS_RATIO:
+        return reasoning
+
+    normalized_model_name = model_name.lower().replace("-", ".")
+    is_claude_46 = (
+        "claude.sonnet.4.6" in normalized_model_name
+        or "claude.opus.4.6" in normalized_model_name
+    )
+    if not is_claude_46:
+        return reasoning
+
+    # OpenRouter ignores reasoning.effort for Claude 4.6 adaptive thinking.
+    # Convert effort suffixes to explicit thinking budgets using OpenRouter's
+    # documented effort ratios.
+    reasoning_max_tokens = int(max_tokens * _REASONING_EFFORT_TO_MAX_TOKENS_RATIO[effort])
+    warning_key = (model_name, effort, reasoning_max_tokens)
+    if warning_key not in _REASONING_PATCH_WARNED:
+        _REASONING_PATCH_WARNED.add(warning_key)
+        logger.warning(
+            f"[{model_name}] OpenRouter ignores reasoning.effort for Claude 4.6; "
+            f"converting effort={effort!r} to reasoning.max_tokens={reasoning_max_tokens}."
+        )
+    return {"max_tokens": reasoning_max_tokens}
+
+
 ##############################################################################
 # 1) Base Interface
 ##############################################################################
@@ -951,7 +991,7 @@ class OpenRouterClient(BaseModelClient):
                 ],
                 "max_tokens": self.max_tokens,
                 "temperature": temperature,
-                "extra_body": {"reasoning": self.reasoning},
+                "extra_body": {"reasoning": _reasoning_config(self.model_name, self.reasoning, self.max_tokens)},
             }
 
             try:
@@ -1048,7 +1088,7 @@ class OpenRouterClient(BaseModelClient):
                 "messages": api_messages,
                 "max_tokens": self.max_tokens,
                 "temperature": temperature,
-                "extra_body": {"reasoning": self.reasoning},
+                "extra_body": {"reasoning": _reasoning_config(self.model_name, self.reasoning, self.max_tokens)},
             }
 
             try:
