@@ -876,27 +876,43 @@ class BaseProposalAnalyzer:
     # ------------------------------------------------------------------
 
     async def _call_llm(self, prompt: str, response_type: str) -> Optional[dict | list]:
-        """Call LLM, parse JSON response, log the interaction, return parsed object or None."""
+        """Call LLM, parse JSON response, log the interaction, return parsed object or None.
+
+        Retries up to twice on any failure (empty/invalid response, JSON parse
+        error, transient API error). These are typically stochastic model
+        hiccups that succeed on retry. Only the final attempt is logged to the
+        CSV/JSONL.
+        """
         raw_response = None
-        try:
-            llm_response = await self.client.generate_response(prompt)
-            raw_response = llm_response.output_text
-            # Strip reasoning before PARSABLE OUTPUT marker (if present)
-            text = raw_response.strip()
-            if "PARSABLE OUTPUT:" in text:
-                text = text.split("PARSABLE OUTPUT:", 1)[1].strip()
-            # Strip markdown code fences
-            if "```json" in text:
-                text = text.split("```json", 1)[1].split("```", 1)[0]
-            elif "```" in text:
-                text = text.split("```", 1)[1].split("```", 1)[0]
-            parsed = json.loads(text.strip())
-            self._log_llm_call(response_type, prompt, raw_response, llm_response=llm_response)
-            return parsed
-        except Exception as e:
-            logger.error(f"LLM call or JSON parse failed: {e}")
-            self._log_llm_call(response_type, prompt, raw_response or "")
-            return None
+        last_error: Optional[Exception] = None
+        max_attempts = 3
+        for attempt in range(1, max_attempts + 1):
+            raw_response = None
+            try:
+                llm_response = await self.client.generate_response(prompt)
+                raw_response = llm_response.output_text
+                # Strip reasoning before PARSABLE OUTPUT marker (if present)
+                text = raw_response.strip()
+                if "PARSABLE OUTPUT:" in text:
+                    text = text.split("PARSABLE OUTPUT:", 1)[1].strip()
+                # Strip markdown code fences
+                if "```json" in text:
+                    text = text.split("```json", 1)[1].split("```", 1)[0]
+                elif "```" in text:
+                    text = text.split("```", 1)[1].split("```", 1)[0]
+                parsed = json.loads(text.strip())
+                self._log_llm_call(response_type, prompt, raw_response, llm_response=llm_response)
+                return parsed
+            except Exception as e:
+                last_error = e
+                if attempt < max_attempts:
+                    logger.warning(
+                        f"LLM call or JSON parse failed "
+                        f"(attempt {attempt}/{max_attempts}, retrying): {e}"
+                    )
+        logger.error(f"LLM call or JSON parse failed after {max_attempts} attempts: {last_error}")
+        self._log_llm_call(response_type, prompt, raw_response or "")
+        return None
 
     def _log_llm_call(self, response_type: str, raw_input: str, raw_response: str, llm_response=None):
         """Append one row to the proposals_llm_responses CSV and JSONL logs."""

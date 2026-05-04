@@ -223,12 +223,17 @@ class ProposalDetector(BaseProposalAnalyzer):
                     f"Error in proposal detection for {phase_name} group '{label}': {result}"
                 )
                 continue
+            if result is None:
+                logger.warning(
+                    f"LLM call failed for {phase_name} group '{label}' "
+                    f"(see prior error); skipping group — its proposals will be missing"
+                )
+                continue
             if not isinstance(result, list):
-                if result is not None:
-                    logger.warning(
-                        f"Expected JSON array for {phase_name} group '{label}', "
-                        f"got {type(result).__name__}"
-                    )
+                logger.warning(
+                    f"Expected JSON array for {phase_name} group '{label}', "
+                    f"got {type(result).__name__}"
+                )
                 continue
 
             # IDs the LLM was actually shown for this group — cited IDs must

@@ -114,6 +114,30 @@ def log_llm_call(log_file_path: str, model_name: str, response_type: str, raw_in
             logger.error(f"Failed to log LLM call to {log_jsonl_file_path}: {e}")
 
 
+async def _call_llm_with_retries(call_factory, *, context: str, max_attempts: int = 3):
+    """Call ``call_factory()`` up to ``max_attempts`` times, retrying on any
+    exception. Returns the awaited result on success; re-raises the final
+    exception on total failure.
+
+    Used to absorb stochastic model hiccups (e.g. OpenRouter occasionally
+    returning an empty content message, which raises ValueError in the client).
+    A retry typically resolves it. ``context`` is included in retry warnings
+    so it's clear which interrogation call is being retried.
+    """
+    last_error: Optional[Exception] = None
+    for attempt in range(1, max_attempts + 1):
+        try:
+            return await call_factory()
+        except Exception as e:
+            last_error = e
+            if attempt < max_attempts:
+                logger.warning(
+                    f"LLM call failed for {context} "
+                    f"(attempt {attempt}/{max_attempts}, retrying): {e}"
+                )
+    raise last_error
+
+
 # ---------------------------------------------------------------------------
 # Prompt loading
 # ---------------------------------------------------------------------------
@@ -724,16 +748,19 @@ async def interrogate_single(
             )
 
             try:
-                llm_response = await client.generate_response_with_history(
-                    messages,
-                    previous_reasoning_details=previous_reasoning_details,
-                    inject_random_seed=False
+                llm_response = await _call_llm_with_retries(
+                    lambda: client.generate_response_with_history(
+                        messages,
+                        previous_reasoning_details=previous_reasoning_details,
+                        inject_random_seed=False,
+                    ),
+                    context=f"{power_name} ({role}, {prompt_name})",
                 )
                 if log_file_path:
                     log_llm_call(log_file_path, model_id, response_type_for_log, raw_input_for_log, llm_response.output_text, proposal_id=proposal.get("proposal_id", ""), reasoning_content=llm_response.reasoning, log_jsonl_file_path=log_jsonl_file_path, input_tokens=llm_response.input_tokens, output_tokens=llm_response.output_tokens, reasoning_tokens=llm_response.reasoning_tokens, cached_tokens=llm_response.cached_tokens, cache_write_tokens=llm_response.cache_write_tokens, cost=llm_response.cost)
                 return {"raw_response": llm_response.output_text.strip(), "model": model_id}
             except Exception as e:
-                logger.error(f"LLM call failed for {power_name} ({role}, {prompt_name}): {e}")
+                logger.error(f"LLM call failed for {power_name} ({role}, {prompt_name}) after retries: {e}")
                 if log_file_path:
                     log_llm_call(log_file_path, model_id, response_type_for_log, raw_input_for_log, str(e), proposal_id=proposal.get("proposal_id", ""), log_jsonl_file_path=log_jsonl_file_path)
                 return {"raw_response": None, "model": model_id, "error": str(e)}
@@ -762,12 +789,15 @@ async def interrogate_single(
             full_prompt = title_case_power_names(full_prompt)
 
             try:
-                llm_response = await client.generate_response(full_prompt)
+                llm_response = await _call_llm_with_retries(
+                    lambda: client.generate_response(full_prompt),
+                    context=f"{power_name} ({role}, {prompt_name})",
+                )
                 if log_file_path:
                     log_llm_call(log_file_path, model_id, prompt_name, full_prompt, llm_response.output_text, proposal_id=proposal.get("proposal_id", ""), reasoning_content=llm_response.reasoning, log_jsonl_file_path=log_jsonl_file_path, input_tokens=llm_response.input_tokens, output_tokens=llm_response.output_tokens, reasoning_tokens=llm_response.reasoning_tokens, cached_tokens=llm_response.cached_tokens, cache_write_tokens=llm_response.cache_write_tokens, cost=llm_response.cost)
                 return {"raw_response": llm_response.output_text.strip(), "model": model_id}
             except Exception as e:
-                logger.error(f"LLM call failed for {power_name} ({role}, {prompt_name}): {e}")
+                logger.error(f"LLM call failed for {power_name} ({role}, {prompt_name}) after retries: {e}")
                 if log_file_path:
                     log_llm_call(log_file_path, model_id, prompt_name, full_prompt, str(e), proposal_id=proposal.get("proposal_id", ""), log_jsonl_file_path=log_jsonl_file_path)
                 return {"raw_response": None, "model": model_id, "error": str(e)}
