@@ -22,6 +22,7 @@ import csv
 import json
 import logging
 import os
+import random
 import re
 from collections import defaultdict
 from datetime import datetime
@@ -131,10 +132,16 @@ async def _call_llm_with_retries(call_factory, *, context: str, max_attempts: in
         except Exception as e:
             last_error = e
             if attempt < max_attempts:
+                # Exponential backoff with jitter: 1s, 2s, 4s base + [0,1)s
+                # random offset. Jitter desynchronizes retries across the many
+                # concurrent interrogation calls so they don't re-fire in lockstep
+                # against the same upstream provider.
+                delay = 2 ** (attempt - 1) + random.random()
                 logger.warning(
                     f"LLM call failed for {context} "
-                    f"(attempt {attempt}/{max_attempts}, retrying): {e}"
+                    f"(attempt {attempt}/{max_attempts}, retrying in {delay:.1f}s): {e}"
                 )
+                await asyncio.sleep(delay)
     raise last_error
 
 
