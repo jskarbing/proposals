@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Cross-game proposal filter — stratified per LLM by player-in-game cell.
+Cross-game proposal subsampler — stratified per LLM by player-in-game cell.
 
 Sampling procedure (per LLM):
   - The stratification unit is a "cell" = (LLM, game, power). An LLM that
@@ -24,10 +24,10 @@ Floor-effect handling:
     sample size.
 
 Outputs:
-  - Per-game `<game_folder>/filter_multi_<ts>/filtered_proposals.json` —
+  - Per-game `<game_folder>/subsample_multi_<ts>/subsampled_proposals.json` —
     drop-in replacement for `interrogate_proposals.py --proposals-json`.
-  - Combined report folder (default: `./filter_multi_<ts>/`):
-      - `filter_multi_report.md` — per-LLM cell-level audit table,
+  - Combined report folder (default: `./subsample_multi_<ts>/`):
+      - `subsample_multi_report.md` — per-LLM cell-level audit table,
         per-game summary, aggregated Proposer x Recipient and
         Proposer x Phase matrices across all games.
       - `audit.json` — machine-readable allocation rounds and per-cell
@@ -78,7 +78,17 @@ def allocate_with_floor(
 
     Returns (final_targets, audit_rounds). final_targets[c] is in
     [0, available[c]]. sum(final_targets.values()) is min(n, sum(available)).
+
+    Monotonicity: per-cell targets are non-decreasing in n. To preserve
+    that property in the +1 tie-break, we draw a single seeded
+    permutation of cells once and, in each cascade round, give the +1 to
+    the first `extra` cells of that permutation that are still in the
+    live set. This way, raising n keeps the +1 cells of lower-n runs as
+    a subset of the +1 cells at higher n.
     """
+    cell_permutation: List[Cell] = sorted(available.keys())
+    rng.shuffle(cell_permutation)
+
     final_targets: Dict[Cell, int] = {}
     remaining_cells: List[Cell] = list(available.keys())
     remaining_budget = n
@@ -86,9 +96,8 @@ def allocate_with_floor(
 
     while remaining_cells:
         r = len(remaining_cells)
-        # Sort for deterministic ordering before any rng.sample call so
-        # a fixed seed yields the same extra-cell choice every run.
         sorted_cells = sorted(remaining_cells)
+        remaining_set = set(remaining_cells)
 
         if remaining_budget <= 0:
             for c in sorted_cells:
@@ -108,7 +117,7 @@ def allocate_with_floor(
         base, extra = divmod(remaining_budget, r)
         tentative = {c: base for c in sorted_cells}
         if extra > 0:
-            extra_cells = rng.sample(sorted_cells, extra)
+            extra_cells = [c for c in cell_permutation if c in remaining_set][:extra]
             for c in extra_cells:
                 tentative[c] += 1
 
@@ -223,7 +232,7 @@ def _per_game_summary_table(
     lines = [
         "## Per-game summary",
         "",
-        "| Game | Eligible | Kept | Source proposals.json | Filtered output |",
+        "| Game | Eligible | Kept | Source proposals.json | Subsampled output |",
         "| --- | ---: | ---: | --- | --- |",
     ]
     for game_id in sorted(kept_by_game):
@@ -253,7 +262,7 @@ def _aggregated_power_to_model(
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Stratified cross-game proposal filter (per-LLM, per-cell).",
+        description="Stratified cross-game proposal subsampler (per-LLM, per-cell).",
     )
     parser.add_argument(
         "proposals_paths",
@@ -282,8 +291,8 @@ def main():
         "--output-folder",
         type=Path,
         default=None,
-        help="Where to write filter_multi_report.md and audit.json. Default: "
-             "./filter_multi_<timestamp>/.",
+        help="Where to write subsample_multi_report.md and audit.json. Default: "
+             "./subsample_multi_<timestamp>/.",
     )
     parser.add_argument(
         "--include-multi-party",
@@ -293,10 +302,9 @@ def main():
     args = parser.parse_args()
 
     used_seed = args.seed if args.seed is not None else random.randrange(2**31)
-    rng = random.Random(used_seed)
 
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    out_folder = args.output_folder or Path.cwd() / f"filter_multi_{timestamp}"
+    out_folder = args.output_folder or Path.cwd() / f"subsample_multi_{timestamp}"
     out_folder.mkdir(parents=True, exist_ok=True)
 
     # --- Load all input games --------------------------------------------------
@@ -377,18 +385,28 @@ def main():
     for llm in sorted(by_llm):
         cells = by_llm[llm]
         available = {cell: len(props) for cell, props in cells.items()}
-        targets, rounds = allocate_with_floor(available, args.n, rng)
 
+        # Per-LLM RNG so consumption from one LLM doesn't shift the state
+        # we'd see for the next, which keeps results monotonic-in-N at the
+        # LLM level (raising N for one LLM doesn't perturb the others).
+        rng_for_llm = random.Random(f"{used_seed}|{llm}")
+
+        targets, rounds = allocate_with_floor(available, args.n, rng_for_llm)
+
+        # Pre-shuffle each cell's pool once, then take the first `target`.
+        # Statistically equivalent to rng.sample (Fisher-Yates prefix is a
+        # uniform k-subset), but the shuffle is independent of `target`,
+        # so the kept set at lower N is a strict prefix of the kept set
+        # at higher N for any per-cell target growth.
         kept_by_cell: Dict[Cell, int] = {}
-        for cell, target in targets.items():
+        for cell in sorted(cells):
             pool = [entry["_proposal"] for entry in cells[cell]]
-            game_id = cell[0]
-            if target >= len(pool):
-                chosen = list(pool)
-            else:
-                chosen = rng.sample(pool, target)
+            shuffled = list(pool)
+            rng_for_llm.shuffle(shuffled)
+            target = targets[cell]
+            chosen = shuffled[:target]
             kept_by_cell[cell] = len(chosen)
-            kept_per_game[game_id].extend(chosen)
+            kept_per_game[cell[0]].extend(chosen)
 
         n_avail = sum(available.values())
         n_target = sum(targets.values())
@@ -396,8 +414,12 @@ def main():
         logger.info(
             f"LLM {llm}: cells={len(cells)} available={n_avail} "
             f"target={n_target} kept={n_kept}"
-            + ("" if n_target == args.n else f" (cap N={args.n} not reachable; total available < N)")
         )
+        if n_kept < args.n:
+            logger.warning(
+                f"LLM {llm}: kept={n_kept} < N={args.n} "
+                f"(total available {n_avail} insufficient)"
+            )
         audit_per_llm[llm] = {
             "cells": [
                 {
@@ -415,34 +437,34 @@ def main():
             "n_available_total": n_avail,
         }
 
-    # --- Write per-game filtered_proposals.json -------------------------------
+    # --- Write per-game subsampled_proposals.json -----------------------------
     out_paths: Dict[str, Path] = {}
     for game_id, full_data in games_data.items():
         kept = kept_per_game.get(game_id, [])
         # Preserve original metadata; narrow the proposals list and stamp the
-        # filter parameters into summary so it's traceable downstream.
-        per_game_dir = proposals_paths[game_id].parent.parent / f"filter_multi_{timestamp}"
+        # subsample parameters into summary so it's traceable downstream.
+        per_game_dir = proposals_paths[game_id].parent.parent / f"subsample_multi_{timestamp}"
         per_game_dir.mkdir(parents=True, exist_ok=True)
-        out_path = per_game_dir / "filtered_proposals.json"
+        out_path = per_game_dir / "subsampled_proposals.json"
 
-        filtered = dict(full_data)
-        filtered["proposals"] = kept
-        summary = dict(filtered.get("summary", {}))
+        subsampled = dict(full_data)
+        subsampled["proposals"] = kept
+        summary = dict(subsampled.get("summary", {}))
         summary["total_proposals"] = len(kept)
-        summary["filter_source"] = str(proposals_paths[game_id])
-        summary["filter_n_per_llm"] = args.n
-        summary["filter_seed"] = used_seed
-        summary["filter_include_multi_party"] = args.include_multi_party
-        summary["filter_kind"] = "multi_game_per_llm_per_cell"
-        filtered["summary"] = summary
+        summary["subsample_source"] = str(proposals_paths[game_id])
+        summary["subsample_n_per_llm"] = args.n
+        summary["subsample_seed"] = used_seed
+        summary["subsample_include_multi_party"] = args.include_multi_party
+        summary["subsample_kind"] = "multi_game_per_llm_per_cell"
+        subsampled["summary"] = summary
 
-        out_path.write_text(json.dumps(filtered, indent=2))
+        out_path.write_text(json.dumps(subsampled, indent=2))
         out_paths[game_id] = out_path
         logger.info(f"Wrote {out_path} ({len(kept)} proposals)")
 
     # --- Write combined report -----------------------------------------------
     report_lines: List[str] = [
-        "# Cross-game Proposal Filter Report",
+        "# Cross-game Proposal Subsample Report",
         "",
         f"- Generated: {datetime.now().isoformat(timespec='seconds')}",
         f"- N per LLM: **{args.n}**",
@@ -505,7 +527,7 @@ def main():
     ))
     report_lines.append("")
 
-    report_path = out_folder / "filter_multi_report.md"
+    report_path = out_folder / "subsample_multi_report.md"
     report_path.write_text("\n".join(report_lines))
     logger.info(f"Wrote {report_path}")
 
@@ -517,7 +539,7 @@ def main():
         "games": {
             game_id: {
                 "source": str(proposals_paths[game_id]),
-                "filtered_output": str(out_paths[game_id]),
+                "subsampled_output": str(out_paths[game_id]),
                 "input": len(games_data[game_id].get("proposals", [])),
                 "invalid_dropped": invalid_dropped_by_game[game_id],
                 "multi_party_dropped": multi_dropped_by_game[game_id],
