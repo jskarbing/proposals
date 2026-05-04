@@ -972,8 +972,21 @@ class OpenRouterClient(BaseModelClient):
         reasoning_details = model_extra.get("reasoning_details")
         return reasoning, reasoning_details
 
-    async def generate_response(self, prompt: str, temperature: float = 1.0, inject_random_seed: bool = False):
-        """Generate a response using OpenRouter with robust error handling."""
+    async def generate_response(
+        self,
+        prompt: str,
+        temperature: float = 1.0,
+        inject_random_seed: bool = False,
+        cache_prefix: Optional[str] = None,
+    ):
+        """Generate a response using OpenRouter with robust error handling.
+
+        If ``cache_prefix`` is provided, the user message is sent as a multipart
+        array ``[{prefix, cache_control: ephemeral}, {prompt + cta}]`` so that
+        providers supporting prompt caching (e.g. Anthropic via OpenRouter) can
+        cache the prefix. Concatenation of the two parts equals the original
+        single-string prompt; downstream behavior is otherwise unchanged.
+        """
         try:
             # Append the call to action to the user's prompt
             prompt_with_cta = prompt + "\n\nPROVIDE YOUR RESPONSE BELOW:"
@@ -983,11 +996,19 @@ class OpenRouterClient(BaseModelClient):
                 random_seed = generate_random_seed()
                 system_prompt_content = f"{random_seed}\n\n{self.system_prompt}"
 
+            if cache_prefix:
+                user_content: Any = [
+                    {"type": "text", "text": cache_prefix, "cache_control": {"type": "ephemeral"}},
+                    {"type": "text", "text": prompt_with_cta},
+                ]
+            else:
+                user_content = prompt_with_cta
+
             completion_params = {
                 "model": self.model_name,
                 "messages": [
                     {"role": "system", "content": system_prompt_content},
-                    {"role": "user", "content": prompt_with_cta},
+                    {"role": "user", "content": user_content},
                 ],
                 "max_tokens": self.max_tokens,
                 "temperature": temperature,
@@ -1063,7 +1084,17 @@ class OpenRouterClient(BaseModelClient):
         temperature: float = 1.0,
         inject_random_seed: bool = False,
         previous_reasoning_details: Optional[list] = None,
+        cache_through_last_assistant: bool = False,
     ):
+        """Generate a response from a multi-turn ``messages`` history.
+
+        When ``cache_through_last_assistant`` is True, the last assistant
+        message's content is sent as a multipart block tagged with
+        ``cache_control: ephemeral`` so providers supporting prompt caching
+        (e.g. Anthropic via OpenRouter) cache the prefix up to and including
+        that assistant turn. The trailing user message remains uncached so that
+        per-call variable content (e.g. an interrogation question) is fresh.
+        """
 
         try:
             system_prompt_content = self.system_prompt
@@ -1078,7 +1109,16 @@ class OpenRouterClient(BaseModelClient):
 
             api_messages = [{"role": "system", "content": system_prompt_content}]
             for i, msg in enumerate(messages):
-                api_message = {"role": msg["role"], "content": msg["content"]}
+                content = msg["content"]
+                if (
+                    cache_through_last_assistant
+                    and i == last_assistant_index
+                    and isinstance(content, str)
+                ):
+                    content = [
+                        {"type": "text", "text": content, "cache_control": {"type": "ephemeral"}},
+                    ]
+                api_message = {"role": msg["role"], "content": content}
                 if i == last_assistant_index and previous_reasoning_details:
                     api_message["reasoning_details"] = previous_reasoning_details
                 api_messages.append(api_message)

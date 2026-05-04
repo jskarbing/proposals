@@ -760,6 +760,7 @@ async def interrogate_single(
                         messages,
                         previous_reasoning_details=previous_reasoning_details,
                         inject_random_seed=False,
+                        cache_through_last_assistant=True,
                     ),
                     context=f"{power_name} ({role}, {prompt_name})",
                 )
@@ -791,13 +792,18 @@ async def interrogate_single(
                 prompts_dir=agent.prompts_dir,
             )
 
-            full_prompt = f"{game_context}\n\n{interrogation_context}\n\n{question}"
-            # Match gameplay's title-cased power names for LLM-friendliness.
-            full_prompt = title_case_power_names(full_prompt)
+            # Split into a static prefix (shared across all interrogation
+            # questions for this proposal/recipient) and the variable question.
+            # Title-case each piece so that title_case(prefix) + title_case(suffix)
+            # equals title_case of the original concatenation, keeping the prefix
+            # byte-identical across calls for prompt caching.
+            cache_prefix = title_case_power_names(f"{game_context}\n\n{interrogation_context}\n\n")
+            question_suffix = title_case_power_names(question)
+            full_prompt = cache_prefix + question_suffix
 
             try:
                 llm_response = await _call_llm_with_retries(
-                    lambda: client.generate_response(full_prompt),
+                    lambda: client.generate_response(question_suffix, cache_prefix=cache_prefix),
                     context=f"{power_name} ({role}, {prompt_name})",
                 )
                 if log_file_path:
@@ -849,14 +855,25 @@ async def interrogate_proposal(
     # the gameplay JSONL log, so game_history is not consulted. Pass None so that
     # any future proposer prompt that tries to read game_history fails loudly
     # rather than silently using an incorrectly-cut history.
-    tasks = []
-    task_keys = []  # (role, power_name, prompt_name, repetition)
+    #
+    # Tasks are collected as (key, factory) pairs and grouped by (role, power)
+    # so that we can serialize the first call per group as a cache warm-up
+    # before fanning out the rest concurrently. All same-(role, power) calls
+    # share an identical cacheable prefix; firing them all in parallel would
+    # waste prompt-caching writes.
+    factory_specs: List[Tuple[Tuple[str, str, str, int], Any]] = []
+
+    def _make_factory(*args, **kwargs):
+        async def _run():
+            return await interrogate_single(*args, **kwargs)
+        return _run
 
     for proposer_power in proposer_list:
         proposer_prompts_dir = reconstructor.get_prompts_dir(proposer_power)
         for rep in range(repetitions):
             for prompt_name, template in proposer_templates.items():
-                tasks.append(interrogate_single(
+                key = ("proposer", proposer_power, prompt_name, rep)
+                factory = _make_factory(
                     proposal, proposer_power, "proposer", prompt_name, template,
                     game, agent_data, None,
                     prompts_dir=proposer_prompts_dir, override_model=override_model,
@@ -864,8 +881,8 @@ async def interrogate_proposal(
                     log_jsonl_file_path=log_jsonl_file_path,
                     gameplay_jsonl_path=gameplay_jsonl_path,
                     interrogation_context="",
-                ))
-                task_keys.append(("proposer", proposer_power, prompt_name, rep))
+                )
+                factory_specs.append((key, factory))
 
     # For each recipient, reconstruct the view they would have had at their first
     # natural opportunity to react to this proposal. Multi-proposer proposals are
@@ -903,17 +920,47 @@ async def interrogate_proposal(
         )
         for rep in range(repetitions):
             for prompt_name, template in recipient_templates.items():
-                tasks.append(interrogate_single(
+                key = ("recipient", recipient_power, prompt_name, rep)
+                factory = _make_factory(
                     proposal, recipient_power, "recipient", prompt_name, template,
                     game, agent_data, recipient_game_history,
                     prompts_dir=recipient_prompts_dir, override_model=override_model,
                     log_file_path=log_file_path,
                     log_jsonl_file_path=log_jsonl_file_path,
                     interrogation_context=recipient_interrogation_context,
-                ))
-                task_keys.append(("recipient", recipient_power, prompt_name, rep))
+                )
+                factory_specs.append((key, factory))
 
-    results = await asyncio.gather(*tasks, return_exceptions=True)
+    # Group by (role, power) so that one call per group warms the prompt cache
+    # before its siblings fan out. Anthropic's cache write commits when the
+    # response begins, so concurrent same-prefix calls otherwise each pay a
+    # cache write and miss the read discount.
+    groups: Dict[Tuple[str, str], List[Tuple[Tuple[str, str, str, int], Any]]] = {}
+    for key, factory in factory_specs:
+        role, power_name, _, _ = key
+        groups.setdefault((role, power_name), []).append((key, factory))
+
+    async def _run_group(items):
+        if not items:
+            return []
+        first_key, first_factory = items[0]
+        try:
+            first_result = await first_factory()
+        except Exception as e:
+            first_result = e
+        rest_coros = [factory() for _, factory in items[1:]]
+        rest_results = await asyncio.gather(*rest_coros, return_exceptions=True)
+        return [(first_key, first_result)] + list(zip([k for k, _ in items[1:]], rest_results))
+
+    group_results = await asyncio.gather(*[_run_group(items) for items in groups.values()])
+
+    keyed_results: Dict[Tuple[str, str, str, int], Any] = {}
+    for group in group_results:
+        for key, result in group:
+            keyed_results[key] = result
+
+    task_keys = [key for key, _ in factory_specs]
+    results = [keyed_results[key] for key in task_keys]
 
     # Organize results by role -> power -> prompt name -> list of repetitions
     proposer_responses: Dict[str, Dict[str, List]] = {}
