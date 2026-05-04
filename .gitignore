@@ -46,3 +46,5 @@ test_experiment/
 test_experiment_2/
 working_docs/
 tests/
+logs_detection/
+logs_game_runs/
