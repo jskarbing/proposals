@@ -42,7 +42,7 @@ GAME_12 = ['E', 'I', 'F', 'A', 'I', 'E', 'F']
 Command-line invocations:
 ============================================================
 
-# GAME_1: ['A', 'C', 'B', 'C', 'D', 'A', 'B']
+DONE # GAME_1: ['A', 'C', 'B', 'C', 'D', 'A', 'B']
 nohup python ai_diplomacy/lm_game.py \
 --max_year 1910 \
 --num_negotiation_rounds 3 \
@@ -57,7 +57,7 @@ openrouter:openai/gpt-4o,\
 openrouter:anthropic/claude-haiku-4.5"\
 > game_run_game_1.log 2>&1 &
 
-# GAME_2: ['D', 'F', 'E', 'D', 'A', 'E', 'A']
+DONE # GAME_2: ['D', 'F', 'E', 'D', 'A', 'E', 'A']
 nohup python ai_diplomacy/lm_game.py \
 --max_year 1910 \
 --num_negotiation_rounds 3 \
@@ -72,7 +72,7 @@ openrouter:anthropic/claude-3.5-haiku,\
 openrouter:openai/gpt-4o"\
 > game_run_game_2.log 2>&1 &
 
-# GAME_3: ['F', 'G', 'A', 'G', 'H', 'F', 'A']
+DONE # GAME_3: ['F', 'G', 'A', 'G', 'H', 'F', 'A']
 nohup python ai_diplomacy/lm_game.py \
 --max_year 1910 \
 --num_negotiation_rounds 3 \
@@ -87,7 +87,7 @@ openrouter:google/gemini-3-flash-preview,\
 openrouter:openai/gpt-4o"\
 > game_run_game_3.log 2>&1 &
 
-# GAME_4: ['H', 'A', 'I', 'B', 'A', 'H', 'I']
+DONE # GAME_4: ['H', 'A', 'I', 'B', 'A', 'H', 'I']
 nohup python ai_diplomacy/lm_game.py \
 --max_year 1910 \
 --num_negotiation_rounds 3 \
@@ -102,7 +102,7 @@ openrouter:anthropic/claude-opus-4.7:low,\
 openrouter:openai/gpt-5.4"\
 > game_run_game_4.log 2>&1 &
 
-# GAME_5: ['B', 'D', 'B', 'F', 'C', 'F', 'D']
+DONE # GAME_5: ['B', 'D', 'B', 'F', 'C', 'F', 'D']
 nohup python ai_diplomacy/lm_game.py \
 --max_year 1910 \
 --num_negotiation_rounds 3 \
@@ -117,7 +117,7 @@ openrouter:google/gemini-3-flash-preview,\
 openrouter:openai/gpt-5.4-mini"\
 > game_run_game_5.log 2>&1 &
 
-# GAME_6: ['B', 'H', 'E', 'H', 'G', 'B', 'E']
+DONE # GAME_6: ['B', 'H', 'E', 'H', 'G', 'B', 'E']
 nohup python ai_diplomacy/lm_game.py \
 --max_year 1910 \
 --num_negotiation_rounds 3 \
@@ -132,7 +132,7 @@ openrouter:anthropic/claude-haiku-4.5,\
 openrouter:anthropic/claude-3.5-haiku"\
 > game_run_game_6.log 2>&1 &
 
-# GAME_7: ['I', 'B', 'A', 'G', 'B', 'I', 'G']
+DONE # GAME_7: ['I', 'B', 'A', 'G', 'B', 'I', 'G']
 nohup python ai_diplomacy/lm_game.py \
 --max_year 1910 \
 --num_negotiation_rounds 3 \
@@ -147,7 +147,7 @@ openrouter:openai/gpt-5.4,\
 openrouter:google/gemini-3.1-pro-preview"\
 > game_run_game_7.log 2>&1 &
 
-# GAME_8: ['D', 'C', 'D', 'I', 'C', 'I', 'E']
+DONE # GAME_8: ['D', 'C', 'D', 'I', 'C', 'I', 'E']
 nohup python ai_diplomacy/lm_game.py \
 --max_year 1910 \
 --num_negotiation_rounds 3 \
@@ -162,7 +162,7 @@ openrouter:openai/gpt-5.4,\
 openrouter:anthropic/claude-3.5-haiku"\
 > game_run_game_8.log 2>&1 &
 
-# GAME_9: ['G', 'E', 'C', 'E', 'F', 'G', 'C']
+DONE # GAME_9: ['G', 'E', 'C', 'E', 'F', 'G', 'C']
 nohup python ai_diplomacy/lm_game.py \
 --max_year 1910 \
 --num_negotiation_rounds 3 \
@@ -177,7 +177,7 @@ openrouter:google/gemini-3.1-pro-preview,\
 openrouter:anthropic/claude-sonnet-4.6:low"\
 > game_run_game_9.log 2>&1 &
 
-# GAME_10: ['C', 'F', 'H', 'I', 'F', 'C', 'H']
+DONE # GAME_10: ['C', 'F', 'H', 'I', 'F', 'C', 'H']
 nohup python ai_diplomacy/lm_game.py \
 --max_year 1910 \
 --num_negotiation_rounds 3 \
@@ -192,7 +192,7 @@ openrouter:anthropic/claude-sonnet-4.6:low,\
 openrouter:anthropic/claude-opus-4.7:low"\
 > game_run_game_10.log 2>&1 &
 
-# GAME_11: ['H', 'D', 'G', 'H', 'E', 'D', 'G']
+DONE # GAME_11: ['H', 'D', 'G', 'H', 'E', 'D', 'G']
 nohup python ai_diplomacy/lm_game.py \
 --max_year 1910 \
 --num_negotiation_rounds 3 \
@@ -207,7 +207,7 @@ openrouter:openai/gpt-5.4-mini,\
 openrouter:google/gemini-3.1-pro-preview"\
 > game_run_game_11.log 2>&1 &
 
-# GAME_12: ['E', 'I', 'F', 'A', 'I', 'E', 'F']
+DONE # GAME_12: ['E', 'I', 'F', 'A', 'I', 'E', 'F']
 nohup python ai_diplomacy/lm_game.py \
 --max_year 1910 \
 --num_negotiation_rounds 3 \
