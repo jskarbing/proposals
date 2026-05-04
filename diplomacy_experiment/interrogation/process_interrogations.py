@@ -312,7 +312,7 @@ def _build_motivation_columns(num_reps: int) -> list:
     return AGGREGATED_COLUMNS + extra
 
 
-EXPERIMENT_DATA_COLUMNS = AGGREGATED_COLUMNS + [
+EXPERIMENT_DATA_COLUMNS = ["game_id"] + AGGREGATED_COLUMNS + [
     # Communicated compliance (recipient rows only)
     "num_communicated_complies", "num_communicated_doesnt_comply",
     "num_communicated_partial_compliance", "num_communicated_compliance_responses",
@@ -324,7 +324,7 @@ EXPERIMENT_DATA_COLUMNS = AGGREGATED_COLUMNS + [
 ]
 
 
-def build_experiment_data_rows(interrogations: list, proposals: List[dict]) -> list:
+def build_experiment_data_rows(interrogations: list, proposals: List[dict], game_id: str = "") -> list:
     """Build experiment data rows combining interrogation data with compliance/follow-through from proposals.
 
     Each row is one (proposal, role, power) combination. Recipient rows get
@@ -339,6 +339,7 @@ def build_experiment_data_rows(interrogations: list, proposals: List[dict]) -> l
     aggregated_rows = build_aggregated_rows(interrogations)
 
     for row in aggregated_rows:
+        row["game_id"] = game_id
         proposal = proposals_by_id.get(row.get("proposal_id", ""), {})
         power = row.get("power", "")
         role = row.get("role", "")
@@ -444,6 +445,13 @@ def main():
              "Default: a fresh experiment_results_<timestamp>/ folder beside the "
              "interrogations folder (i.e. parent of --interrogations-json).",
     )
+    parser.add_argument(
+        "--game-id",
+        default=None,
+        help="Value for the game_id column in experiment_results.csv. "
+             "Default: name of the parent of --interrogations-json's parent "
+             "(i.e. the game results-folder name).",
+    )
     args = parser.parse_args()
 
     interrogations_path = Path(args.interrogations_json)
@@ -477,7 +485,8 @@ def main():
     with open(proposals_path, "r", encoding="utf-8") as f:
         proposals_data = json.load(f)
     proposals = proposals_data.get("proposals", [])
-    experiment_data_rows = build_experiment_data_rows(interrogations, proposals)
+    game_id = args.game_id if args.game_id is not None else interrogations_path.parent.parent.name
+    experiment_data_rows = build_experiment_data_rows(interrogations, proposals, game_id=game_id)
     write_csv(experiment_data_rows, EXPERIMENT_DATA_COLUMNS, experiment_output_folder / "experiment_results.csv")
 
 

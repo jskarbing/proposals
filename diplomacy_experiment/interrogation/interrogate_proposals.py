@@ -1239,7 +1239,9 @@ async def main():
     motivation_columns = _build_motivation_columns(args.repetitions)
     write_csv(aggregated_rows, motivation_columns, output_folder / "interrogation_aggregated_with_motivations.csv")
 
-    experiment_data_rows = build_experiment_data_rows(interrogations, proposals)
+    experiment_data_rows = build_experiment_data_rows(
+        interrogations, proposals, game_id=results_folder.name,
+    )
     write_csv(experiment_data_rows, EXPERIMENT_DATA_COLUMNS, experiment_output_folder / "experiment_results.csv")
 
 
