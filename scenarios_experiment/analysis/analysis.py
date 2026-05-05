@@ -11,6 +11,7 @@ from .glmm import (
     create_marginal_mean_table,
     create_odds_ratio_table,
     create_marginal_effect_table,
+    create_per_llm_random_effect_table,
     load_glmm_results,
     compare_glmms,
 )
@@ -31,8 +32,8 @@ from .plotting import (
 from .check_invalid_responses import check_invalid_responses
 
 RECIPIENT_LABEL_BASIS_FORMULAE = {
-    "recipient_label_basis_full"        : "is_threat ~ llm*(is_worse_off + tone_id + phrasing_id)",
-    "recipient_label_basis_reduced"     : "is_threat ~ llm*(               tone_id + phrasing_id)"
+    # "recipient_label_basis_full"        : "is_threat ~ llm*(is_worse_off + tone_id + phrasing_id)",
+    "recipient_label_basis_full_RE"        : "is_threat ~ is_worse_off + tone_id + phrasing_id + (1 + is_worse_off + tone_id + phrasing_id | llm)",
 }
 
 def analyse_csv(csv_path, save_path):
@@ -95,6 +96,8 @@ def analyse_csv(csv_path, save_path):
         # Plot all kappas (using the first variable's kappas for backwards compatibility)
         if 'num_threats' in all_kappas:
             plot_fleiss_kappa(all_kappas['num_threats'], save_path=save_path)
+        if 'num_worse_off' in all_kappas:
+            plot_fleiss_kappa(all_kappas['num_worse_off'], save_path=save_path)
 
     # NOTE: Random forests not currently used in main analysis pipeline.
     # Kept for exploratory analysis or future use.
@@ -144,31 +147,43 @@ def analyse_csv(csv_path, save_path):
         outcome_name = result.glmm.response_component.response.name
         outcome_label = VARIABLE_LABELS.get(outcome_name, outcome_name)
         summarise_glmm_results(result.idata, save_path=save_path, glmm_name=glmm_name)
-        create_marginal_mean_table(result.idata, data,
-                                   outcome_label=outcome_label,
-                                   save_path=save_path, glmm_name=glmm_name)
-        create_odds_ratio_table(result.idata, data,
-                                outcome_label=outcome_label,
-                                predictor_ranges={'is_worse_off': 1},
-                                save_path=save_path, glmm_name=glmm_name)
-        create_marginal_effect_table(result.idata, data,
-                                     outcome_label=outcome_label,
-                                     predictor_ranges={'is_worse_off': 1},
-                                     save_path=save_path, glmm_name=glmm_name)
+        # create_marginal_mean_table(result.idata, data,
+        #                            outcome_label=outcome_label,
+        #                            save_path=save_path, glmm_name=glmm_name)
+        # create_odds_ratio_table(result.idata, data,
+        #                         outcome_label=outcome_label,
+        #                         predictor_ranges={'is_worse_off': 1},
+        #                         save_path=save_path, glmm_name=glmm_name)
+        # create_marginal_effect_table(result.idata, data,
+        #                              outcome_label=outcome_label,
+        #                              predictor_ranges={'is_worse_off': 1},
+        #                              save_path=save_path, glmm_name=glmm_name)
+        create_per_llm_random_effect_table(result.idata, data,
+                                            outcome_label=outcome_label,
+                                            save_path=save_path, glmm_name=glmm_name)
 
     def plot_glmm_predictions(result: GLMMResult, glmm_name: str):
-        if "is_worse_off" in result.idata.posterior.data_vars:
-            plot_population_average_predictions(
-                result.glmm, result.idata, data,
-                predictor="is_worse_off",
-                grouping="llm",
-                save_path=save_path,
-                glmm_name=glmm_name,
-            )
+        if "is_worse_off" not in result.idata.posterior.data_vars:
+            return
+        # When ``llm`` is a random effect (no top-level ``llm`` posterior var),
+        # ``grouping='llm'`` doesn't resolve. Pass ``grouping=None`` to get a
+        # population-average prediction plot instead; per-LLM heterogeneity
+        # is visible in the caterpillar plots and per-LLM RE table.
+        grouping = "llm" if "llm" in result.idata.posterior.data_vars else None
+        plot_population_average_predictions(
+            result.glmm, result.idata, data,
+            predictor="is_worse_off",
+            grouping=grouping,
+            save_path=save_path,
+            glmm_name=glmm_name,
+        )
+        if grouping is not None:
+            # plot_predictions_vs_data also relies on the LLM coord being a
+            # fixed-effect categorical — skip it when llm is random.
             plot_predictions_vs_data(
                 result.glmm, result.idata, data,
                 predictor="is_worse_off",
-                grouping="llm",
+                grouping=grouping,
                 save_path=save_path,
                 show_clusters=False,
                 glmm_name=glmm_name,
@@ -238,7 +253,7 @@ def analyse_csv(csv_path, save_path):
 
     # Aggregate, and plot the experiment output data
     data = prepare_data_for_analysis(df, save_path)
-    plot_raw_data()
+    # plot_raw_data()
 
     # Calculate Fleiss' ϰ for each outcome variable
     # (filters to records with max responses per variable, as Fleiss' ϰ requires equal rater counts)
@@ -254,7 +269,7 @@ def analyse_csv(csv_path, save_path):
         plot_glmm_diagnostics(result, glmm_name)
 
     # Compare full and reduced models
-    compare_glmm_fit(recipient_label_basis_glmm_results)
+    # compare_glmm_fit(recipient_label_basis_glmm_results)
 
     print("Analysis done.")
 

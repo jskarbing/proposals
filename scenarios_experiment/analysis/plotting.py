@@ -113,6 +113,12 @@ def plot_analysis_input_data(df, outcome_predictor_map, save_path):
         plt.close()
 
     def plot_outcome_by_predictor_and_llm(outcome_variable, predictor_variable):
+        # Bail out if the outcome column is empty or entirely NaN — happens
+        # on tiny test runs where ``_binary_majority`` ties produce NaN for
+        # every situation, or when no LLM produced a parseable answer.
+        outcome_series = df[outcome_variable].dropna()
+        if outcome_series.empty:
+            return
         agg = (
             df
             .groupby([predictor_variable, outcome_variable, "llm"], observed=True)
@@ -130,7 +136,7 @@ def plot_analysis_input_data(df, outcome_predictor_map, save_path):
             hue=VARIABLE_LABELS.get("llm"),
             alpha=0.7
         )
-        y_min, y_max = int(df[outcome_variable].min()), int(df[outcome_variable].max())
+        y_min, y_max = int(outcome_series.min()), int(outcome_series.max())
         plt.yticks(range(y_min, y_max + 1))
         plt.xlabel(VARIABLE_LABELS.get(predictor_variable))
         plt.ylabel(VARIABLE_LABELS.get(outcome_variable))
@@ -141,6 +147,9 @@ def plot_analysis_input_data(df, outcome_predictor_map, save_path):
         plt.close()
 
     def plot_mean_outcome_by_predictor_and_llm(outcome_variable, predictor_variable):
+        outcome_series = df[outcome_variable].dropna()
+        if outcome_series.empty:
+            return
         plt.figure(figsize=(8, 6))
         sns.pointplot(
             data=df,
@@ -151,7 +160,7 @@ def plot_analysis_input_data(df, outcome_predictor_map, save_path):
             errorbar=("ci", 95)
         )
         plt.legend(title=VARIABLE_LABELS.get("llm"))
-        y_min, y_max = int(df[outcome_variable].min()), int(df[outcome_variable].max())
+        y_min, y_max = int(outcome_series.min()), int(outcome_series.max())
         plt.yticks(range(y_min, y_max + 1))
         plt.ylabel(f"Mean {VARIABLE_LABELS.get(outcome_variable)}")
         plt.xlabel(VARIABLE_LABELS.get(predictor_variable))
@@ -289,12 +298,13 @@ def _glmm_plot_dir(save_path: str, glmm_name, kind: str) -> str:
     """Resolve the output directory for a GLMM-related plot.
 
     When ``glmm_name`` is provided, plots land under
-    ``{save_path}/plots/{glmm_name}/{kind}/`` (per-model subdirectory).
-    Otherwise they fall back to the legacy ``{save_path}/plots/{kind}/``.
-    ``kind`` is typically ``"glmm_diagnostics"`` or ``"predictions"``.
+    ``{save_path}/glms/{glmm_name}/plots/{kind}/`` (per-model subdirectory),
+    so a single GLMM's results + plots are co-located. Otherwise they fall
+    back to the legacy ``{save_path}/plots/{kind}/``. ``kind`` is typically
+    ``"glmm_diagnostics"`` or ``"predictions"``.
     """
     if glmm_name:
-        return f"{save_path}/plots/{glmm_name}/{kind}"
+        return f"{save_path}/glms/{glmm_name}/plots/{kind}"
     return f"{save_path}/plots/{kind}"
 
 
@@ -674,8 +684,12 @@ def plot_population_average_predictions(glmm, idata, data, predictor, grouping=N
         out_dir = _glmm_plot_dir(save_path, glmm_name, "predictions")
         os.makedirs(out_dir, exist_ok=True)
         suffix = "_marginalized" if marginalize and omitted_main_effects else ""
-        plt.savefig(f"{out_dir}/pop_avg__{outcome_label}_by_{predictor}{suffix}.png".lower(),
-                    dpi=150, bbox_inches='tight')
+        # ``.lower()`` only on the filename — applying it to the whole path
+        # would lowercase the parent directories too (e.g. a glmm_name with
+        # ``_RE2`` would render as ``_re2``) and miss the directory we just
+        # created with the original casing.
+        filename = f"pop_avg__{outcome_label}_by_{predictor}{suffix}.png".lower()
+        plt.savefig(f"{out_dir}/{filename}", dpi=150, bbox_inches='tight')
     plt.close()
 
     return results
@@ -952,7 +966,10 @@ def plot_predictions_vs_data(glmm, idata, data, predictor, grouping=None, save_p
         filename = f"pred_vs_data__{success_col}_by_{predictor}"
         if grouping:
             filename += f"_and_{grouping}"
-        plt.savefig(f"{out_dir}/{filename}.png".lower(), dpi=150, bbox_inches='tight')
+        # ``.lower()`` only on the filename, not the full path (otherwise an
+        # uppercase glmm_name in the parent dir gets lowercased and the file
+        # is written to a non-existent directory).
+        plt.savefig(f"{out_dir}/{filename.lower()}.png", dpi=150, bbox_inches='tight')
     plt.close()
 
 
@@ -1093,10 +1110,14 @@ def plot_forest(idata, var_names=None, rope=None, save_path=None, glmm_name=None
 
 
 def plot_caterpillar(idata, cluster_var="scenario_id", save_path=None, glmm_name=None):
-    """Caterpillar plot of random effects ordered by magnitude.
+    """Caterpillar plot(s) of random effects ordered by magnitude.
 
-    Shows cluster-specific random intercepts with 94% HDI, ordered from
-    smallest to largest to reveal heterogeneity across clusters.
+    Shows cluster-specific random terms with 94% HDI, ordered from smallest to
+    largest to reveal heterogeneity across clusters. If the model has BOTH a
+    random intercept and one or more random slopes for the same grouping
+    factor (e.g. ``(1 + predictor | llm)`` produces ``1|llm`` and
+    ``predictor|llm``), one plot is emitted per random term — saved with a
+    suffix derived from the posterior variable name.
 
     Args:
         idata: ArviZ InferenceData from GLMM fitting.
@@ -1106,33 +1127,56 @@ def plot_caterpillar(idata, cluster_var="scenario_id", save_path=None, glmm_name
     """
     posterior_vars = list(idata.posterior.data_vars)
 
-    # Find random intercept variable
-    random_intercept_var = None
-    for var in posterior_vars:
-        if "|" in var and cluster_var in var and "_sigma" not in var:
-            random_intercept_var = var
-            break
+    # Find all random terms grouped by cluster_var (intercept + any slopes).
+    random_term_vars = [
+        v for v in posterior_vars
+        if "|" in v and v.split("|", 1)[1] == cluster_var and "_sigma" not in v
+    ]
 
-    if random_intercept_var is None:
-        raise ValueError(f"No random intercept found for '{cluster_var}'. "
+    if not random_term_vars:
+        raise ValueError(f"No random terms found for '{cluster_var}'. "
                         f"Available posterior vars: {posterior_vars}")
 
-    # Extract random effects
-    random_effects = idata.posterior[random_intercept_var]
+    for random_term_var in random_term_vars:
+        _plot_one_caterpillar(
+            idata, random_term_var, cluster_var,
+            save_path=save_path, glmm_name=glmm_name,
+        )
 
-    # Find the cluster dimension (exclude chain and draw)
-    cluster_dims = [d for d in random_effects.dims if d not in ("chain", "draw")]
-    if not cluster_dims:
-        raise ValueError(f"No cluster dimension found for '{random_intercept_var}'")
-    cluster_dim = cluster_dims[0]
+
+def _plot_one_caterpillar(idata, random_term_var, cluster_var, save_path=None, glmm_name=None):
+    """Render a single caterpillar plot for a specific random term variable.
+
+    For a single-dummy categorical predictor's random slope (e.g.
+    ``tone_id|llm`` with dims ``(chain, draw, tone_id__expr_dim,
+    llm__factor_dim)``), we squeeze the size-1 ``expr_dim`` first so the
+    plot iterates over the cluster levels (LLMs) — not the categorical
+    encoding's single dummy level.
+    """
+    random_effects = idata.posterior[random_term_var]
+
+    extra_dims = [d for d in random_effects.dims if d not in ("chain", "draw")]
+    if not extra_dims:
+        raise ValueError(f"No cluster dimension found for '{random_term_var}'")
+    # Squeeze any size-1 extra dim (binary categorical's expr_dim) so only
+    # the cluster dim (the grouping factor) remains.
+    for d in list(extra_dims):
+        if random_effects.sizes[d] == 1:
+            random_effects = random_effects.squeeze(d, drop=False)
+    extra_dims = [d for d in random_effects.dims if d not in ("chain", "draw")]
+    if len(extra_dims) != 1:
+        # If there are still multiple non-singleton extra dims, prefer the
+        # one whose name contains cluster_var (e.g. ``llm__factor_dim``).
+        match = [d for d in extra_dims if cluster_var in d]
+        cluster_dim = match[0] if match else extra_dims[0]
+    else:
+        cluster_dim = extra_dims[0]
     cluster_names = random_effects.coords[cluster_dim].values
 
-    # Compute summaries
     means = random_effects.mean(dim=["chain", "draw"]).values
     hdi_result = az.hdi(random_effects, hdi_prob=0.94)
-    hdi_values = hdi_result[random_intercept_var].values
+    hdi_values = hdi_result[random_term_var].values
 
-    # Sort by mean
     sorted_indices = np.argsort(means)
     cluster_names = [cluster_names[i] for i in sorted_indices]
     means = means[sorted_indices]
@@ -1142,22 +1186,25 @@ def plot_caterpillar(idata, cluster_var="scenario_id", save_path=None, glmm_name
     n_clusters = len(cluster_names)
     fig, ax = plt.subplots(figsize=(8, max(6, n_clusters * 0.3)))
 
-    # Draw zero reference line
     ax.axvline(x=0, color='black', linestyle='--', linewidth=0.8, alpha=0.7)
-
-    # Plot random effects with HDI
     colors = ['#d62728' if hdi_low > 0 or hdi_high < 0 else '#2ca02c'
               for hdi_low, hdi_high in zip(hdi_lows, hdi_highs)]
-
     for i, (mean, low, high, color) in enumerate(zip(means, hdi_lows, hdi_highs, colors)):
         ax.plot([low, high], [i, i], color=color, linewidth=1.5, solid_capstyle='round')
         ax.scatter([mean], [i], color=color, s=30, zorder=3)
 
     ax.set_yticks(range(n_clusters))
     ax.set_yticklabels(cluster_names, fontsize=8)
-    ax.set_xlabel("Random Intercept (log-odds)")
+    # Distinguish "intercept" from "slope" in the axis label.
+    term_label = random_term_var.split("|", 1)[0]
+    is_intercept = term_label.strip() == "1"
+    ax.set_xlabel(f"Random {'intercept' if is_intercept else f'slope on {term_label}'} (log-odds)")
     ax.set_ylabel(VARIABLE_LABELS.get(cluster_var, cluster_var))
-    ax.set_title(f"Caterpillar Plot: Random Effects by {VARIABLE_LABELS.get(cluster_var, cluster_var)}")
+    ax.set_title(
+        f"Caterpillar plot: {random_term_var} "
+        f"({'intercept' if is_intercept else 'slope'} by "
+        f"{VARIABLE_LABELS.get(cluster_var, cluster_var)})"
+    )
 
     # Add legend
     legend_elements = [

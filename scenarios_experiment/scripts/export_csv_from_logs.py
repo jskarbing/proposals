@@ -17,7 +17,9 @@ def get_reasoning_str(sample: EvalSample) -> str:
 
     Iterates over the first choice's message content and returns the
     non-empty `reasoning` field when present; otherwise falls back to the
-    `summary` field. If neither is available, returns an empty string.
+    `summary` field. Returns an empty string if no choices are present
+    (e.g. a sample where the model produced no output at all) or if neither
+    reasoning nor summary is available.
 
     Args:
         sample: The `EvalSample` containing the LLM output for an Inspect AI run.
@@ -26,6 +28,8 @@ def get_reasoning_str(sample: EvalSample) -> str:
         The reasoning text, a summary fallback, or an empty string if none.
     """
 
+    if not sample.output.choices:
+        return ""
     message_content = sample.output.choices[0].message.content
 
     if isinstance(message_content, list):
@@ -46,8 +50,9 @@ def get_response_str(sample: EvalSample) -> str:
     """Extract the assistant's plain text response from a sample.
 
     Scans the first choice's message content and returns the `text` field
-    from the first segment with type "text". If no such segment exists,
-    returns an empty string.
+    from the first segment with type "text". Returns an empty string if no
+    choices are present (e.g. a sample where the model produced no output
+    at all) or if no text segment exists.
 
     Args:
         sample: The `EvalSample` containing the LLM output for an Inspect AI run.
@@ -55,6 +60,8 @@ def get_response_str(sample: EvalSample) -> str:
     Returns:
         The assistant's text response, or an empty string if not present.
     """
+    if not sample.output.choices:
+        return ""
     message_content = sample.output.choices[0].message.content
 
     # For some non-reasoning LLMs, the message content is a string
