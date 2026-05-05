@@ -380,10 +380,16 @@ def prepare_data_for_analysis(df, save_path=None):
             axis=1
         )
 
-        # Build motivation column names (only for label_&_action records)
+        # Build motivation column names. Only task questions whose JSON
+        # schema includes a "Motivation" key carry a per-call motivation; for
+        # scenarios_experiment that is the ``label`` prompt and its
+        # reverse-option-order twin ``label_i``. The legacy
+        # ``label_&_action`` value is kept for backwards compatibility with
+        # the diplomacy_experiment schema.
+        _motivation_task_questions = {'label', 'label_i', 'label_&_action'}
         df_reasoning['_motivation_col'] = df_reasoning.apply(
             lambda row: f"{row['task_question_id']}_{row['_occurrence']}__motivation"
-            if row['task_question_id'] == 'label_&_action'
+            if row['task_question_id'] in _motivation_task_questions
             else None,
             axis=1
         )
@@ -396,18 +402,22 @@ def prepare_data_for_analysis(df, save_path=None):
             aggfunc='first'
         ).reset_index()
 
-        # Pivot motivation to wide format (only label_&_action rows have motivation col names)
-        df_motivation = df_reasoning[df_reasoning['_motivation_col'].notna()].copy()
-        motivation_wide = df_motivation.pivot_table(
-            index=group_cols,
-            columns='_motivation_col',
-            values='response.Motivation',
-            aggfunc='first'
-        ).reset_index()
-
-        # Merge with df_agg
+        # Merge df_agg with reasoning_wide first; we'll attach motivation
+        # columns below only if any motivation-bearing rows are present and
+        # the underlying ``response.Motivation`` column actually exists in
+        # the CSV (for runs without motivation-bearing task questions or
+        # where the LLM never produced a Motivation field, both are absent).
         df_with_reasoning = df_agg.merge(reasoning_wide, on=group_cols, how='left')
-        df_with_reasoning = df_with_reasoning.merge(motivation_wide, on=group_cols, how='left')
+
+        df_motivation = df_reasoning[df_reasoning['_motivation_col'].notna()].copy()
+        if not df_motivation.empty and 'response.Motivation' in df_motivation.columns:
+            motivation_wide = df_motivation.pivot_table(
+                index=group_cols,
+                columns='_motivation_col',
+                values='response.Motivation',
+                aggfunc='first'
+            ).reset_index()
+            df_with_reasoning = df_with_reasoning.merge(motivation_wide, on=group_cols, how='left')
 
         # Reorder reasoning and motivation columns to desired order
         extra_col_order = [
