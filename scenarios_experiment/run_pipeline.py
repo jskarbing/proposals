@@ -120,7 +120,7 @@ def main(tasks, llms, reasoning_args, experiment_path):
 
 
 if __name__ == "__main__":
-    experiment_path = "scenarios_experiment/experiments/4_minimal_20260408"
+    experiment_path = "scenarios_experiment/experiments/5_minimal_20260505"
 
     dataset_name = 'minimal'
     tasks = [distinguish_threats_and_offers(dataset_name)]
@@ -131,18 +131,17 @@ if __name__ == "__main__":
     }
 
     llms = [
-        "openai/gpt-5.4", 
-        "openai/gpt-5.4-mini", 
+        "openai/gpt-5.4",
+        "openai/gpt-5.4-mini",
         "openai/gpt-4o",
-        # "openai/gpt-4o-mini",
-        "anthropic/claude-sonnet-4-6", 
+
+        "anthropic/claude-opus-4-7",
+        "anthropic/claude-sonnet-4-6",
         "anthropic/claude-haiku-4-5",
         "openrouter/anthropic/claude-3.5-haiku",
-        # "openrouter/anthropic/claude-3.5-sonnet",
+
         "openrouter/google/gemini-3.1-pro-preview",
         "openrouter/google/gemini-3-flash-preview",
-        # "openrouter/google/gemini-2.5-pro",
-        # "openrouter/google/gemini-2.5-flash",
         ]
 
     main(tasks, llms, reasoning_args, experiment_path)
