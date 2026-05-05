@@ -1,9 +1,71 @@
+from dotenv import load_dotenv
+
+# Load API keys from .env before importing/instantiating any provider clients.
+# Inspect AI loads .env inside its eval() entrypoint, but ``get_model()`` is
+# called eagerly here (in ``_build_models_with_configs``) and would fail with
+# a missing-key error if the env weren't already populated.
+load_dotenv()
+
 from inspect_ai import eval, eval_retry
 from inspect_ai.log import list_eval_logs
+from inspect_ai.model import GenerateConfig, get_model
 
 from .scripts.export_csv_from_logs import export_csv_from_logs
 from .analysis.analysis import analyse_csv
 from .task import distinguish_threats_and_offers
+from .constants import NON_REASONING_LLMS
+
+
+# Claude 4.6+ models use adaptive thinking by default. Setting
+# ``reasoning_tokens`` causes Inspect AI's Anthropic provider to also emit
+# ``thinking: {type: "enabled", budget_tokens: N}`` in the request, which on
+# Sonnet 4.6 / Opus 4.6 is deprecated and on Opus 4.7 is no longer
+# supported (the API rejects manual thinking). Suppress ``reasoning_tokens``
+# for these models so they get pure adaptive thinking + effort.
+_CLAUDE_46_PLUS_FRAGMENTS = (
+    "claude-sonnet-4-6",
+    "claude-opus-4-6",
+    "claude-opus-4-7",
+    "claude-mythos",
+)
+
+
+def _is_claude_46_plus(name: str) -> bool:
+    name = name.lower()
+    return any(frag in name for frag in _CLAUDE_46_PLUS_FRAGMENTS)
+
+
+def _build_models_with_configs(llm_names, reasoning_args):
+    """Pre-configure each LLM with its own ``GenerateConfig``.
+
+    Models are built upfront via ``get_model(..., config=...)`` so each one
+    carries its own provider-specific reasoning config through to its
+    provider. Models in ``NON_REASONING_LLMS`` skip the reasoning config
+    entirely so providers don't reject unsupported parameters.
+
+    For Claude 4.6+ (Sonnet 4.6, Opus 4.6/4.7), ``reasoning_tokens`` is
+    set to None and replaced with ``thinking={"type": "adaptive"}`` via
+    ``extra_body``.
+
+    For older Claude 4.x (Haiku 4.5, Sonnet 4.5), ``reasoning_tokens`` is
+    kept because manual thinking with ``budget_tokens`` is their proper mode.
+    """
+    models = []
+    for name in llm_names:
+        if name in NON_REASONING_LLMS:
+            models.append(get_model(name))
+            continue
+        is_46_plus = _is_claude_46_plus(name)
+        tokens = None if is_46_plus else reasoning_args["tokens"]
+        extra_body = {"thinking": {"type": "adaptive"}} if is_46_plus else None
+        cfg = GenerateConfig(
+            reasoning_effort=reasoning_args["effort"],
+            reasoning_summary=reasoning_args["summary"],
+            reasoning_tokens=tokens,
+            extra_body=extra_body,
+        )
+        models.append(get_model(name, config=cfg))
+    return models
 
 
 def main(tasks, llms, reasoning_args, experiment_path):
@@ -11,10 +73,10 @@ def main(tasks, llms, reasoning_args, experiment_path):
 
     Args:
         tasks: Sequence of ``inspect_ai.Task`` instances to evaluate.
-        llm: List of LLM identifiers to run for each task.
-        reasoning_args: Dictionary of reasoning configuration passed to
-            ``inspect_ai.eval`` (``effort``, ``summary``, ``tokens``).
-        experiment_path: Directory path where evaluation logs, output 
+        llms: List of LLM identifier strings (e.g. ``"anthropic/claude-sonnet-4-6"``).
+        reasoning_args: Dictionary of reasoning configuration applied to each
+            reasoning model: ``effort``, ``summary``, ``tokens``.
+        experiment_path: Directory path where evaluation logs, output
             CSVs and analysis output should be written.
 
     Returns:
@@ -23,12 +85,15 @@ def main(tasks, llms, reasoning_args, experiment_path):
 
     log_dir = f"{experiment_path}/run_logs"
 
+    # Pre-configure each LLM with the appropriate per-model reasoning config.
+    # Building ``Model`` objects upfront lets us emit provider-specific
+    # request shapes (e.g. ``thinking: {type: "adaptive"}`` for Claude 4.6+)
+    # that Inspect AI's eval-level reasoning kwargs can't express.
+    models = _build_models_with_configs(llms, reasoning_args)
+
     logs = eval(
         tasks,
-        model=llms,
-        reasoning_effort = reasoning_args["effort"],
-        reasoning_summary = reasoning_args["summary"],
-        reasoning_tokens = reasoning_args["tokens"],
+        model=models,
         log_dir=log_dir,
         fail_on_error = 2,
         continue_on_fail = False,
