@@ -5,9 +5,7 @@ from statsmodels.stats.inter_rater import fleiss_kappa
 # Mapping from outcome variable to (count_col_1, count_col_2, total_col)
 FLEISS_KAPPA_VARIABLES = {
     'num_threats': ('num_threats', 'num_offers', 'num_to_responses'),
-    'num_reject': ('num_reject', 'num_accept', 'num_action_responses'),
     'num_worse_off': ('num_worse_off', 'num_better_off', 'num_bw_responses'),
-    'num_coercive': ('num_coercive', 'num_non_coercive', 'num_coercion_responses'),
 }
 
 

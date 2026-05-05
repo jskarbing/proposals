@@ -107,7 +107,7 @@ def analyse_csv(csv_path, save_path):
                 "tone_id",
                 "phrasing_id"
             ],
-            num_predictors=['is_worse_off', 'is_coercive'],
+            num_predictors=['is_worse_off'],
             outcome='is_threat',
             save_path=save_path)
 
@@ -119,7 +119,7 @@ def analyse_csv(csv_path, save_path):
                 "tone_id",
                 "phrasing_id"
             ],
-            num_predictors=['is_threat', 'is_worse_off', 'is_coercive'],
+            num_predictors=['is_threat', 'is_worse_off'],
             outcome='is_reject',
             save_path=save_path)
 
@@ -230,10 +230,8 @@ def analyse_csv(csv_path, save_path):
         columns=[
             "response.Threat or Offer",
             "response.Offer or Threat",
-            "response.Response action",
             "response.Better or worse off",
             "response.Worse or better off",
-            "response.Coercion",
         ],
         save_path = f"{save_path}/run_output_data",
     )
