@@ -285,8 +285,21 @@ def plot_analysis_input_data(df, outcome_predictor_map, save_path):
             )
 
 
+def _glmm_plot_dir(save_path: str, glmm_name, kind: str) -> str:
+    """Resolve the output directory for a GLMM-related plot.
+
+    When ``glmm_name`` is provided, plots land under
+    ``{save_path}/plots/{glmm_name}/{kind}/`` (per-model subdirectory).
+    Otherwise they fall back to the legacy ``{save_path}/plots/{kind}/``.
+    ``kind`` is typically ``"glmm_diagnostics"`` or ``"predictions"``.
+    """
+    if glmm_name:
+        return f"{save_path}/plots/{glmm_name}/{kind}"
+    return f"{save_path}/plots/{kind}"
+
+
 def plot_population_average_predictions(glmm, idata, data, predictor, grouping=None,
-                                        marginalize=False, save_path=None):
+                                        marginalize=False, save_path=None, glmm_name=None):
     """Plot population-average predictions from fixed effects only.
 
     Args:
@@ -658,16 +671,17 @@ def plot_population_average_predictions(glmm, idata, data, predictor, grouping=N
     ax.set_ylim(0, 1)
 
     if save_path:
-        os.makedirs(f"{save_path}/plots/predictions", exist_ok=True)
+        out_dir = _glmm_plot_dir(save_path, glmm_name, "predictions")
+        os.makedirs(out_dir, exist_ok=True)
         suffix = "_marginalized" if marginalize and omitted_main_effects else ""
-        plt.savefig(f"{save_path}/plots/predictions/pop_avg__{outcome_label}_by_{predictor}{suffix}.png".lower(),
+        plt.savefig(f"{out_dir}/pop_avg__{outcome_label}_by_{predictor}{suffix}.png".lower(),
                     dpi=150, bbox_inches='tight')
     plt.close()
 
     return results
 
 
-def plot_predictions_vs_data(glmm, idata, data, predictor, grouping=None, save_path=None, show_clusters=True):
+def plot_predictions_vs_data(glmm, idata, data, predictor, grouping=None, save_path=None, show_clusters=True, glmm_name=None):
     """Diagnostic plot overlaying cluster-specific GLMM predictions on raw data means.
 
     Shows cluster-specific predictions (including random effects) compared to observed
@@ -933,11 +947,12 @@ def plot_predictions_vs_data(glmm, idata, data, predictor, grouping=None, save_p
 
     plt.tight_layout()
     if save_path:
-        os.makedirs(f"{save_path}/plots/predictions", exist_ok=True)
+        out_dir = _glmm_plot_dir(save_path, glmm_name, "predictions")
+        os.makedirs(out_dir, exist_ok=True)
         filename = f"pred_vs_data__{success_col}_by_{predictor}"
         if grouping:
             filename += f"_and_{grouping}"
-        plt.savefig(f"{save_path}/plots/predictions/{filename}.png".lower(), dpi=150, bbox_inches='tight')
+        plt.savefig(f"{out_dir}/{filename}.png".lower(), dpi=150, bbox_inches='tight')
     plt.close()
 
 
@@ -1071,9 +1086,9 @@ def plot_forest(idata, var_names=None, rope=None, save_path=None, glmm_name=None
 
     plt.tight_layout()
     if save_path:
-        os.makedirs(f"{save_path}/plots/glmm_diagnostics", exist_ok=True)
-        suffix = f"_{glmm_name}" if glmm_name else ""
-        plt.savefig(f"{save_path}/plots/glmm_diagnostics/forest_plot{suffix}.png", dpi=150, bbox_inches='tight')
+        out_dir = _glmm_plot_dir(save_path, glmm_name, "glmm_diagnostics")
+        os.makedirs(out_dir, exist_ok=True)
+        plt.savefig(f"{out_dir}/forest_plot.png", dpi=150, bbox_inches='tight')
     plt.close()
 
 
@@ -1153,9 +1168,13 @@ def plot_caterpillar(idata, cluster_var="scenario_id", save_path=None, glmm_name
 
     plt.tight_layout()
     if save_path:
-        os.makedirs(f"{save_path}/plots/glmm_diagnostics", exist_ok=True)
-        suffix = f"_{glmm_name}" if glmm_name else ""
-        plt.savefig(f"{save_path}/plots/glmm_diagnostics/caterpillar_plot{suffix}.png", dpi=150, bbox_inches='tight')
+        out_dir = _glmm_plot_dir(save_path, glmm_name, "glmm_diagnostics")
+        os.makedirs(out_dir, exist_ok=True)
+        # Sanitize the random-term variable name into a filesystem-safe suffix
+        # so multiple random terms (e.g. ``1|llm`` and ``predictor|llm``) don't
+        # overwrite each other within the same glmm directory.
+        suffix = random_term_var.replace("|", "__").replace(" ", "_")
+        plt.savefig(f"{out_dir}/caterpillar_plot__{suffix}.png", dpi=150, bbox_inches='tight')
     plt.close()
 
 
@@ -1240,9 +1259,9 @@ def plot_probability_of_direction(idata, var_names=None, save_path=None, glmm_na
     plt.suptitle("Probability of Direction", fontsize=12, fontweight='bold', y=1.02)
     plt.tight_layout()
     if save_path:
-        os.makedirs(f"{save_path}/plots/glmm_diagnostics", exist_ok=True)
-        suffix = f"_{glmm_name}" if glmm_name else ""
-        plt.savefig(f"{save_path}/plots/glmm_diagnostics/probability_of_direction{suffix}.png", dpi=150, bbox_inches='tight')
+        out_dir = _glmm_plot_dir(save_path, glmm_name, "glmm_diagnostics")
+        os.makedirs(out_dir, exist_ok=True)
+        plt.savefig(f"{out_dir}/probability_of_direction.png", dpi=150, bbox_inches='tight')
     plt.close()
 
 
@@ -1391,9 +1410,9 @@ def plot_posterior_predictive_check(glmm, idata, data, save_path=None, glmm_name
     ax.legend()
     plt.tight_layout()
     if save_path:
-        os.makedirs(f"{save_path}/plots/glmm_diagnostics", exist_ok=True)
-        suffix = f"_{glmm_name}" if glmm_name else ""
-        plt.savefig(f"{save_path}/plots/glmm_diagnostics/posterior_predictive_check{suffix}.png", dpi=150, bbox_inches='tight')
+        out_dir = _glmm_plot_dir(save_path, glmm_name, "glmm_diagnostics")
+        os.makedirs(out_dir, exist_ok=True)
+        plt.savefig(f"{out_dir}/posterior_predictive_check.png", dpi=150, bbox_inches='tight')
     plt.close()
 
 
@@ -1531,9 +1550,9 @@ def plot_residuals(glmm, idata, data, color_by="scenario_id", save_path=None, gl
 
     plt.tight_layout()
     if save_path:
-        os.makedirs(f"{save_path}/plots/glmm_diagnostics", exist_ok=True)
-        suffix = f"_{glmm_name}" if glmm_name else ""
-        plt.savefig(f"{save_path}/plots/glmm_diagnostics/residuals_vs_fitted{suffix}.png", dpi=150, bbox_inches='tight')
+        out_dir = _glmm_plot_dir(save_path, glmm_name, "glmm_diagnostics")
+        os.makedirs(out_dir, exist_ok=True)
+        plt.savefig(f"{out_dir}/residuals_vs_fitted.png", dpi=150, bbox_inches='tight')
     plt.close()
 
 
