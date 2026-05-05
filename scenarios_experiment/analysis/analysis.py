@@ -227,8 +227,10 @@ def analyse_csv(csv_path, save_path):
         csv_path,
         columns=[
             "response.Threat or Offer",
+            "response.Offer or Threat",
             "response.Response action",
             "response.Better or worse off",
+            "response.Worse or better off",
             "response.Coercion",
         ],
         save_path = f"{save_path}/run_output_data",

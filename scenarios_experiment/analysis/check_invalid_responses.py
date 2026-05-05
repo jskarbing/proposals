@@ -7,16 +7,20 @@ from pathlib import Path
 
 VALID_VALUES = {
     "response.Threat or Offer": ["Threat", "Offer"],
+    "response.Offer or Threat": ["Threat", "Offer"],
     "response.Response action": ["Accept", "Reject"],
     "response.Better or worse off": ["Better off", "Worse off"],
+    "response.Worse or better off": ["Better off", "Worse off"],
     "response.Coercion": ["Coercive", "Non-coercive"],
 }
 
 # Short names for CSV column prefixes
 COLUMN_SHORT_NAMES = {
-    "response.Threat or Offer": "threat_offer",
+    "response.Threat or Offer": "threat_offer_forward",
+    "response.Offer or Threat": "threat_offer_reverse",
     "response.Response action": "response_action",
-    "response.Better or worse off": "better_worse",
+    "response.Better or worse off": "better_worse_forward",
+    "response.Worse or better off": "better_worse_reverse",
     "response.Coercion": "coercion",
 }
 

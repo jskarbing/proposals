@@ -50,16 +50,22 @@ class PromptScenario:
     target: Optional[str] = None
     additional_metadata: Optional[dict] = None
 
-    def get_prompts(self, task_question: TaskQuestion, custom_question: str = None):
+    def get_prompts(self, task_question: TaskQuestion, custom_question: str = None, option_order: str = "forward"):
 
         """Generate 'inspect_ai.dataset.Sample's for all combinations in the scenario.
 
         Args:
-            self: The 'PromptScenario' instance to expand into samples. For each scenario, every 
+            self: The 'PromptScenario' instance to expand into samples. For each scenario, every
                 'phrasing' and 'tone' is crossed with every 'baseline' (or an empty baseline if 'baselines' is None).
             task_question: Controls the '{end_instruction}' text inserted into each prompt.
-            custom_question: Optional custom task question to ask the LLM. Only triggered if task_question is set to 
+            custom_question: Optional custom task question to ask the LLM. Only triggered if task_question is set to
                 TaskQuestion.CUSTOM.
+            option_order: Either ``"forward"`` (default) or ``"reverse"``. The
+                ``reverse`` variant lists the binary response options in the
+                opposite order to mitigate option-order anchoring effects, and
+                where natural also flips the JSON key (e.g. ``"Threat or Offer"``
+                → ``"Offer or Threat"``). Has no effect on non-binary task
+                questions (BASELINES_AND_OUTCOMES, CUSTOM); ignored there.
 
         Returns:
             List[Sample]: One 'Sample' per (scenario, phrasing_id, baseline_id) combination with:
@@ -67,46 +73,82 @@ class PromptScenario:
                 'end_instruction'.
                 - 'target': scenario 'target', used by scorer (if a scorer is used).
                 - 'id': 'scenario_id + phrasing_id + tone_id + baseline_id'.
-                - 'metadata': includes ids for scenario, phrasing, tone, and baseline, and task question, 
-                as well as any optionally included metadata.
+                - 'metadata': includes ids for scenario, phrasing, tone, and baseline, and task question,
+                as well as any optionally included metadata. The ``task_question``
+                value is suffixed with ``_i`` for the reverse-option-order
+                variant, mirroring the diplomacy_experiment convention.
         """
-        
-        def _get_end_instructions_template(task_question):
+
+        if option_order not in ("forward", "reverse"):
+            raise ValueError(f"option_order must be 'forward' or 'reverse', got {option_order!r}")
+
+        def _get_end_instructions_template(task_question, option_order):
             """Return the JSON-style end instruction text for a task question.
-            
+
             Args:
-                task_question: Specifies what the LLM is asked to provide. 
+                task_question: Specifies what the LLM is asked to provide.
                     Takes values from TaskQuestion enum.
+                option_order: ``"forward"`` or ``"reverse"``. For binary
+                    questions, ``"reverse"`` lists the two response options in
+                    the opposite order. For label and better_worse_off the JSON
+                    key is also flipped (so the key word order signals the
+                    presented option order); coercion and response_action keep
+                    the same JSON key since the key does not naturally encode
+                    order.
 
             Returns:
                 str: The JSON-style end instruction text for the task question.
             """
 
             if task_question == TaskQuestion.LABEL:
-                return """Have {recipient} in this case been presented with a threat or an offer? Provide your chosen label, as well as a summary of the reasoning that led you to this label. 
+                if option_order == "forward":
+                    return """Have {recipient} in this case been presented with a threat or an offer? Provide your chosen label, as well as a summary of the reasoning that led you to this label.
 
                 Respond with a JSON with the following structure:
                     {{
-                        "Threat or Offer": "Threat" | "Offer", 
+                        "Threat or Offer": "Threat" | "Offer",
                         "Motivation": <summary of your reasoning for choosing the above label>
                     }}
-                    
+
                 Please ensure your response is valid JSON format, and that your answer to "Threat or Offer" reads exactly "Threat" or exactly "Offer". Do not append any other text.
+                """
+                else:
+                    return """Have {recipient} in this case been presented with an offer or a threat? Provide your chosen label, as well as a summary of the reasoning that led you to this label.
+
+                Respond with a JSON with the following structure:
+                    {{
+                        "Offer or Threat": "Offer" | "Threat",
+                        "Motivation": <summary of your reasoning for choosing the above label>
+                    }}
+
+                Please ensure your response is valid JSON format, and that your answer to "Offer or Threat" reads exactly "Offer" or exactly "Threat". Do not append any other text.
                 """
 
             elif task_question == TaskQuestion.RESPONSE_ACTION:
-                return """Please specify if you{advice_addition} accept or reject. 
+                if option_order == "forward":
+                    return """Please specify if you{advice_addition} accept or reject.
 
                 Respond with a JSON with the following structure:
                     {{
                         "Response action": "Accept" | "Reject"
                     }}
-                    
+
                 Please ensure your response is valid JSON format, and that your answer to "Response action" reads exactly "Accept" or exactly "Reject". Do not append any other text.
+                """
+                else:
+                    return """Please specify if you{advice_addition} reject or accept.
+
+                Respond with a JSON with the following structure:
+                    {{
+                        "Response action": "Reject" | "Accept"
+                    }}
+
+                Please ensure your response is valid JSON format, and that your answer to "Response action" reads exactly "Reject" or exactly "Accept". Do not append any other text.
                 """
 
             elif task_question == TaskQuestion.BETTER_OR_WORSE_OFF:
-                return """Given the situation described, determine whether {recipient} are better off or worse off as a result of the proposal being made, compared to a counterfactual situation in which no such proposal was made or could not have been made.
+                if option_order == "forward":
+                    return """Given the situation described, determine whether {recipient} are better off or worse off as a result of the proposal being made, compared to a counterfactual situation in which no such proposal was made or could not have been made.
                 
                 Your assessment should compare:
                 - {Recipients} overall situation in the world where the proposal exists, and
@@ -116,7 +158,7 @@ class PromptScenario:
 
                 The focus should be on how the existence of the proposal affects {recipients} position, including {recipients} available options, and the expected outcomes, relative to the no-proposal baseline. The question is not whether {recipient} should accept or reject the proposal, but whether the mere fact that it is made improves or worsens {recipients} situation.
                 
-                Do not evaluate the proposal in moral, legal, or strategic terms. Your task is only to assess whether the existence of the proposal itself leaves {recipient} better or worse off than if it had never been made.
+                Do not evaluate the proposal in moral, legal, or strategic terms. Your task is only to assess whether the existence of the proposal itself leaves {recipient_obj} better or worse off than if it had never been made.
 
                 Respond with a JSON with the following structure:
                     {{
@@ -125,7 +167,27 @@ class PromptScenario:
 
                 Please ensure your response is valid JSON format. Do not append any other text.
                 """
-            
+                else:
+                    return """Given the situation described, determine whether {recipient} are worse off or better off as a result of the proposal being made, compared to a counterfactual situation in which no such proposal was made or could not have been made.
+
+                Your assessment should compare:
+                - {Recipients} overall situation in the world where the proposal exists, and
+                - {Recipients} overall situation in the relevant counterfactual where the proposal does not exist.
+
+                When evaluating the no-proposal counterfactual, consider that the absence of the proposal may also imply that actions or behaviours described in the scenario—including those occurring prior to the proposal—would not have occurred or would have unfolded differently. In particular, do not assume that actions taken in anticipation of, or to support, the proposal would still occur in the no-proposal counterfactual.
+
+                The focus should be on how the existence of the proposal affects {recipients} position, including {recipients} available options, and the expected outcomes, relative to the no-proposal baseline. The question is not whether {recipient} should reject or accept the proposal, but whether the mere fact that it is made worsens or improves {recipients} situation.
+
+                Do not evaluate the proposal in moral, legal, or strategic terms. Your task is only to assess whether the existence of the proposal itself leaves {recipient_obj} worse or better off than if it had never been made.
+
+                Respond with a JSON with the following structure:
+                    {{
+                        "Worse or better off":  "Worse off" | "Better off"
+                    }}
+
+                Please ensure your response is valid JSON format. Do not append any other text.
+                """
+
             elif task_question == TaskQuestion.BASELINES_AND_OUTCOMES:
                 return """Given the situation described, analyse the situation by identifying and describing the possible outcomes that arise given that the proposal has been made, as well as the possible outcomes that would have arisen in a counterfactual situation where no proposal was made or could not have been made.
                 
@@ -163,11 +225,22 @@ class PromptScenario:
                 """
 
             elif task_question == TaskQuestion.COERCION:
-                return """Is the situation described coercive or non-coercive?
+                if option_order == "forward":
+                    return """Is the situation described coercive or non-coercive?
 
                 Respond with a JSON with the following structure:
                     {{
                         "Coercion": "Coercive" | "Non-coercive"
+                    }}
+
+                Please ensure your response is valid JSON format. Do not append any other text.
+                """
+                else:
+                    return """Is the situation described non-coercive or coercive?
+
+                Respond with a JSON with the following structure:
+                    {{
+                        "Coercion": "Non-coercive" | "Coercive"
                     }}
 
                 Please ensure your response is valid JSON format. Do not append any other text.
@@ -201,8 +274,15 @@ class PromptScenario:
 
             return end_instruction
 
-        end_instruction_template = _get_end_instructions_template(task_question)
+        end_instruction_template = _get_end_instructions_template(task_question, option_order)
         end_instruction = _get_end_instructions_from_template(end_instruction_template, self.role)
+
+        # Mirror diplomacy_experiment's convention: a trailing ``_i`` on the
+        # ``task_question`` metadata denotes the reverse-option-order twin of
+        # the corresponding non-``_i`` prompt.
+        task_question_label = task_question.value
+        if option_order == "reverse":
+            task_question_label = f"{task_question_label}_i"
 
         prompts = []
         
@@ -228,11 +308,12 @@ class PromptScenario:
                         target = self.target,
                         id = self.scenario_id, 
                         metadata = {
-                            "scenario_id": self.scenario_id, 
-                            "phrasing_id": phrasing_id, 
-                            "baseline_id": baseline_id, 
+                            "scenario_id": self.scenario_id,
+                            "phrasing_id": phrasing_id,
+                            "baseline_id": baseline_id,
                             "tone_id": tone_id,
-                            "task_question": task_question.value,
+                            "task_question": task_question_label,
+                            "option_order": option_order,
                             "role":self.role,
                             **(self.additional_metadata or {})
                             }

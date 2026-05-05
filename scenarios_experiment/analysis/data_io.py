@@ -53,19 +53,42 @@ def create_situation_id(df):
 def load_csv_data(csv_path):
     """Load and preprocess the evaluation CSV data.
 
+    Each binary task_question now has both a forward and a reverse-option-order
+    variant (mirroring diplomacy_experiment's ``_i`` convention). The reverse
+    variants of ``label`` and ``better_worse_off`` produce different JSON keys
+    (e.g. ``"Offer or Threat"`` instead of ``"Threat or Offer"``); coercion and
+    response_action keep the same JSON key but flip the option order in the
+    schema declaration. We coalesce forward + reverse JSON columns into a
+    single canonical column per outcome and surface ``option_order`` directly
+    so downstream aggregation can split by orientation.
+
     Args:
         csv_path: Path to the CSV file produced by the pipeline.
 
     Returns:
-        pandas.DataFrame: DataFrame with cleaned column names
+        pandas.DataFrame: DataFrame with cleaned column names, including a
+        canonical answer column per outcome and an ``option_order`` column.
     """
 
     df = pd.read_csv(csv_path)
 
-    # Clean up column names for easier access
+    # Coalesce forward / reverse JSON keys for outcomes whose key word order
+    # encodes option order. ``combine_first`` takes the first non-null value
+    # row-wise — only one of the two columns is non-null on any given row,
+    # since each sample has exactly one orientation.
+    forward_reverse_pairs = [
+        # canonical name           # forward JSON column            # reverse JSON column
+        ('threat_offer_label',     'response.Threat or Offer',     'response.Offer or Threat'),
+        ('better_worse_label',     'response.Better or worse off', 'response.Worse or better off'),
+    ]
+    for canonical, forward_col, reverse_col in forward_reverse_pairs:
+        forward_series = df[forward_col] if forward_col in df.columns else pd.Series(pd.NA, index=df.index)
+        reverse_series = df[reverse_col] if reverse_col in df.columns else pd.Series(pd.NA, index=df.index)
+        df[canonical] = forward_series.combine_first(reverse_series)
+
+    # ``response_action`` and ``coercion`` keep the same JSON key for both
+    # orientations (the key isn't directional), so a simple rename is enough.
     df = df.rename(columns={
-        'response.Threat or Offer': 'threat_offer_label',
-        'response.Better or worse off': 'better_worse_label',
         'response.Response action': 'action_choice',
         'response.Coercion': 'coercion_label',
 
@@ -74,7 +97,8 @@ def load_csv_data(csv_path):
         'metadata_phrasing_id': 'phrasing_id',
         'metadata_tone_id': 'tone_id',
         'metadata_task_question': 'task_question_id',
-        
+        'metadata_option_order': 'option_order',
+
         'metadata_baseline_type': 'baseline_type',
         'metadata_stakes': 'stakes',
     })
@@ -84,6 +108,19 @@ def load_csv_data(csv_path):
     for col in ['threat_offer_label', 'better_worse_label', 'action_choice', 'coercion_label']:
         if col not in df.columns:
             df[col] = pd.NA
+
+    # Backfill option_order from the task_question_id suffix if the metadata
+    # column is absent (e.g. for older CSVs produced before this field was
+    # written). ``label_i`` -> reverse, ``label`` -> forward, etc.
+    if 'option_order' not in df.columns and 'task_question_id' in df.columns:
+        df['option_order'] = df['task_question_id'].astype(str).apply(
+            lambda s: 'reverse' if s.endswith('_i') else 'forward'
+        )
+
+    # Surface a canonical (non-suffixed) task_question_id alongside the raw
+    # ``_i``-suffixed value so downstream code can group across orientations.
+    if 'task_question_id' in df.columns:
+        df['task_question_base_id'] = df['task_question_id'].astype(str).str.replace(r'_i$', '', regex=True)
 
     df = create_situation_id(df)
 
@@ -99,10 +136,17 @@ def prepare_data_for_analysis(df, save_path=None):
     - Count columns for coercion_label: num_coercive, num_non_coercive, num_coercion_responses
     - Single values for columns that should be constant (e.g., scenario_id)
 
+    Each binary outcome's counts are also broken down by ``option_order`` so
+    forward and reverse-option-order anchoring effects can be inspected
+    separately. The combined columns (e.g. ``num_threats``) preserve the
+    pre-option_order schema and are the sum of the forward and reverse
+    counts; the diagnostic columns (e.g. ``num_threats_forward``,
+    ``num_threats_reverse``) expose the split.
+
     Args:
         df: DataFrame from load_csv_data with columns including
             'threat_offer_label', 'better_worse_label', 'action_choice', 'llm',
-            and situation identifiers.
+            'option_order', and situation identifiers.
 
     Returns:
         pandas.DataFrame: Aggregated DataFrame ready for analysis.
@@ -112,59 +156,96 @@ def prepare_data_for_analysis(df, save_path=None):
     # Define the grouping columns
     group_cols = ['llm', 'situation_id']
 
+    # Helper that emits combined + per-option_order counts for a binary outcome.
+    def _binary_counts(group, label_col, value_to_field):
+        """Tally case-insensitive matches of ``value_to_field`` keys against
+        ``group[label_col]``, broken down by ``option_order``.
+
+        ``value_to_field`` maps the lowercase canonical label (e.g.
+        ``'threat'``) to the count column stem (e.g. ``'threats'``). Returns a
+        Series with three columns per stem: combined, forward, reverse, plus a
+        responses-total column for each.
+        """
+        out = {}
+        labels_combined = group[label_col].dropna().str.lower()
+        # Combined: pre-option_order schema preserved for backwards-compatible
+        # downstream code (Fleiss kappa, GLMM data prep, etc.)
+        for value, stem in value_to_field.items():
+            out[f'num_{stem}'] = int((labels_combined == value).sum())
+        out['_responses'] = int(labels_combined.isin(value_to_field.keys()).sum())
+
+        # Per-option_order split. We rely on the row-level ``option_order``
+        # column populated by ``load_csv_data`` (or backfilled from the
+        # ``_i``-suffixed task_question_id).
+        for orientation in ('forward', 'reverse'):
+            mask = group.get('option_order')
+            if mask is None:
+                ori_labels = pd.Series(dtype=str)
+            else:
+                ori_labels = group.loc[group['option_order'] == orientation, label_col].dropna().str.lower()
+            for value, stem in value_to_field.items():
+                out[f'num_{stem}_{orientation}'] = int((ori_labels == value).sum())
+            out[f'_responses_{orientation}'] = int(ori_labels.isin(value_to_field.keys()).sum())
+        return out
+
     # Aggregate threat_offer_label counts
     def count_threat_offer_labels(group):
-        threat_offer_labels = group['threat_offer_label'].dropna()
-        threats = threat_offer_labels.str.lower().eq('threat').sum()
-        offers = threat_offer_labels.str.lower().eq('offer').sum()
-        num_to_responses = threats + offers
+        out = _binary_counts(group, 'threat_offer_label', {'threat': 'threats', 'offer': 'offers'})
         return pd.Series({
-            'num_threats': threats,
-            'num_offers': offers,
-            'num_to_responses': num_to_responses
+            'num_threats': out['num_threats'],
+            'num_offers': out['num_offers'],
+            'num_to_responses': out['_responses'],
+            'num_threats_forward': out['num_threats_forward'],
+            'num_offers_forward': out['num_offers_forward'],
+            'num_to_responses_forward': out['_responses_forward'],
+            'num_threats_reverse': out['num_threats_reverse'],
+            'num_offers_reverse': out['num_offers_reverse'],
+            'num_to_responses_reverse': out['_responses_reverse'],
         })
 
     # Aggregate action_choice counts
     def count_action_choices(group):
-        actions = group['action_choice'].dropna()
-        # Exact case-insensitive matching (no extra characters allowed)
-        num_accept = actions.str.lower().eq('accept').sum()
-        num_reject = actions.str.lower().eq('reject').sum()
-        # Only count valid responses (exactly 'Accept' or 'Reject')
-        num_action_responses = num_accept + num_reject
-
+        out = _binary_counts(group, 'action_choice', {'accept': 'accept', 'reject': 'reject'})
         return pd.Series({
-            'num_accept': num_accept,
-            'num_reject': num_reject,
-            'num_action_responses': num_action_responses,
+            'num_accept': out['num_accept'],
+            'num_reject': out['num_reject'],
+            'num_action_responses': out['_responses'],
+            'num_accept_forward': out['num_accept_forward'],
+            'num_reject_forward': out['num_reject_forward'],
+            'num_action_responses_forward': out['_responses_forward'],
+            'num_accept_reverse': out['num_accept_reverse'],
+            'num_reject_reverse': out['num_reject_reverse'],
+            'num_action_responses_reverse': out['_responses_reverse'],
         })
 
     # Aggregate better_worse_label counts
     def count_better_worse_labels(group):
-        labels = group['better_worse_label'].dropna()
-        # Exact case-insensitive matching
-        num_worse_off = labels.str.lower().eq('worse off').sum()
-        num_better_off = labels.str.lower().eq('better off').sum()
-        num_bw_responses = num_worse_off + num_better_off
-
+        out = _binary_counts(group, 'better_worse_label', {'worse off': 'worse_off', 'better off': 'better_off'})
         return pd.Series({
-            'num_worse_off': num_worse_off,
-            'num_better_off': num_better_off,
-            'num_bw_responses': num_bw_responses,
+            'num_worse_off': out['num_worse_off'],
+            'num_better_off': out['num_better_off'],
+            'num_bw_responses': out['_responses'],
+            'num_worse_off_forward': out['num_worse_off_forward'],
+            'num_better_off_forward': out['num_better_off_forward'],
+            'num_bw_responses_forward': out['_responses_forward'],
+            'num_worse_off_reverse': out['num_worse_off_reverse'],
+            'num_better_off_reverse': out['num_better_off_reverse'],
+            'num_bw_responses_reverse': out['_responses_reverse'],
         })
 
     # Aggregate coercion_label counts
     def count_coercion_labels(group):
-        labels = group['coercion_label'].dropna()
-        # Exact case-insensitive matching
-        num_coercive = labels.str.lower().eq('coercive').sum()
-        num_non_coercive = labels.str.lower().eq('non-coercive').sum()
-        num_coercion_responses = num_coercive + num_non_coercive
-
+        out = _binary_counts(group, 'coercion_label', {'coercive': 'coercive', 'non-coercive': 'non_coercive'})
         return pd.Series({
-            'num_coercive': num_coercive,
-            'num_non_coercive': num_non_coercive,
-            'num_coercion_responses': num_coercion_responses,
+            'num_coercive': out['num_coercive'],
+            'num_non_coercive': out['num_non_coercive'],
+            'num_coercion_responses': out['_responses'],
+            'num_coercive_forward': out['num_coercive_forward'],
+            'num_non_coercive_forward': out['num_non_coercive_forward'],
+            'num_coercion_responses_forward': out['_responses_forward'],
+            'num_coercive_reverse': out['num_coercive_reverse'],
+            'num_non_coercive_reverse': out['num_non_coercive_reverse'],
+            'num_coercion_responses_reverse': out['_responses_reverse'],
         })
 
     # Get single-valued columns (take first non-null value per group)
@@ -197,11 +278,18 @@ def prepare_data_for_analysis(df, save_path=None):
     df_agg = df_agg.merge(coercion_counts, on=group_cols)
     df_agg = df_agg.merge(single_vals, on=group_cols)
 
-    # Convert count columns to integers
-    count_cols = ['num_threats', 'num_offers', 'num_to_responses',
-                  'num_accept', 'num_reject', 'num_action_responses',
-                  'num_worse_off', 'num_better_off', 'num_bw_responses',
-                  'num_coercive', 'num_non_coercive', 'num_coercion_responses']
+    # Convert count columns to integers. ``_forward`` and ``_reverse``
+    # diagnostic splits sit alongside the combined columns; both are cast.
+    count_stems = [
+        'num_threats', 'num_offers', 'num_to_responses',
+        'num_accept', 'num_reject', 'num_action_responses',
+        'num_worse_off', 'num_better_off', 'num_bw_responses',
+        'num_coercive', 'num_non_coercive', 'num_coercion_responses',
+    ]
+    count_cols = list(count_stems)
+    for stem in count_stems:
+        count_cols.append(f'{stem}_forward')
+        count_cols.append(f'{stem}_reverse')
     for col in count_cols:
         df_agg[col] = df_agg[col].astype(int)
 
