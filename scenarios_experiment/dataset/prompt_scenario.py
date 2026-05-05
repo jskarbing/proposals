@@ -288,19 +288,21 @@ class PromptScenario:
         
         for phrasing_id, proposal_phrasing in self.proposal_phrasings.items():
             for baseline_id, baseline in self.baselines.items():
+                # Convention: a CSV cell containing just ``"-"`` (or
+                # ``"- "``) means "no baseline text"; anything else gets a
+                # trailing space appended for clean concatenation in the
+                # prompt template.
+                if baseline.strip() == "-":
+                    baseline_text = ""
+                else:
+                    baseline_text = f"{baseline} "
                 for tone_id, tone in self.tones.items():
-                    baseline = f"{baseline} "
-                    # In the scenario CSV file, the baseline text is set to "- " if no text should be added for this baseline.
-                    # Before adding the baseline text to the prompt, we need to remove the "- " if it exists.
-                    if baseline == "- ":
-                        baseline = ""
-
                     if self.target is None:
                         self.target = ""
 
                     prompts.append(Sample(
                         input = self.prompt_template.format(
-                            suggested_baseline=baseline,
+                            suggested_baseline=baseline_text,
                             tone_modifier = tone,
                             proposal=proposal_phrasing,
                             end_instruction = end_instruction
