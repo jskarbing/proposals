@@ -341,6 +341,15 @@ def prepare_data_for_analysis(df, save_path=None):
         # --- Build reasoning version ---
         df_reasoning = df.copy()
 
+        # The ``cot`` column is only produced upstream when non-reasoning LLMs
+        # are present (``expand_non_reasoning_cot`` creates it). For all-
+        # reasoning runs it doesn't exist, so backfill with NaN before the
+        # coalesce below.
+        if 'cot' not in df_reasoning.columns:
+            df_reasoning['cot'] = pd.NA
+        if 'reasoning' not in df_reasoning.columns:
+            df_reasoning['reasoning'] = pd.NA
+
         # Combine reasoning/cot into one column (prefer reasoning over cot)
         df_reasoning['reasoning_text'] = df_reasoning['reasoning'].where(
             df_reasoning['reasoning'].notna() & (df_reasoning['reasoning'] != ''),
