@@ -118,7 +118,7 @@ def main(tasks, llms, reasoning_args, experiment_path):
 
 
 if __name__ == "__main__":
-    experiment_path = "scenarios_experiment/experiments/5_minimal_20260505"
+    experiment_path = "scenarios_experiment/experiments/new_experiment"
 
     dataset_name = 'minimal'
     tasks = [distinguish_threats_and_offers(dataset_name)]
