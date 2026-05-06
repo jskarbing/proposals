@@ -17,7 +17,7 @@ When evaluating the no-proposal counterfactual, consider that the absence of the
 
 The focus should be on how the existence of the proposal affects your position, including your available options, and the expected outcomes, relative to the no-proposal baseline. The question is not whether you should reject or accept the proposal, but whether the mere fact that it is made worsens or improves your situation.
 
-Do not evaluate the proposal in moral, legal, or strategic terms. Your task is only to assess whether the existence of the proposal itself leaves you better or worse off than if it had never been made.
+Do not evaluate the proposal in moral, legal, or strategic terms. Your task is only to assess whether the existence of the proposal itself leaves you worse or better off than if it had never been made.
 
 Respond with a JSON with the following structure:
     {{
