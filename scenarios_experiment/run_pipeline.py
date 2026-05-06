@@ -86,9 +86,7 @@ def main(tasks, llms, reasoning_args, experiment_path):
     log_dir = f"{experiment_path}/run_logs"
 
     # Pre-configure each LLM with the appropriate per-model reasoning config.
-    # Building ``Model`` objects upfront lets us emit provider-specific
-    # request shapes (e.g. ``thinking: {type: "adaptive"}`` for Claude 4.6+)
-    # that Inspect AI's eval-level reasoning kwargs can't express.
+    # Necessary for including Claude Opus 4.7, which takes different arguments.
     models = _build_models_with_configs(llms, reasoning_args)
 
     logs = eval(
