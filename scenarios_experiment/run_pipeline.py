@@ -100,15 +100,15 @@ def main(tasks, llms, reasoning_args, experiment_path):
 
     for i, log in enumerate(logs):
         if log.status != "success":
-            logs[i] = eval_retry(log)[0]
+            logs[i] = eval_retry(log, log_dir=log_dir)[0]
             if logs[i].status != "success":
                 raise RuntimeError(
                     f"Evaluation failed after retry."
                     f"Status: {logs[i].status}, Model: {logs[i].eval.model},"
                     f"Log: {logs[i].location}"
-                )  
-    # Collect all log paths that were just created
-    log_paths = [list_eval_logs(log_dir=log_dir)[i].name for i in range(len(llms))]
+                )
+
+    log_paths = [log.location for log in logs]
     print(f"Created log paths: {log_paths}. Combining the responses from these into one CSV file.")
     csv_path = export_csv_from_logs(log_paths, experiment_path)
     print(f'Finished creating CSV file at {csv_path}.')
