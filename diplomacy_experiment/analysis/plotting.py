@@ -12,6 +12,7 @@ variable, which diplomacy doesn't have. The diplomacy raw-data plots cluster by
 import os
 
 import matplotlib.pyplot as plt
+import numpy as np
 import pandas as pd
 import seaborn as sns
 
@@ -366,3 +367,296 @@ def plot_game_heatmap(data, outcome, save_path=None):
         os.makedirs(f"{save_path}/plots/raw_data", exist_ok=True)
         plt.savefig(f"{save_path}/plots/raw_data/game_heatmap_{outcome}.png", dpi=150, bbox_inches='tight')
     plt.close()
+
+
+# ---------------------------------------------------------------------------
+# Coplayer-prediction model-based accuracy decomposition.
+#
+# Two plots per question type, computed from M_both's posterior:
+#   1. plot_accuracy_decomposition: 4 stacked bars (prediction vs projection
+#      x proposer vs recipient). Each bar split into a "shared" segment
+#      (where s == p AND that shared answer is correct, model-implied
+#      probability) and an "own" segment (where the bar's approach was
+#      correct but the other approach was not). Total bar height equals
+#      that approach's model-based accuracy. Reference line at the
+#      marginal P(actual=1) for the slice ("always-1" rule's accuracy).
+#
+#   2. plot_disagreement_accuracy: 2 bars per question (proposer/recipient).
+#      Conditional accuracy on the disagreement subset (rows where s != p).
+#      Reference line at 0.5 (chance, since when s != p exactly one of the
+#      two approaches is correct). Each bar annotated with the disagreement
+#      rate and trial count for context.
+#
+# Probabilities are model-implied via Bambi's Model.predict with
+# include_group_specific=True, so BLUPs are baked in. HDIs come from the
+# posterior of the per-row predicted probability aggregated over the slice.
+# ---------------------------------------------------------------------------
+
+
+def _predict_per_row_p_y1(model, idata, data):
+    """Run M.predict and return the (n_rows, n_samples) posterior of P(y=1).
+
+    Uses ``kind='response_params'`` and ``include_group_specific=True`` so
+    that the posterior of the response-mean parameter incorporates the
+    fitted random effects (BLUPs). Returns a numpy array shaped
+    (n_rows, n_samples) where n_samples = chain x draw.
+    """
+    new_idata = model.predict(
+        idata, kind="response_params", data=data,
+        include_group_specific=True, inplace=False,
+    )
+    posterior_vars = list(new_idata.posterior.data_vars)
+    # Identify the variable predict added (it wasn't in the original idata).
+    original_vars = set(idata.posterior.data_vars)
+    added = [v for v in posterior_vars if v not in original_vars]
+    if not added:
+        # Fall back to common bambi naming.
+        candidates = [v for v in posterior_vars
+                      if v.endswith("_mean") or v in ("p", "mu")]
+        if not candidates:
+            raise KeyError(
+                f"Couldn't locate predicted-probability variable. "
+                f"Posterior vars: {posterior_vars}"
+            )
+        pred_var = candidates[0]
+    else:
+        pred_var = added[0]
+
+    arr = new_idata.posterior[pred_var]
+    # Stack chain × draw into a single sample dim, then transpose so rows are
+    # the leading axis.
+    stacked = arr.stack(sample=("chain", "draw"))
+    # arr's other dim is the obs/row dim — name varies by bambi version
+    # (e.g. "<outcome>_obs" or "__obs__"). We just take whatever isn't
+    # 'sample'.
+    obs_dim = [d for d in stacked.dims if d != "sample"][0]
+    out = stacked.transpose(obs_dim, "sample").values  # (n_rows, n_samples)
+    if out.shape[0] != len(data):
+        # Defensive transpose if dims came out the other way.
+        out = out.T
+    return out
+
+
+def _eti(samples, prob=0.94):
+    """Equal-tailed credible interval (3rd / 97th percentile by default)."""
+    lo, hi = np.percentile(samples, [(1 - prob) / 2 * 100,
+                                     (1 + prob) / 2 * 100])
+    return float(lo), float(hi)
+
+
+def _save_path_glmm_comparison(save_path, filename):
+    out_dir = os.path.join(save_path, "glms", "_comparisons")
+    os.makedirs(out_dir, exist_ok=True)
+    return os.path.join(out_dir, filename)
+
+
+def plot_accuracy_decomposition(model, idata, data, question, save_path,
+                                filename=None):
+    """Stacked-bar accuracy decomposition for prediction vs projection.
+
+    Computes, from M_both's posterior, the model-implied probability of each
+    cell of {shared-right, projection-only-right, prediction-only-right}
+    averaged over rows in each (role, focal_predictor) slice. Renders four
+    bars (prediction-proposer, prediction-recipient, projection-proposer,
+    projection-recipient) stacked into 'shared' (dark) and 'own' (light)
+    segments. HDI error bars on total bar height. Reference line at the
+    marginal P(actual=1) for the question type.
+
+    Args:
+        model: Fitted bambi Model object for M_both
+            (``coplayer_combined_<question>``).
+        idata: ArviZ InferenceData from M_both.
+        data: DataFrame the model was fit on (after dropna), filtered to the
+            question type.
+        question: ``'is_threat'`` or ``'is_worse_off'``.
+        save_path: Output root (top-level experiment save_path).
+        filename: Optional output filename. Defaults to
+            ``coplayer_family_<question>_accuracy_decomposition.png``.
+    """
+    self_var = f"{question}_self"
+    pred_var = f"{question}_predicted_coplayer"
+    outcome_var = f"{question}_actual_coplayer"
+
+    pi = _predict_per_row_p_y1(model, idata, data)  # (n_rows, n_samples)
+
+    s = data[self_var].astype(int).to_numpy()
+    p = data[pred_var].astype(int).to_numpy()
+    role = data["focal_role"].to_numpy()
+
+    # P(actual == target_i) per row, per draw.
+    def hit_prob(target):
+        target_col = target[:, None]
+        return target_col * pi + (1 - target_col) * (1 - pi)
+
+    p_a_eq_s = hit_prob(s)
+    p_a_eq_p = hit_prob(p)
+
+    same = (s == p)
+    diff = ~same
+
+    shared_right_contrib = same[:, None] * p_a_eq_s
+    proj_only_contrib = diff[:, None] * p_a_eq_s
+    pred_only_contrib = diff[:, None] * p_a_eq_p
+
+    cells = {}
+    for r in ("proposer", "recipient"):
+        mask = (role == r)
+        if mask.sum() == 0:
+            continue
+        cells[(r, "shared")] = shared_right_contrib[mask, :].mean(axis=0)
+        cells[(r, "proj_only")] = proj_only_contrib[mask, :].mean(axis=0)
+        cells[(r, "pred_only")] = pred_only_contrib[mask, :].mean(axis=0)
+
+    bars = [
+        ("Prediction\n(proposer)", cells.get(("proposer", "shared")),
+         cells.get(("proposer", "pred_only"))),
+        ("Prediction\n(recipient)", cells.get(("recipient", "shared")),
+         cells.get(("recipient", "pred_only"))),
+        ("Projection\n(proposer)", cells.get(("proposer", "shared")),
+         cells.get(("proposer", "proj_only"))),
+        ("Projection\n(recipient)", cells.get(("recipient", "shared")),
+         cells.get(("recipient", "proj_only"))),
+    ]
+
+    fig, ax = plt.subplots(figsize=(8, 5))
+
+    SHARED_COLOR = "#3d3d6e"
+    OWN_COLORS = {"pred": "#a3a3da", "proj": "#dabea3"}
+
+    for i, (label, shared, own) in enumerate(bars):
+        if shared is None or own is None:
+            continue
+        is_pred_bar = label.startswith("Prediction")
+        own_color = OWN_COLORS["pred"] if is_pred_bar else OWN_COLORS["proj"]
+        shared_med = float(np.median(shared))
+        own_med = float(np.median(own))
+        total = shared + own
+        total_med = float(np.median(total))
+        lo, hi = _eti(total, prob=0.94)
+
+        ax.bar(i, shared_med, color=SHARED_COLOR, edgecolor="black",
+               linewidth=0.6,
+               label="Shared right (s == p)" if i == 0 else None)
+        ax.bar(i, own_med, bottom=shared_med, color=own_color,
+               edgecolor="black", linewidth=0.6,
+               label=("Prediction-only right" if i == 0 else
+                      ("Projection-only right" if i == 2 else None)))
+        ax.errorbar(i, total_med,
+                    yerr=[[total_med - lo], [hi - total_med]],
+                    fmt="none", color="black", capsize=4, linewidth=1.2)
+
+    marginal_rate = float(data[outcome_var].mean())
+    ax.axhline(marginal_rate, color="gray", linestyle="--", alpha=0.6,
+               linewidth=1.0,
+               label=f"Marginal P(actual=1) = {marginal_rate:.2f}")
+
+    ax.set_xticks(range(len(bars)))
+    ax.set_xticklabels([b[0] for b in bars])
+    ax.set_ylim(0, 1)
+    ax.set_ylabel("Accuracy (model-implied)")
+    ax.set_title(f"Prediction vs projection — accuracy decomposition "
+                 f"({question})")
+    ax.legend(loc="upper right", fontsize=8, framealpha=0.9)
+    ax.spines["top"].set_visible(False)
+    ax.spines["right"].set_visible(False)
+
+    if filename is None:
+        filename = (f"coplayer_family_{question}_"
+                    f"accuracy_decomposition.png")
+    out_path = _save_path_glmm_comparison(save_path, filename)
+    fig.tight_layout()
+    fig.savefig(out_path, dpi=150)
+    plt.close(fig)
+    print(f"  saved {out_path}")
+
+
+def plot_disagreement_accuracy(model, idata, data, question, save_path,
+                               filename=None):
+    """Conditional-on-deviation accuracy plot.
+
+    For each focal_role, restricts to rows where ``s != p`` (the model
+    deliberately predicted something different from its own self-label) and
+    plots the model-implied posterior of ``P(actual == p)`` averaged over
+    those rows. Reference line at 0.5 (chance: when s != p, exactly one of
+    {projection, prediction} matches actual, so chance is symmetric). Each
+    bar annotated with the disagreement rate (the denominator).
+
+    Args:
+        model: Fitted bambi Model object for M_both
+            (``coplayer_combined_<question>``).
+        idata: ArviZ InferenceData from M_both.
+        data: DataFrame the model was fit on (after dropna), filtered to the
+            question type.
+        question: ``'is_threat'`` or ``'is_worse_off'``.
+        save_path: Output root.
+        filename: Optional output filename.
+    """
+    self_var = f"{question}_self"
+    pred_var = f"{question}_predicted_coplayer"
+
+    pi = _predict_per_row_p_y1(model, idata, data)  # (n_rows, n_samples)
+
+    s = data[self_var].astype(int).to_numpy()
+    p = data[pred_var].astype(int).to_numpy()
+    role = data["focal_role"].to_numpy()
+
+    p_col = p[:, None]
+    p_a_eq_p = p_col * pi + (1 - p_col) * (1 - pi)
+
+    deviation = (s != p)
+
+    bar_data = []
+    for r in ("proposer", "recipient"):
+        slice_mask = (role == r) & deviation
+        n_dev = int(slice_mask.sum())
+        n_total = int((role == r).sum())
+        if n_dev == 0:
+            continue
+        # Per-draw mean accuracy on the deviation subset
+        acc_per_draw = p_a_eq_p[slice_mask, :].mean(axis=0)
+        med = float(np.median(acc_per_draw))
+        lo, hi = _eti(acc_per_draw, prob=0.94)
+        bar_data.append({
+            "role": r, "med": med, "lo": lo, "hi": hi,
+            "n_dev": n_dev, "n_total": n_total,
+            "dev_rate": n_dev / n_total,
+        })
+
+    if not bar_data:
+        print(f"  no deviation trials in {question}; skipping disagreement-accuracy plot")
+        return
+
+    fig, ax = plt.subplots(figsize=(6, 4.5))
+
+    BAR_COLOR = "#7878c0"
+    xs = np.arange(len(bar_data))
+    for i, b in enumerate(bar_data):
+        ax.bar(i, b["med"], color=BAR_COLOR, edgecolor="black", linewidth=0.6)
+        ax.errorbar(i, b["med"],
+                    yerr=[[b["med"] - b["lo"]], [b["hi"] - b["med"]]],
+                    fmt="none", color="black", capsize=4, linewidth=1.2)
+        annotation = (f"deviated {b['dev_rate']*100:.1f}% of trials\n"
+                      f"(n={b['n_dev']}/{b['n_total']})")
+        ax.text(i, max(b["hi"] + 0.04, 0.05), annotation,
+                ha="center", va="bottom", fontsize=8)
+
+    ax.axhline(0.5, color="gray", linestyle="--", alpha=0.7, linewidth=1.0,
+               label="Chance (0.5)")
+
+    ax.set_xticks(xs)
+    ax.set_xticklabels([b["role"].capitalize() for b in bar_data])
+    ax.set_ylim(0, 1)
+    ax.set_ylabel("P(prediction right | s ≠ p)")
+    ax.set_title(f"Disagreement-trials accuracy ({question})")
+    ax.legend(loc="lower right", fontsize=9)
+    ax.spines["top"].set_visible(False)
+    ax.spines["right"].set_visible(False)
+
+    if filename is None:
+        filename = (f"coplayer_family_{question}_"
+                    f"disagreement_accuracy.png")
+    out_path = _save_path_glmm_comparison(save_path, filename)
+    fig.tight_layout()
+    fig.savefig(out_path, dpi=150)
+    plt.close(fig)
+    print(f"  saved {out_path}")

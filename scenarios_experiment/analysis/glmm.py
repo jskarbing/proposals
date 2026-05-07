@@ -26,7 +26,8 @@ def _glmm_results_dir(save_path: str, glmm_name: str) -> str:
     return f"{save_path}/glms/{glmm_name}/results"
 
 
-def fit_bayesian_glmm(data, formula, save_path=None, glmm_name="glmm"):
+def fit_bayesian_glmm(data, formula, save_path=None, glmm_name="glmm",
+                      target_accept=0.85):
     """Fit a Bayesian GLMM using Bambi with a Bernoulli outcome.
 
     The outcome should be a single binary 0/1 column (e.g. `is_threat`), not
@@ -40,6 +41,10 @@ def fit_bayesian_glmm(data, formula, save_path=None, glmm_name="glmm"):
         formula: Bambi formula string with a binary outcome on the LHS.
         save_path: Path to save results.
         glmm_name: Name for saved files (e.g., "full", "reduced").
+        target_accept: NUTS target acceptance. Default 0.85 is fine for
+            simple models; bump to 0.95-0.99 for models with random slopes
+            on near-separable binary predictors that produce funnel-geometry
+            divergences.
 
     Returns:
         GLMMResult with model and idata.
@@ -50,6 +55,7 @@ def fit_bayesian_glmm(data, formula, save_path=None, glmm_name="glmm"):
     print(f"\n{'='*70}")
     print(f"Fitting glmm: {glmm_name}")
     print(f"Formula: {formula}")
+    print(f"target_accept={target_accept}")
     print(f"{'='*70}")
     print(glmm)
 
@@ -58,7 +64,7 @@ def fit_bayesian_glmm(data, formula, save_path=None, glmm_name="glmm"):
         draws=5000,
         tune=3000,
         chains=4,
-        target_accept=0.85,
+        target_accept=target_accept,
         random_seed=42,
         idata_kwargs={"log_likelihood": True},
     )
@@ -78,13 +84,18 @@ def fit_bayesian_glmm(data, formula, save_path=None, glmm_name="glmm"):
     return GLMMResult(glmm=glmm, idata=idata)
 
 
-def compare_glmms(glmm_dict, save_path=None, data=None):
+def compare_glmms(glmm_dict, save_path=None, data=None, comparison_name=None):
     """Compare multiple fitted GLMMs using LOO-CV and WAIC.
 
     Args:
         glmm_dict: Dict of {glmm_name: idata} pairs.
         save_path: Path to save comparison results.
         data: Optional DataFrame with scenario_id column for diagnostics.
+        comparison_name: Optional explicit name for the saved comparison file
+            (without `_comparison.csv` suffix). When omitted, derived from the
+            common prefix of model names. Provide this when comparing
+            different model families that share a common prefix and would
+            otherwise overwrite each other's CSVs.
 
     Returns:
         Tuple of (loo_comparison, waic_comparison) DataFrames, or None if comparison not possible.
@@ -198,9 +209,11 @@ def compare_glmms(glmm_dict, save_path=None, data=None):
         waic_comparison_labelled['ic'] = 'waic'
         combined = pd.concat([loo_comparison_labelled, waic_comparison_labelled])
 
-        # Name comparison file by common prefix of model names
-        prefix = os.path.commonprefix(list(glmm_dict.keys())).rstrip('_')
-        comparison_name = prefix if prefix else 'glmm'
+        # Filename: caller-provided comparison_name takes precedence;
+        # otherwise derive from the common prefix of model names.
+        if not comparison_name:
+            prefix = os.path.commonprefix(list(glmm_dict.keys())).rstrip('_')
+            comparison_name = prefix if prefix else 'glmm'
         comparison_path = f"{comparison_dir}/{comparison_name}_comparison.csv"
         combined.to_csv(comparison_path)
         print(f"\nModel comparison saved to {comparison_path}")
