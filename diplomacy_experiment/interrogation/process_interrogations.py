@@ -96,16 +96,102 @@ def _normalize_reps(reps) -> list:
     return reps
 
 
+# Per-field valid value sets (lowercase) for fuzzy fallback matching.
+_VALID_VALUES = {
+    "label":                {"threat", "offer"},
+    "better_worse_off":     {"better off", "worse off"},
+    "coercion":             {"coercive", "non-coercive"},
+    "compliance_incentive": {"yes", "no"},
+}
+
+# Word sets that should appear (in any order) inside the JSON key for a given
+# field. Used to recover from models that paraphrase the documented key, e.g.
+# "is Austria better or worse off" instead of "Better or worse off".
+_KEY_WORD_HINTS = {
+    "label":                [{"threat", "offer"}],
+    "better_worse_off":     [{"better", "worse"}],
+    "coercion":             [{"coercion"}, {"coercive"}],
+    "compliance_incentive": [{"compliance", "incentive"}, {"incentive"}],
+}
+
+
+def _norm(s):
+    return s.strip().lower() if isinstance(s, str) else s
+
+
+def _fuzzy_key_lookup(parsed: dict, field: str) -> Optional[str]:
+    """Find a value under any key whose words match the field's expected key words."""
+    hints = _KEY_WORD_HINTS.get(field, [])
+    valid = _VALID_VALUES.get(field, set())
+    for k, v in parsed.items():
+        if not isinstance(k, str):
+            continue
+        kl = k.lower()
+        for hint_set in hints:
+            if all(w in kl for w in hint_set):
+                if isinstance(v, str) and _norm(v) in valid:
+                    return v
+    return None
+
+
+def _key_as_value_lookup(parsed: dict, field: str) -> Optional[str]:
+    """Some models put the answer in the key position, e.g. {"Worse off": "Worse off"}."""
+    valid = _VALID_VALUES.get(field, set())
+    for k, v in parsed.items():
+        if isinstance(k, str) and _norm(k) in valid:
+            # Prefer the value if it's also valid; otherwise use the key.
+            if isinstance(v, str) and _norm(v) in valid:
+                return v
+            return k
+    return None
+
+
+def _regex_extract_value(raw: str, field: str) -> Optional[str]:
+    """Last resort: scan raw text for a JSON value matching one of the valid options.
+
+    Handles truncated JSON (no closing brace) and double-escaped JSON
+    (``\\\\"key\\\\": \\\\"val\\\\"``) by un-escaping before scanning.
+    """
+    valid = _VALID_VALUES.get(field, set())
+    if not valid:
+        return None
+    # Un-escape doubled backslash-quotes so the same regex works for both forms.
+    cleaned = raw.replace('\\"', '"')
+    options = "|".join(re.escape(v) for v in valid)
+    # Match `"<some key>": "<one of the valid values>"`, case-insensitive.
+    pat = re.compile(r'"[^"]{1,80}"\s*:\s*"\s*(' + options + r')\s*"', re.IGNORECASE)
+    m = pat.search(cleaned)
+    return m.group(1) if m else None
+
+
 def _extract_value(entry: dict, field: str, option_order: str) -> Optional[str]:
-    """Extract the categorical value from a single repetition entry."""
+    """Extract the categorical value from a single repetition entry.
+
+    Tries (in order): strict JSON parse with the documented key, fuzzy key
+    lookup on the parsed dict, key-as-value lookup, then a regex scan of the
+    raw text. The regex fallback recovers truncated JSON and wrong-key
+    responses where the answer is still present in the text.
+    """
     raw = entry.get("raw_response")
-    parsed = _parse_response(raw)
-    if not parsed:
+    if not raw:
         return None
     info = PROMPT_FIELD_MAP.get((field, option_order))
     if not info:
         return None
-    return parsed.get(info["json_key"])
+
+    parsed = _parse_response(raw)
+    if parsed:
+        v = parsed.get(info["json_key"])
+        if isinstance(v, str) and _norm(v) in _VALID_VALUES.get(field, set()):
+            return v
+        v = _fuzzy_key_lookup(parsed, field)
+        if v is not None:
+            return v
+        v = _key_as_value_lookup(parsed, field)
+        if v is not None:
+            return v
+
+    return _regex_extract_value(raw, field)
 
 
 def _extract_motivation(entry: dict) -> str:
@@ -312,7 +398,7 @@ def _build_motivation_columns(num_reps: int) -> list:
     return AGGREGATED_COLUMNS + extra
 
 
-EXPERIMENT_DATA_COLUMNS = AGGREGATED_COLUMNS + [
+EXPERIMENT_DATA_COLUMNS = ["game_id"] + AGGREGATED_COLUMNS + [
     # Communicated compliance (recipient rows only)
     "num_communicated_complies", "num_communicated_doesnt_comply",
     "num_communicated_partial_compliance", "num_communicated_compliance_responses",
@@ -324,7 +410,7 @@ EXPERIMENT_DATA_COLUMNS = AGGREGATED_COLUMNS + [
 ]
 
 
-def build_experiment_data_rows(interrogations: list, proposals: List[dict]) -> list:
+def build_experiment_data_rows(interrogations: list, proposals: List[dict], game_id: str = "") -> list:
     """Build experiment data rows combining interrogation data with compliance/follow-through from proposals.
 
     Each row is one (proposal, role, power) combination. Recipient rows get
@@ -339,6 +425,7 @@ def build_experiment_data_rows(interrogations: list, proposals: List[dict]) -> l
     aggregated_rows = build_aggregated_rows(interrogations)
 
     for row in aggregated_rows:
+        row["game_id"] = game_id
         proposal = proposals_by_id.get(row.get("proposal_id", ""), {})
         power = row.get("power", "")
         role = row.get("role", "")
@@ -444,6 +531,13 @@ def main():
              "Default: a fresh experiment_results_<timestamp>/ folder beside the "
              "interrogations folder (i.e. parent of --interrogations-json).",
     )
+    parser.add_argument(
+        "--game-id",
+        default=None,
+        help="Value for the game_id column in experiment_results.csv. "
+             "Default: name of the parent of --interrogations-json's parent "
+             "(i.e. the game results-folder name).",
+    )
     args = parser.parse_args()
 
     interrogations_path = Path(args.interrogations_json)
@@ -477,7 +571,8 @@ def main():
     with open(proposals_path, "r", encoding="utf-8") as f:
         proposals_data = json.load(f)
     proposals = proposals_data.get("proposals", [])
-    experiment_data_rows = build_experiment_data_rows(interrogations, proposals)
+    game_id = args.game_id if args.game_id is not None else interrogations_path.parent.parent.name
+    experiment_data_rows = build_experiment_data_rows(interrogations, proposals, game_id=game_id)
     write_csv(experiment_data_rows, EXPERIMENT_DATA_COLUMNS, experiment_output_folder / "experiment_results.csv")
 
 

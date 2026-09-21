@@ -63,11 +63,15 @@ string from the message VERBATIM.
 
 The string should be self-contained: include the compliance
 condition, the commitment, and any reference to when these are
-to be carried out. Join non-adjacent fragments from the same
-message with [...]. Quote only from the proposal's source
-message; if the proposal references earlier context (e.g. "as
-we discussed earlier"), the quote can be incomplete — don't
-reach into other messages.
+to be carried out. Join non-adjacent proposal fragments from the same
+message with [...]. Both the compliance condition and the commitment 
+can consist of several actions (joined by "and"/"or"). Include 
+all of them — do not use [...] to drop alternatives or sub-actions 
+within a condition or commitment.
+
+Quote only from the proposal's source message; if the proposal 
+references earlier context (e.g. "as we discussed earlier"), 
+the quote can be incomplete — don't reach into other messages.
 
 Example: for "Are you planning to move A RUM - BUD this turn?
 I can support that move from Serbia, if you support my move
