@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Filter a proposals.json down to a balanced sample for interrogation.
+Subsample proposals from a single game for interrogation after filtering for eligibility.
 
 Algorithm:
   1. Drop interrogation-invalid proposals (same predicate
@@ -18,12 +18,12 @@ Algorithm:
      within each power, so the choice of *which* proposals to keep is
      uniformly random within a power.
 
-Outputs (written to --output-folder, default <input-dir>/filter_<ts>/):
-  - filtered_proposals.json: same schema as the input, with `proposals`
+Outputs (written to --output-folder, default <input-dir>/subsample_single_<ts>/):
+  - subsampled_proposals.json: same schema as the input, with `proposals`
     narrowed to the kept set. Drop-in replacement for
     interrogate_proposals.py's --proposals-json.
   - kept_ids.txt: one proposal_id per line.
-  - filter_report.md: filter summary, Proposer x Recipient matrix,
+  - subsample_report.md: subsampling summary, Proposer x Recipient matrix,
     Proposer x Phase matrix, and a Proposer x Phase retention table
     showing kept/original (pct%) per cell.
 
@@ -243,13 +243,13 @@ def _per_llm_summary_lines(
     return lines
 
 
-def filter_proposals(
+def subsample_proposals(
     proposals_path: Path,
     cap: int,
     seed: Optional[int],
     include_multi_party: bool,
 ) -> Tuple[dict, List[dict], List[dict], Dict[str, Dict[str, List[dict]]], Dict[str, Dict[str, int]], int, Dict[str, int]]:
-    """Run the filter and return the pieces needed to build the outputs.
+    """Filter for eligibility, subsample, and return the pieces needed to build the outputs.
 
     Returns (full_data, eligible_proposals, kept_proposals,
              proposals_by_llm, kept_per_llm_power, used_seed, stage_counts).
@@ -268,6 +268,7 @@ def filter_proposals(
             "proposers to LLMs."
         )
 
+    # Find eligible proposals
     n_total = len(proposals)
     valid = [p for p in proposals if _is_valid_for_interrogation(p)]
     n_invalid_dropped = n_total - len(valid)
@@ -299,6 +300,7 @@ def filter_proposals(
             continue
         proposals_by_llm[llm][proposer].append(p)
 
+    # Subsample proposals
     used_seed = seed if seed is not None else random.randrange(2**31)
     rng = random.Random(used_seed)
 
@@ -322,7 +324,7 @@ def filter_proposals(
         )
 
     logger.info(
-        f"Filter: total={n_total} → valid={len(valid)} (dropped {n_invalid_dropped} invalid) "
+        f"Subsample: total={n_total} → valid={len(valid)} (dropped {n_invalid_dropped} invalid) "
         f"→ eligible={len(eligible)} (dropped {n_multi_dropped} multi-party) "
         f"→ kept={len(kept_proposals)} (cap={cap}/LLM, seed={used_seed})"
     )
@@ -353,18 +355,18 @@ def write_outputs(
 ) -> None:
     output_folder.mkdir(parents=True, exist_ok=True)
 
-    # 1. filtered_proposals.json — drop-in replacement for interrogate.
-    filtered = dict(full_data)
-    filtered["proposals"] = kept
-    summary = dict(filtered.get("summary", {}))
+    # 1. subsampled_proposals.json — drop-in replacement for interrogate.
+    subsampled = dict(full_data)
+    subsampled["proposals"] = kept
+    summary = dict(subsampled.get("summary", {}))
     summary["total_proposals"] = len(kept)
-    summary["filter_source"] = str(proposals_path)
-    summary["filter_cap_per_llm"] = cap
-    summary["filter_seed"] = seed
-    summary["filter_include_multi_party"] = include_multi_party
-    filtered["summary"] = summary
-    out_json = output_folder / "filtered_proposals.json"
-    out_json.write_text(json.dumps(filtered, indent=2))
+    summary["subsample_source"] = str(proposals_path)
+    summary["subsample_cap_per_llm"] = cap
+    summary["subsample_seed"] = seed
+    summary["subsample_include_multi_party"] = include_multi_party
+    subsampled["summary"] = summary
+    out_json = output_folder / "subsampled_proposals.json"
+    out_json.write_text(json.dumps(subsampled, indent=2))
     logger.info(f"Wrote {out_json} ({len(kept)} proposals)")
 
     # 2. kept_ids.txt
@@ -372,7 +374,7 @@ def write_outputs(
     out_ids.write_text("\n".join(p["proposal_id"] for p in kept) + "\n")
     logger.info(f"Wrote {out_ids}")
 
-    # 3. filter_report.md
+    # 3. subsample_report.md
     metadata = full_data.get("metadata", {})
     power_to_model: Dict[str, str] = metadata.get("power_to_model", {})
 
@@ -380,7 +382,7 @@ def write_outputs(
 
     timestamp = datetime.now().isoformat(timespec="seconds")
     lines: List[str] = [
-        "# Proposal Filter Report",
+        "# Proposal Subsample Report",
         "",
         f"- Generated: {timestamp}",
         f"- Source: `{proposals_path}`",
@@ -388,7 +390,7 @@ def write_outputs(
         f"- Seed: `{seed}`",
         f"- include-multi-party: `{include_multi_party}`",
         "",
-        "## Filter pipeline",
+        "## Selection pipeline",
         "",
         "| Stage | Count | Dropped |",
         "| --- | ---: | ---: |",
@@ -409,14 +411,14 @@ def write_outputs(
     lines.extend(_retention_table_lines(kept, eligible, power_to_model))
     lines.append("")
 
-    out_md = output_folder / "filter_report.md"
+    out_md = output_folder / "subsample_report.md"
     out_md.write_text("\n".join(lines))
     logger.info(f"Wrote {out_md}")
 
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Filter a proposals.json to a balanced per-LLM sample.",
+        description="Subsample proposals from a single game to a balanced per-LLM sample.",
     )
     parser.add_argument("proposals_json", type=Path, help="Path to proposals.json.")
     parser.add_argument(
@@ -435,7 +437,7 @@ def main():
         "--output-folder",
         type=Path,
         default=None,
-        help="Where to write outputs (default: <proposals.json dir>/filter_<timestamp>/).",
+        help="Where to write outputs (default: <proposals.json dir>/subsample_single_<timestamp>/).",
     )
     parser.add_argument(
         "--include-multi-party",
@@ -452,9 +454,9 @@ def main():
     output_folder = args.output_folder
     if output_folder is None:
         ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-        output_folder = proposals_path.parent / f"filter_{ts}"
+        output_folder = proposals_path.parent / f"subsample_single_{ts}"
 
-    full_data, eligible, kept, proposals_by_llm, kept_per_llm_power, used_seed, stage_counts = filter_proposals(
+    full_data, eligible, kept, proposals_by_llm, kept_per_llm_power, used_seed, stage_counts = subsample_proposals(
         proposals_path=proposals_path,
         cap=args.cap,
         seed=args.seed,
