@@ -37,13 +37,9 @@ scenarios_experiment/experiments/3_two_cheap_llms_3/iter
 scenarios_experiment/experiments/1_two_cheap_llms
 CLAUDE.md
 
-analysis_output_examples/
-
 #temporary
 diplomacy-comparison/
 results/
-test_experiment/
-test_experiment_2/
 working_docs/
 tests/
 logs_detection/
