@@ -46,14 +46,14 @@ from typing import Dict, List, Optional, Tuple
 
 # Reuse the matrix renderers from detection so the report formatting
 # matches the detect_proposals report 1:1; reuse the validity predicate
-# and SimpleNamespace wrapper from the single-game filter script.
+# and SimpleNamespace wrapper from the single-game subsampling script.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "detection"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import (  # noqa: E402
     render_proposer_phase_matrix_section,
     render_proposer_recipient_matrix_section,
 )
-from filter_proposals import _is_valid_for_interrogation, _as_proposal_obj  # noqa: E402
+from subsample_proposals_single_game import _is_valid_for_interrogation, _as_proposal_obj  # noqa: E402
 
 
 logging.basicConfig(

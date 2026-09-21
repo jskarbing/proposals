@@ -23,7 +23,7 @@ logger = logging.getLogger(__name__)
 # --- Serialization / Deserialization ---
 
 # Reasoning-effort suffix levels recognised by load_model_client (kept in sync with that function).
-_REASONING_EFFORT_LEVELS = ("xhigh", "high", "medium", "low", "minimal", "none")
+_REASONING_EFFORT_LEVELS = ("max", "xhigh", "high", "medium", "low", "minimal", "none")
 
 # Per-model hard caps on max_tokens. Matched as a substring of the model id (case-insensitive)
 # so reasoning-effort suffixes / date variants don't have to be enumerated.
