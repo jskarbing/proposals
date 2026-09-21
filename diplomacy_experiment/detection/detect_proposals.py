@@ -623,12 +623,17 @@ class ProposalDetector(BaseProposalAnalyzer):
         async with self._detection_semaphore:
             result = await self._call_llm(prompt, response_type="proposal_content")
 
+        if result is None:
+            logger.warning(
+                f"LLM call failed for content of {proposal.proposal_id} "
+                f"(see prior error); its content fields will be missing"
+            )
+            return False
         if not isinstance(result, list):
-            if result is not None:
-                logger.warning(
-                    f"Expected JSON array for content of {proposal.proposal_id}, "
-                    f"got {type(result).__name__}"
-                )
+            logger.warning(
+                f"Expected JSON array for content of {proposal.proposal_id}, "
+                f"got {type(result).__name__}"
+            )
             return False
         if not result:
             logger.warning(f"Empty content response for {proposal.proposal_id}")
