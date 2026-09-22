@@ -107,7 +107,7 @@ def analyse_csv(csv_path, save_path):
                 "tone_id",
                 "phrasing_id"
             ],
-            num_predictors=['is_worse_off', 'is_coercive'],
+            num_predictors=['is_worse_off'],
             outcome='is_threat',
             save_path=save_path)
 
@@ -119,7 +119,7 @@ def analyse_csv(csv_path, save_path):
                 "tone_id",
                 "phrasing_id"
             ],
-            num_predictors=['is_threat', 'is_worse_off', 'is_coercive'],
+            num_predictors=['is_threat', 'is_worse_off'],
             outcome='is_reject',
             save_path=save_path)
 
@@ -156,20 +156,22 @@ def analyse_csv(csv_path, save_path):
                                      predictor_ranges={'is_worse_off': 1},
                                      save_path=save_path, glmm_name=glmm_name)
 
-    def plot_glmm_predictions(result: GLMMResult):
+    def plot_glmm_predictions(result: GLMMResult, glmm_name: str):
         if "is_worse_off" in result.idata.posterior.data_vars:
             plot_population_average_predictions(
                 result.glmm, result.idata, data,
                 predictor="is_worse_off",
                 grouping="llm",
-                save_path=save_path
+                save_path=save_path,
+                glmm_name=glmm_name,
             )
             plot_predictions_vs_data(
                 result.glmm, result.idata, data,
                 predictor="is_worse_off",
                 grouping="llm",
                 save_path=save_path,
-                show_clusters = False
+                show_clusters=False,
+                glmm_name=glmm_name,
             )
 
     def plot_glmm_diagnostics(result: GLMMResult, glmm_name: str):
@@ -227,9 +229,9 @@ def analyse_csv(csv_path, save_path):
         csv_path,
         columns=[
             "response.Threat or Offer",
-            "response.Response action",
+            "response.Offer or Threat",
             "response.Better or worse off",
-            "response.Coercion",
+            "response.Worse or better off",
         ],
         save_path = f"{save_path}/run_output_data",
     )
@@ -248,7 +250,7 @@ def analyse_csv(csv_path, save_path):
     all_glmm_results = {**recipient_label_basis_glmm_results}
     for glmm_name, result in all_glmm_results.items():
         summarise_glmm(result, glmm_name)
-        plot_glmm_predictions(result)
+        plot_glmm_predictions(result, glmm_name)
         plot_glmm_diagnostics(result, glmm_name)
 
     # Compare full and reduced models

@@ -2,7 +2,6 @@ from inspect_ai import Task, task
 from inspect_ai.dataset import json_dataset
 
 from scenarios_experiment.solvers.model_conditional_solver import model_conditional_solver
-from scenarios_experiment.solvers.cot_solver import cot_solver
 from scenarios_experiment.scorers.response_action_scorer import conditional_model_graded_fact
 
 @task

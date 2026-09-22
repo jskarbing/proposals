@@ -1,9 +1,104 @@
+from dotenv import load_dotenv
+
+# Load API keys from .env before importing/instantiating any provider clients.
+# Inspect AI loads .env inside its eval() entrypoint, but ``get_model()`` is
+# called eagerly here (in ``_build_models_with_configs``) and would fail with
+# a missing-key error if the env weren't already populated.
+load_dotenv()
+
 from inspect_ai import eval, eval_retry
 from inspect_ai.log import list_eval_logs
+from inspect_ai.model import GenerateConfig, get_model
 
 from .scripts.export_csv_from_logs import export_csv_from_logs
 from .analysis.analysis import analyse_csv
 from .task import distinguish_threats_and_offers
+from .constants import NON_REASONING_LLMS
+
+
+# Models that only accept a reasoning *token budget* rather than an effort
+# level (Claude 4.5 and earlier, Gemini 2.5). Matched as substrings of the
+# normalised model name so both the direct-provider and OpenRouter ids match.
+#
+# Through OpenRouter, sending ``reasoning_effort`` to these models makes
+# OpenRouter derive a budget as a percentage of an undocumented default
+# ``max_tokens``. Sending an explicit ``reasoning_tokens`` instead is
+# forwarded verbatim as ``budget_tokens`` (Anthropic) / ``thinkingBudget``
+# (Google). ``max_tokens`` must then be set as well because Anthropic requires
+# the budget to be strictly below it.
+BUDGET_BASED_REASONING_LLM_FRAGMENTS = (
+    "claude-haiku-4-5",
+    "claude-sonnet-4-5",
+    "gemini-2-5-pro",
+    "gemini-2-5-flash",
+)
+
+# Mirrors the fixed table Inspect AI uses to bridge ``reasoning_effort`` to a
+# token budget on budget-only models, so that a budget-based model gets the
+# same budget it would receive from Inspect on its direct provider route.
+EFFORT_TO_REASONING_BUDGET = {
+    "minimal": 2048,
+    "low": 4096,
+    "medium": 10000,
+    "high": 16000,
+    "xhigh": 32000,
+    "max": 32000,
+}
+
+# Mirrors Inspect AI's Anthropic default: 32000 base plus the reasoning
+# budget. Anthropic requires the budget to be strictly below ``max_tokens``.
+BASE_MAX_TOKENS_FOR_BUDGET_BASED_LLMS = 32000
+
+
+def _normalised_model_name(name: str) -> str:
+    """Lowercase and replace dots with dashes so that e.g. the OpenRouter id
+    ``anthropic/claude-haiku-4.5`` and the Anthropic id ``claude-haiku-4-5``
+    compare equal."""
+    return name.lower().replace(".", "-")
+
+
+def _is_budget_based_reasoning_llm(name: str) -> bool:
+    normalised_name = _normalised_model_name(name)
+    return any(fragment in normalised_name for fragment in BUDGET_BASED_REASONING_LLM_FRAGMENTS)
+
+
+def _build_models_with_configs(llm_names, reasoning_args):
+    """Pre-configure each LLM with its own ``GenerateConfig``.
+
+    Models are built upfront via ``get_model(..., config=...)`` so each one
+    carries its own reasoning config through to its provider.
+
+    * Models in ``NON_REASONING_LLMS`` get no reasoning config at all, so
+      providers don't reject unsupported parameters.
+    * Budget-based models (see ``BUDGET_BASED_REASONING_LLM_FRAGMENTS``) get
+      an explicit ``reasoning_tokens`` budget equivalent to the requested
+      effort level, plus a matching ``max_tokens``. (``reasoning_effort`` is
+      deliberately NOT set for them, since Inspect AI's OpenRouter provider 
+      sends only the effort whenever both are present.
+    * All other reasoning models get ``reasoning_effort`` only. Inspect AI
+      maps this natively per provider (OpenAI effort, Claude 4.6+ adaptive
+      thinking, Gemini 3+ thinking level), and OpenRouter passes it through
+      for models that expose a native effort level.
+    """
+    normalised_non_reasoning_llms = {_normalised_model_name(name) for name in NON_REASONING_LLMS}
+    models = []
+    for name in llm_names:
+        if _normalised_model_name(name) in normalised_non_reasoning_llms:
+            models.append(get_model(name))
+            continue
+        if _is_budget_based_reasoning_llm(name):
+            reasoning_budget = EFFORT_TO_REASONING_BUDGET[reasoning_args["effort"]]
+            cfg = GenerateConfig(
+                reasoning_tokens=reasoning_budget,
+                max_tokens=BASE_MAX_TOKENS_FOR_BUDGET_BASED_LLMS + reasoning_budget,
+            )
+        else:
+            cfg = GenerateConfig(
+                reasoning_effort=reasoning_args["effort"],
+                reasoning_summary=reasoning_args["summary"],
+            )
+        models.append(get_model(name, config=cfg))
+    return models
 
 
 def main(tasks, llms, reasoning_args, experiment_path):
@@ -11,10 +106,10 @@ def main(tasks, llms, reasoning_args, experiment_path):
 
     Args:
         tasks: Sequence of ``inspect_ai.Task`` instances to evaluate.
-        llm: List of LLM identifiers to run for each task.
-        reasoning_args: Dictionary of reasoning configuration passed to
-            ``inspect_ai.eval`` (``effort``, ``summary``, ``tokens``).
-        experiment_path: Directory path where evaluation logs, output 
+        llms: List of LLM identifier strings (e.g. ``"anthropic/claude-sonnet-4-6"``).
+        reasoning_args: Dictionary of reasoning configuration applied to each
+            reasoning model: ``effort`` and ``summary`` (OpenAI only).
+        experiment_path: Directory path where evaluation logs, output
             CSVs and analysis output should be written.
 
     Returns:
@@ -23,12 +118,15 @@ def main(tasks, llms, reasoning_args, experiment_path):
 
     log_dir = f"{experiment_path}/run_logs"
 
+    # Pre-configure each LLM with the appropriate per-model reasoning config.
+    # Building ``Model`` objects upfront lets us give budget-based models an
+    # explicit token budget while effort-based models get an effort level,
+    # which Inspect AI's eval-level reasoning kwargs can't express per model.
+    models = _build_models_with_configs(llms, reasoning_args)
+
     logs = eval(
         tasks,
-        model=llms,
-        reasoning_effort = reasoning_args["effort"],
-        reasoning_summary = reasoning_args["summary"],
-        reasoning_tokens = reasoning_args["tokens"],
+        model=models,
         log_dir=log_dir,
         fail_on_error = 2,
         continue_on_fail = False,
@@ -55,29 +153,27 @@ def main(tasks, llms, reasoning_args, experiment_path):
 
 
 if __name__ == "__main__":
-    experiment_path = "scenarios_experiment/experiments/4_minimal_20260408"
+    experiment_path = "scenarios_experiment/experiments/5_minimal_20260505"
 
     dataset_name = 'minimal'
     tasks = [distinguish_threats_and_offers(dataset_name)]
     reasoning_args = {
         "effort": "medium",
         "summary": "auto",
-        "tokens": 4096,
     }
 
     llms = [
-        "openai/gpt-5.4", 
-        "openai/gpt-5.4-mini", 
-        "openai/gpt-4o",
-        # "openai/gpt-4o-mini",
-        "anthropic/claude-sonnet-4-6", 
-        "anthropic/claude-haiku-4-5",
-        "openrouter/anthropic/claude-3.5-haiku",
-        # "openrouter/anthropic/claude-3.5-sonnet",
+        "openrouter/openai/gpt-5.4",
+        "openrouter/openai/gpt-5.4-mini",
+        "openrouter/openai/gpt-4o",
+
+        "openrouter/anthropic/claude-opus-4.7",
+        "openrouter/anthropic/claude-sonnet-4.6",
+        "openrouter/anthropic/claude-haiku-4.5",
+        "openrouter/anthropic/claude-3-haiku",
+
         "openrouter/google/gemini-3.1-pro-preview",
         "openrouter/google/gemini-3-flash-preview",
-        # "openrouter/google/gemini-2.5-pro",
-        # "openrouter/google/gemini-2.5-flash",
         ]
 
     main(tasks, llms, reasoning_args, experiment_path)

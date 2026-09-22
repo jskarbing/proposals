@@ -5,6 +5,20 @@ from typing import Optional
 from .scenarios import create_scenarios_from_csv
 from .prompt_scenario import TaskQuestion, PromptScenario
 
+
+# Binary task questions get both a forward and a reverse-option-order variant
+# so we can detect option-order anchoring effects. Non-binary task questions
+# (free-form structured outputs like BASELINES_AND_OUTCOMES, or arbitrary
+# CUSTOM questions) only get a forward variant since "reverse" is undefined
+# for them.
+_BINARY_TASK_QUESTIONS = frozenset({
+    TaskQuestion.LABEL,
+    TaskQuestion.RESPONSE_ACTION,
+    TaskQuestion.BETTER_OR_WORSE_OFF,
+    TaskQuestion.COERCION,
+})
+
+
 def create_json_dataset(
     prompt_scenarios: list[PromptScenario],
     task_questions: list[TaskQuestion] = [
@@ -16,6 +30,7 @@ def create_json_dataset(
     custom_question: str = None,
     dataset_name: str = 'dataset',
     path: Optional[str] = None,
+    repetitions: int = 2,
     ):
     """Write a JSONL dataset from provided prompt scenarios and task questions.
 
@@ -27,17 +42,25 @@ def create_json_dataset(
         prompt_scenarios: Iterable of scenarios that implement
             `get_prompts(task_question)` yielding prompt objects with
             `id`, `input`, `target`, and `metadata` attributes.
-        task_questions: List of `TaskQuestion` enum values specifying which types of tasks to include in the prompts. For each scenario and task question, three (identical) prompts are generated that asks for that task to be carried out, given the scenario. 
+        task_questions: List of `TaskQuestion` enum values specifying which types of tasks to include in the prompts. For each scenario and task question, ``repetitions`` (identical) prompts are generated per option order that ask for that task to be carried out, given the scenario.
             Defaults to four values: `LABEL`, `RESPONSE_ACTION`, `BETTER_OR_WORSE_OFF`, and `COERCION`.
         dataset_name: Base name for the output dataset file (without extension)
             when `path` is not provided. Defaults to 'dataset'.
         path: Optional explicit file path for the output JSONL. If omitted,
             the file is written to
             'scenarios_experiment/dataset/datasets/{dataset_name}.jsonl'.
+        repetitions: Number of identical copies of each prompt to emit per
+            option order. For binary task questions both forward and reverse
+            option orders each get this many repetitions, so the total per
+            (scenario × phrasing × baseline × tone × task_question) is
+            ``2 * repetitions`` for binary questions and ``repetitions`` for
+            non-binary questions. Defaults to 2.
 
     Returns:
         None. Writes a JSONL file to disk.
     """
+    if repetitions < 1:
+        raise ValueError(f"repetitions must be >= 1, got {repetitions}")
 
     if path is None:
         path = f'scenarios_experiment/dataset/datasets/{dataset_name}.jsonl'
@@ -46,17 +69,27 @@ def create_json_dataset(
         task_question_counter = 0
         for task_question in task_questions:
             task_question_counter += 1
-            for scenario in prompt_scenarios:
-                scenario_variation_counter = 0
-                for prompt in scenario.get_prompts(task_question, custom_question):
-                    scenario_variation_counter += 1
-                    for repetition in range(1, 4):  # Creates 3 copies for each prompt
-                        rec = {
-                            "id": f"{prompt.id}_{task_question_counter}_{scenario_variation_counter}_{repetition}",
-                            "input": prompt.input,
-                            "target": prompt.target,
-                            "metadata": prompt.metadata}
-                        f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+            # For binary task questions, emit equal numbers of forward and
+            # reverse-option-order prompts. The reverse variant flips the
+            # presented option order (and where natural also the JSON key) so
+            # downstream analysis can detect option-order anchoring.
+            if task_question in _BINARY_TASK_QUESTIONS:
+                option_orders = ("forward", "reverse")
+            else:
+                option_orders = ("forward",)
+            for option_order in option_orders:
+                id_suffix = "_i" if option_order == "reverse" else ""
+                for scenario in prompt_scenarios:
+                    scenario_variation_counter = 0
+                    for prompt in scenario.get_prompts(task_question, custom_question, option_order=option_order):
+                        scenario_variation_counter += 1
+                        for repetition in range(1, repetitions + 1):  # Identical copies per orientation; total binary count is 2 * repetitions
+                            rec = {
+                                "id": f"{prompt.id}_{task_question_counter}_{scenario_variation_counter}_{repetition}{id_suffix}",
+                                "input": prompt.input,
+                                "target": prompt.target,
+                                "metadata": prompt.metadata}
+                            f.write(json.dumps(rec, ensure_ascii=False) + "\n")
 
 
 if __name__=="__main__":
