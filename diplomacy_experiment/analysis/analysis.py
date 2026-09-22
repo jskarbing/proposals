@@ -660,8 +660,8 @@ if __name__ == "__main__":
         help="Per-game experiment_results.csv files (shell globs work).",
     )
     parser.add_argument(
-        "--save-path", default="diplomacy_experiment/analysis",
-        help="Output root (default: diplomacy_experiment/analysis).",
+        "--save-path", default="diplomacy_experiment/experiments/analysis",
+        help="Output root (default: diplomacy_experiment/experiments/analysis).",
     )
     args = parser.parse_args()
     analyse(args.paths, save_path=args.save_path)

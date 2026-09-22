@@ -185,9 +185,9 @@ if __name__ == "__main__":
     )
     parser.add_argument(
         "--save-path",
-        default="diplomacy_experiment/analysis/run_output_data",
+        default="diplomacy_experiment/experiments/analysis/run_output_data",
         help="Where to save invalid_responses_by_game.csv (default: "
-             "diplomacy_experiment/analysis/run_output_data).",
+             "diplomacy_experiment/experiments/analysis/run_output_data).",
     )
     args = parser.parse_args()
 
