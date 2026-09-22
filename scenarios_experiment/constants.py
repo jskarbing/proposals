@@ -1,9 +1,18 @@
+# OpenRouter ids use dots in Claude version numbers ("claude-haiku-4.5") while
+# Anthropic's own ids use dashes ("claude-haiku-4-5"); both spellings are listed.
 LLM_ORDER = [
+    "anthropic/claude-3-haiku",
+    "openrouter/anthropic/claude-3-haiku",
     "openrouter/anthropic/claude-3.5-haiku",
     "anthropic/claude-haiku-4-5",
     "openrouter/anthropic/claude-haiku-4-5",
+    "openrouter/anthropic/claude-haiku-4.5",
     "anthropic/claude-sonnet-4-6",
     "openrouter/anthropic/claude-sonnet-4-6",
+    "openrouter/anthropic/claude-sonnet-4.6",
+    "anthropic/claude-opus-4-7",
+    "openrouter/anthropic/claude-opus-4-7",
+    "openrouter/anthropic/claude-opus-4.7",
     "openai/gpt-4o-mini",
     "openrouter/openai/gpt-4o-mini",
     "openai/gpt-4o",
@@ -23,6 +32,8 @@ LLM_ORDER = [
 ]
 
 NON_REASONING_LLMS = {
+    "anthropic/claude-3-haiku",
+    "openrouter/anthropic/claude-3-haiku",
     "anthropic/claude-3.5-haiku",
     "openrouter/anthropic/claude-3.5-haiku",
     "openai/gpt-4o",
