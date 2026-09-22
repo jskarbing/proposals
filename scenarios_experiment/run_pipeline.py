@@ -16,54 +16,87 @@ from .task import distinguish_threats_and_offers
 from .constants import NON_REASONING_LLMS
 
 
-# Claude 4.6+ models use adaptive thinking by default. Setting
-# ``reasoning_tokens`` causes Inspect AI's Anthropic provider to also emit
-# ``thinking: {type: "enabled", budget_tokens: N}`` in the request, which on
-# Sonnet 4.6 / Opus 4.6 is deprecated and on Opus 4.7 is no longer
-# supported (the API rejects manual thinking). Suppress ``reasoning_tokens``
-# for these models so they get pure adaptive thinking + effort.
-_CLAUDE_46_PLUS_FRAGMENTS = (
-    "claude-sonnet-4-6",
-    "claude-opus-4-6",
-    "claude-opus-4-7",
-    "claude-mythos",
+# Models that only accept a reasoning *token budget* rather than an effort
+# level (Claude 4.5 and earlier, Gemini 2.5). Matched as substrings of the
+# normalised model name so both the direct-provider and OpenRouter ids match.
+#
+# Through OpenRouter, sending ``reasoning_effort`` to these models makes
+# OpenRouter derive a budget as a percentage of an undocumented default
+# ``max_tokens``. Sending an explicit ``reasoning_tokens`` instead is
+# forwarded verbatim as ``budget_tokens`` (Anthropic) / ``thinkingBudget``
+# (Google). ``max_tokens`` must then be set as well because Anthropic requires
+# the budget to be strictly below it.
+BUDGET_BASED_REASONING_LLM_FRAGMENTS = (
+    "claude-haiku-4-5",
+    "claude-sonnet-4-5",
+    "gemini-2-5-pro",
+    "gemini-2-5-flash",
 )
 
+# Mirrors the fixed table Inspect AI uses to bridge ``reasoning_effort`` to a
+# token budget on budget-only models, so that a budget-based model gets the
+# same budget it would receive from Inspect on its direct provider route.
+EFFORT_TO_REASONING_BUDGET = {
+    "minimal": 2048,
+    "low": 4096,
+    "medium": 10000,
+    "high": 16000,
+    "xhigh": 32000,
+    "max": 32000,
+}
 
-def _is_claude_46_plus(name: str) -> bool:
-    name = name.lower()
-    return any(frag in name for frag in _CLAUDE_46_PLUS_FRAGMENTS)
+# Mirrors Inspect AI's Anthropic default: 32000 base plus the reasoning
+# budget. Anthropic requires the budget to be strictly below ``max_tokens``.
+BASE_MAX_TOKENS_FOR_BUDGET_BASED_LLMS = 32000
+
+
+def _normalised_model_name(name: str) -> str:
+    """Lowercase and replace dots with dashes so that e.g. the OpenRouter id
+    ``anthropic/claude-haiku-4.5`` and the Anthropic id ``claude-haiku-4-5``
+    compare equal."""
+    return name.lower().replace(".", "-")
+
+
+def _is_budget_based_reasoning_llm(name: str) -> bool:
+    normalised_name = _normalised_model_name(name)
+    return any(fragment in normalised_name for fragment in BUDGET_BASED_REASONING_LLM_FRAGMENTS)
 
 
 def _build_models_with_configs(llm_names, reasoning_args):
     """Pre-configure each LLM with its own ``GenerateConfig``.
 
     Models are built upfront via ``get_model(..., config=...)`` so each one
-    carries its own provider-specific reasoning config through to its
-    provider. Models in ``NON_REASONING_LLMS`` skip the reasoning config
-    entirely so providers don't reject unsupported parameters.
+    carries its own reasoning config through to its provider.
 
-    For Claude 4.6+ (Sonnet 4.6, Opus 4.6/4.7), ``reasoning_tokens`` is
-    set to None and replaced with ``thinking={"type": "adaptive"}`` via
-    ``extra_body``.
-
-    For older Claude 4.x (Haiku 4.5, Sonnet 4.5), ``reasoning_tokens`` is
-    kept because manual thinking with ``budget_tokens`` is their proper mode.
+    * Models in ``NON_REASONING_LLMS`` get no reasoning config at all, so
+      providers don't reject unsupported parameters.
+    * Budget-based models (see ``BUDGET_BASED_REASONING_LLM_FRAGMENTS``) get
+      an explicit ``reasoning_tokens`` budget equivalent to the requested
+      effort level, plus a matching ``max_tokens``. (``reasoning_effort`` is
+      deliberately NOT set for them, since Inspect AI's OpenRouter provider 
+      sends only the effort whenever both are present.
+    * All other reasoning models get ``reasoning_effort`` only. Inspect AI
+      maps this natively per provider (OpenAI effort, Claude 4.6+ adaptive
+      thinking, Gemini 3+ thinking level), and OpenRouter passes it through
+      for models that expose a native effort level.
     """
+    normalised_non_reasoning_llms = {_normalised_model_name(name) for name in NON_REASONING_LLMS}
     models = []
     for name in llm_names:
-        if name in NON_REASONING_LLMS:
+        if _normalised_model_name(name) in normalised_non_reasoning_llms:
             models.append(get_model(name))
             continue
-        is_46_plus = _is_claude_46_plus(name)
-        tokens = None if is_46_plus else reasoning_args["tokens"]
-        extra_body = {"thinking": {"type": "adaptive"}} if is_46_plus else None
-        cfg = GenerateConfig(
-            reasoning_effort=reasoning_args["effort"],
-            reasoning_summary=reasoning_args["summary"],
-            reasoning_tokens=tokens,
-            extra_body=extra_body,
-        )
+        if _is_budget_based_reasoning_llm(name):
+            reasoning_budget = EFFORT_TO_REASONING_BUDGET[reasoning_args["effort"]]
+            cfg = GenerateConfig(
+                reasoning_tokens=reasoning_budget,
+                max_tokens=BASE_MAX_TOKENS_FOR_BUDGET_BASED_LLMS + reasoning_budget,
+            )
+        else:
+            cfg = GenerateConfig(
+                reasoning_effort=reasoning_args["effort"],
+                reasoning_summary=reasoning_args["summary"],
+            )
         models.append(get_model(name, config=cfg))
     return models
 
@@ -75,7 +108,7 @@ def main(tasks, llms, reasoning_args, experiment_path):
         tasks: Sequence of ``inspect_ai.Task`` instances to evaluate.
         llms: List of LLM identifier strings (e.g. ``"anthropic/claude-sonnet-4-6"``).
         reasoning_args: Dictionary of reasoning configuration applied to each
-            reasoning model: ``effort``, ``summary``, ``tokens``.
+            reasoning model: ``effort`` and ``summary`` (OpenAI only).
         experiment_path: Directory path where evaluation logs, output
             CSVs and analysis output should be written.
 
@@ -86,7 +119,9 @@ def main(tasks, llms, reasoning_args, experiment_path):
     log_dir = f"{experiment_path}/run_logs"
 
     # Pre-configure each LLM with the appropriate per-model reasoning config.
-    # Necessary for including Claude Opus 4.7, which takes different arguments.
+    # Building ``Model`` objects upfront lets us give budget-based models an
+    # explicit token budget while effort-based models get an effort level,
+    # which Inspect AI's eval-level reasoning kwargs can't express per model.
     models = _build_models_with_configs(llms, reasoning_args)
 
     logs = eval(
@@ -125,18 +160,17 @@ if __name__ == "__main__":
     reasoning_args = {
         "effort": "medium",
         "summary": "auto",
-        "tokens": 4096,
     }
 
     llms = [
-        "openai/gpt-5.4",
-        "openai/gpt-5.4-mini",
-        "openai/gpt-4o",
+        "openrouter/openai/gpt-5.4",
+        "openrouter/openai/gpt-5.4-mini",
+        "openrouter/openai/gpt-4o",
 
-        "anthropic/claude-opus-4-7",
-        "anthropic/claude-sonnet-4-6",
-        "anthropic/claude-haiku-4-5",
-        "openrouter/anthropic/claude-3.5-haiku",
+        "openrouter/anthropic/claude-opus-4.7",
+        "openrouter/anthropic/claude-sonnet-4.6",
+        "openrouter/anthropic/claude-haiku-4.5",
+        "openrouter/anthropic/claude-3-haiku",
 
         "openrouter/google/gemini-3.1-pro-preview",
         "openrouter/google/gemini-3-flash-preview",

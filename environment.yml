@@ -25,9 +25,11 @@ dependencies:
   - openblas  # Explicit BLAS backend
 
   # Bayesian modeling
+  # bambi 0.15.0 imports ``arviz.plots``, which was split out of arviz in 1.0,
+  # and pymc 6 requires arviz 1.x; keep both on the last compatible majors.
   - bambi=0.15.0
-  - pymc>=5.25
-  - arviz>=0.22
+  - pymc>=5.25,<6
+  - arviz>=0.22,<1.0
   - pytensor
 
   # Plotting
@@ -53,14 +55,17 @@ dependencies:
   # Bambi dependencies
   - formulae
 
-  # LLM API clients
-  - anthropic
-  - openai
+  # LLM API clients (minimums match what inspect-ai 0.3.266's providers target)
+  - anthropic>=1.0
+  - openai>=3.1
 
   # Pip-installed packages
   - pip
   - pip:
-    # Inspect AI framework (not on conda-forge)
-    - inspect-ai>=0.3.154
+    # Inspect AI framework (not on conda-forge). Pinned exactly: how Inspect
+    # translates reasoning config into provider requests has changed between
+    # releases (the May 2026 runs used 0.3.154), so record the version an
+    # experiment ran on and bump it deliberately.
+    - inspect-ai==0.3.266
     # Google GenAI SDK (not yet on conda-forge)
-    - google-genai
+    - google-genai>=2.14
