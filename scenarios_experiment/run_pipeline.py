@@ -74,7 +74,7 @@ def _build_models_with_configs(llm_names, reasoning_args):
       an explicit ``reasoning_tokens`` budget equivalent to the requested
       effort level, plus a matching ``max_tokens``. (``reasoning_effort`` is
       deliberately NOT set for them, since Inspect AI's OpenRouter provider 
-      sends only the effort whenever both are present.
+      sends only the effort whenever both are present.)
     * All other reasoning models get ``reasoning_effort`` only. Inspect AI
       maps this natively per provider (OpenAI effort, Claude 4.6+ adaptive
       thinking, Gemini 3+ thinking level), and OpenRouter passes it through
