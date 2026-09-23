@@ -19,6 +19,12 @@ import argparse
 import os
 import sys
 
+# Matplotlib stamps /CreationDate into every PDF from the wall clock, so two runs over
+# an unchanged figure produce different bytes. These outputs are committed, and a diff
+# should mean the figure changed. SOURCE_DATE_EPOCH pins the stamp; the value is
+# arbitrary, and an existing one from the environment wins.
+os.environ.setdefault("SOURCE_DATE_EPOCH", "0")
+
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
@@ -27,7 +33,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from diplomacy_experiment.analysis.plotting import eti
 from scenarios_experiment.analysis.glmm import load_glmm_results
-from scenarios_experiment.analysis.plotting import get_lab_color_map
+from scenarios_experiment.analysis.plotting import llm_palette
 from scenarios_experiment.utils import format_llm_name, sort_llms
 
 DIPL = "diplomacy_experiment/experiments/analysis/glms_5"
@@ -231,7 +237,7 @@ def fleiss_kappa(out_dir: str) -> None:
         df = pd.read_csv(f"{DIPL_DATA}/fleiss_kappa_{var}.csv")
         df["label"] = df["llm"].map(format_llm_name)
         order = sort_llms(df["label"].unique())
-        colours = get_lab_color_map(order)
+        colours = llm_palette(order)
 
         fig, axes = plt.subplots(2, 2, figsize=(13.0, 8.56), sharey=True)
         for r, role in enumerate(("proposer", "recipient")):
@@ -295,7 +301,7 @@ def pop_avg_panels(out_dir: str) -> None:
 
         llms = [str(v) for v in post["1|llm"].coords["llm__factor_dim"].values]
         order = sort_llms([format_llm_name(m) for m in llms])
-        colours = get_lab_color_map(order)
+        colours = llm_palette(order)
 
         fig, ax = plt.subplots(figsize=(10.33, 7.49))
         ax.plot([0, 1], [0, 1], "--", color="#f08a8a", linewidth=2.5,
