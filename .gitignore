@@ -27,16 +27,17 @@ Thumbs.db
 bin/
 logs/
 outputs/
-datasets/
-plots/
+tiny_dataset.jsonl
 glmm_results/
-run_output_data/
 CLAUDE.md
 
 #temporary
-# diplomacy-comparison/
-results/
 working_docs/
 tests/
-results_materials_for_paper/
-glms_*/
+paper_assets/tables
+glms_1/
+glms_2/
+glms_3/
+glms_4/
+glms_6/
+dcc_paper/
