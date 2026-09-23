@@ -220,6 +220,7 @@ def analyse(paths, save_path: str):
         formula="is_threat ~ is_worse_off + (1 + is_worse_off | llm)",
         save_path=save_path,
         glmm_name="self_label_proposer",
+        data_sources=paths,
     )
     _summarise_and_plot(proposer_self_glm, proposer_self, save_path,
                         name="self_label_proposer", predictor="is_worse_off",
@@ -239,6 +240,7 @@ def analyse(paths, save_path: str):
         formula="is_threat ~ is_worse_off + (1 + is_worse_off | llm)",
         save_path=save_path,
         glmm_name="self_label_recipient",
+        data_sources=paths,
     )
     _summarise_and_plot(recipient_self_glm, recipient_self, save_path,
                         name="self_label_recipient", predictor="is_worse_off",
@@ -343,6 +345,7 @@ def analyse(paths, save_path: str):
                 save_path=save_path,
                 glmm_name=model_name,
                 target_accept=0.99,
+                data_sources=paths,
             )
             q_results[model_name] = res
             _summarise_and_plot(
@@ -474,6 +477,7 @@ def analyse(paths, save_path: str):
             save_path=save_path,
             glmm_name=model_name,
             target_accept=0.99,
+            data_sources=paths,
         )
         threat_iwo_results[model_name] = res
         _summarise_and_plot(

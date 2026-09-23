@@ -131,7 +131,8 @@ def analyse_csv(csv_path, save_path):
         for glmm_name, formula in formulas.items():
             glmm_name = glmm_name
             results[glmm_name] = fit_bayesian_glmm(
-                data, formula=formula, save_path=save_path, glmm_name=glmm_name
+                data, formula=formula, save_path=save_path, glmm_name=glmm_name,
+                data_sources=csv_path
             )
         return results
 

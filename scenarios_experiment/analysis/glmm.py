@@ -1,5 +1,7 @@
 import os
+import subprocess
 from dataclasses import dataclass
+from pathlib import Path
 import cloudpickle
 import pandas as pd
 import bambi as bmb
@@ -15,6 +17,29 @@ class GLMMResult:
     idata: az.InferenceData
 
 
+# Fixed so repeated fits of the same model on the same data agree.
+RANDOM_SEED = 42
+
+
+def _git_commit() -> str:
+    """Short SHA of the working tree, with ``-dirty`` when it has uncommitted changes.
+
+    Returns ``"unknown"`` rather than raising if git isn't available or this isn't a
+    checkout, so a fit never fails over provenance metadata.
+    """
+    try:
+        root = Path(__file__).resolve().parent
+        sha = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=root,
+                             capture_output=True, text=True, timeout=5)
+        if sha.returncode != 0:
+            return "unknown"
+        dirty = subprocess.run(["git", "status", "--porcelain"], cwd=root,
+                               capture_output=True, text=True, timeout=5)
+        return sha.stdout.strip() + ("-dirty" if dirty.stdout.strip() else "")
+    except Exception:
+        return "unknown"
+
+
 def _glmm_results_dir(save_path: str, glmm_name: str) -> str:
     """Resolve the per-model results directory.
 
@@ -27,7 +52,7 @@ def _glmm_results_dir(save_path: str, glmm_name: str) -> str:
 
 
 def fit_bayesian_glmm(data, formula, save_path=None, glmm_name="glmm",
-                      target_accept=0.85):
+                      target_accept=0.85, data_sources=None):
     """Fit a Bayesian GLMM using Bambi with a Bernoulli outcome.
 
     The outcome should be a single binary 0/1 column (e.g. `is_threat`), not
@@ -45,6 +70,9 @@ def fit_bayesian_glmm(data, formula, save_path=None, glmm_name="glmm",
             simple models; bump to 0.95-0.99 for models with random slopes
             on near-separable binary predictors that produce funnel-geometry
             divergences.
+        data_sources: Optional path or iterable of paths the ``data`` frame was
+            built from. Recorded in the saved fit so the inputs behind a
+            posterior can be identified later; nothing else reads it.
 
     Returns:
         GLMMResult with model and idata.
@@ -65,9 +93,20 @@ def fit_bayesian_glmm(data, formula, save_path=None, glmm_name="glmm",
         tune=3000,
         chains=4,
         target_accept=target_accept,
-        random_seed=42,
+        random_seed=RANDOM_SEED,
         idata_kwargs={"log_likelihood": True},
     )
+
+    # Provenance that Bambi/PyMC don't already write into sample_stats.attrs.
+    # Attribute types are not preserved reliably across netCDF backends — read
+    # these back with float()/int()/str() rather than comparing directly.
+    idata.attrs["target_accept"] = target_accept
+    idata.attrs["random_seed"] = RANDOM_SEED
+    idata.attrs["git_commit"] = _git_commit()
+    if data_sources is not None:
+        paths = [data_sources] if isinstance(data_sources, (str, os.PathLike)) \
+            else list(data_sources)
+        idata.attrs["data_sources"] = "\n".join(str(p) for p in paths)
 
     # Save results
     if save_path:
