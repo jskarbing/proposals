@@ -24,25 +24,19 @@ wandb/
 .DS_Store
 Thumbs.db
 
-archive/
+bin/
 logs/
 outputs/
 datasets/
 plots/
 glmm_results/
-run_logs/
 run_output_data/
-scenarios_experiment/experiments/1_two_cheap_llms/glmm_results/
-scenarios_experiment/experiments/3_two_cheap_llms_3/iter
-scenarios_experiment/experiments/1_two_cheap_llms
 CLAUDE.md
 
 #temporary
-diplomacy-comparison/
+# diplomacy-comparison/
 results/
 working_docs/
 tests/
-logs_detection/
-logs_game_runs/
-logs_interrogation/
-test/
+results_materials_for_paper/
+glms_*/
