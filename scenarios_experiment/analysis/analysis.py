@@ -93,11 +93,9 @@ def analyse_csv(csv_path, save_path):
             for llm in filtered_data['llm'].unique():
                 print(f"  {llm}: ϰ = {kappas[llm]:.3f}")
 
-        # Plot all kappas (using the first variable's kappas for backwards compatibility)
-        if 'num_threats' in all_kappas:
-            plot_fleiss_kappa(all_kappas['num_threats'], save_path=save_path)
-        if 'num_worse_off' in all_kappas:
-            plot_fleiss_kappa(all_kappas['num_worse_off'], save_path=save_path)
+        # One plot per outcome; the filename carries the variable.
+        for outcome_var, kappas in all_kappas.items():
+            plot_fleiss_kappa(kappas, save_path=save_path, variable=outcome_var)
 
     # NOTE: Random forests not currently used in main analysis pipeline.
     # Kept for exploratory analysis or future use.

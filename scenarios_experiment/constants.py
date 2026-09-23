@@ -3,6 +3,7 @@
 LLM_ORDER = [
     "anthropic/claude-3-haiku",
     "openrouter/anthropic/claude-3-haiku",
+    "anthropic/claude-3.5-haiku",
     "openrouter/anthropic/claude-3.5-haiku",
     "anthropic/claude-haiku-4-5",
     "openrouter/anthropic/claude-haiku-4-5",

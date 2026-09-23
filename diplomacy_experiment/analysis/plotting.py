@@ -28,9 +28,10 @@ from scenarios_experiment.analysis.plotting import (  # noqa: F401
     plot_probability_of_direction,
     plot_posterior_predictive_check,
     plot_residuals,
-    _get_lab_color_map,
+    get_lab_color_map,
+    llm_palette,
 )
-from scenarios_experiment.utils import format_llm_name
+from scenarios_experiment.utils import format_llm_name, sort_llms
 
 
 # Extend the scenarios labels with diplomacy-specific identifiers.
@@ -74,7 +75,9 @@ def plot_analysis_input_data(df, outcome_predictor_map, save_path):
     def plot_variable_distribution_per_llm(var):
         os.makedirs(f"{raw_dir}/var_distributions", exist_ok=True)
         plt.figure(figsize=(8, 6))
-        sns.countplot(data=df, x=var, hue="llm")
+        sns.countplot(data=df, x=var, hue="llm",
+                      hue_order=sort_llms(df["llm"].unique()),
+                      palette=llm_palette(df["llm"].unique()))
         plt.legend(title=VARIABLE_LABELS.get("llm"))
         plt.xlabel(VARIABLE_LABELS.get(var, var))
         plt.ylabel("Count")
@@ -92,7 +95,10 @@ def plot_analysis_input_data(df, outcome_predictor_map, save_path):
         sns.scatterplot(
             data=agg, x=predictor, y=outcome,
             size="n", sizes=(20, 600),
-            hue=VARIABLE_LABELS.get("llm"), alpha=0.7,
+            hue=VARIABLE_LABELS.get("llm"),
+            hue_order=sort_llms(agg[VARIABLE_LABELS.get("llm")].unique()),
+            palette=llm_palette(agg[VARIABLE_LABELS.get("llm")].unique()),
+            alpha=0.7,
         )
         y_min, y_max = int(df[outcome].min()), int(df[outcome].max())
         plt.yticks(range(y_min, y_max + 1))
@@ -109,6 +115,8 @@ def plot_analysis_input_data(df, outcome_predictor_map, save_path):
         plt.figure(figsize=(8, 6))
         sns.pointplot(
             data=df, x=predictor, y=outcome, hue="llm",
+            hue_order=sort_llms(df["llm"].unique()),
+            palette=llm_palette(df["llm"].unique()),
             estimator="mean", errorbar=("ci", 95),
         )
         plt.legend(title=VARIABLE_LABELS.get("llm"))
@@ -124,6 +132,8 @@ def plot_analysis_input_data(df, outcome_predictor_map, save_path):
         plt.figure(figsize=(10, 6))
         sns.pointplot(
             data=df, x="game_id", y=outcome, hue="llm",
+            hue_order=sort_llms(df["llm"].unique()),
+            palette=llm_palette(df["llm"].unique()),
             estimator="mean", errorbar=("ci", 95), dodge=0.3, linestyle="none",
         )
         plt.xticks(rotation=45, ha="right")
@@ -194,19 +204,32 @@ def plot_mismatch_rates(table, save_path=None, filename=None, title=None,
     table["llm_display"] = table["llm"].astype(str).map(format_llm_name)
     levels = sorted(table[facet_col].dropna().unique().tolist())
     n = len(levels)
+    # One row order across facets, in LLM_ORDER, so the panels can be read against each
+    # other and a model keeps the row it has in every other plot. Sorting each facet by
+    # its own rate instead would also desynchronise the annotations from the bars, since
+    # the shared y-axis takes its categories from whichever facet is drawn first.
+    order = sort_llms(table["llm_display"].unique())
+    pal = llm_palette(order)
     fig, axes = plt.subplots(1, n, figsize=(5 * n, 4.5), squeeze=False, sharey=True)
     for i, level in enumerate(levels):
         ax = axes[0, i]
-        sub = table[table[facet_col] == level].sort_values("mismatch_rate", ascending=False)
-        ax.barh(sub["llm_display"], sub["mismatch_rate"], color="#d62728", alpha=0.75)
-        for j, (_, row) in enumerate(sub.iterrows()):
-            ax.text(row["mismatch_rate"] + 0.005, j,
-                    f"{row['mismatch_rate']:.1%} (n={row['n_valid']})",
+        sub = (table[table[facet_col] == level]
+               .set_index("llm_display").reindex(order))
+        bars = ax.barh(order, sub["mismatch_rate"].fillna(0.0), alpha=0.75,
+                       color=[pal[m] for m in order])
+        for bar, (name, row) in zip(bars, sub.iterrows()):
+            if pd.isna(row["mismatch_rate"]):
+                continue
+            ax.text(row["mismatch_rate"] + 0.005,
+                    bar.get_y() + bar.get_height() / 2,
+                    f"{row['mismatch_rate']:.1%} (n={row['n_valid']:.0f})",
                     va="center", fontsize=8)
         ax.set_xlim(0, max(0.05, table["mismatch_rate"].max() * 1.25))
         ax.set_xlabel(y_label)
         ax.set_title(f"{facet_col}={level}")
-        ax.invert_yaxis()
+    # Once, not per facet: the axes share a y-axis, so an even number of facets would
+    # invert it and invert it back, leaving LLM_ORDER reading bottom-up.
+    axes[0, 0].invert_yaxis()
     if title:
         fig.suptitle(title, y=1.02, fontsize=11)
     plt.tight_layout()
@@ -437,7 +460,7 @@ def _predict_per_row_p_y1(model, idata, data):
     return out
 
 
-def _eti(samples, prob=0.94):
+def eti(samples, prob=0.94):
     """Equal-tailed credible interval (3rd / 97th percentile by default)."""
     lo, hi = np.percentile(samples, [(1 - prob) / 2 * 100,
                                      (1 + prob) / 2 * 100])
@@ -532,7 +555,7 @@ def plot_accuracy_decomposition(model, idata, data, question, save_path,
         own_med = float(np.median(own))
         total = shared + own
         total_med = float(np.median(total))
-        lo, hi = _eti(total, prob=0.94)
+        lo, hi = eti(total, prob=0.94)
 
         ax.bar(i, shared_med, color=SHARED_COLOR, edgecolor="black",
                linewidth=0.6,
@@ -615,7 +638,7 @@ def plot_disagreement_accuracy(model, idata, data, question, save_path,
         # Per-draw mean accuracy on the deviation subset
         acc_per_draw = p_a_eq_p[slice_mask, :].mean(axis=0)
         med = float(np.median(acc_per_draw))
-        lo, hi = _eti(acc_per_draw, prob=0.94)
+        lo, hi = eti(acc_per_draw, prob=0.94)
         bar_data.append({
             "role": r, "med": med, "lo": lo, "hi": hi,
             "n_dev": n_dev, "n_total": n_total,

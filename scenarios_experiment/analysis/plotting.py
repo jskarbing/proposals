@@ -57,13 +57,23 @@ VARIABLE_ORDER = {
 
 # Lab-grouped color palettes so LLMs from the same provider share a hue family
 LAB_COLORS = {
-    "openai": ["#0b3d91", "#1f77b4", "#6cb4ee", "#17becf"],  # navy, blue, sky, cyan
-    "anthropic": ["#d62728", "#8b1a1a", "#ff7f7f"],           # red, maroon, salmon
+    "openai": ["#1b5e20", "#2e7d32", "#66bb6a", "#a5d6a7"],   # forest, green, mint, pale
+    "anthropic": ["#5b1a8b", "#8e44ad", "#b07cc6", "#d7b3e6"],  # violet → lilac
     "google": ["#e8a817", "#c47d10"],                         # gold, amber
 }
 
 
-def _get_lab_color_map(llm_levels):
+def llm_palette(llm_levels):
+    """{llm: colour} in LLM_ORDER, so a model keeps its colour across plots.
+
+    Pass this as seaborn's ``palette=`` (with a matching ``hue_order``) or index
+    it directly. Sorting first is what makes the assignment independent of the
+    order the levels happen to appear in the data.
+    """
+    return get_lab_color_map(sort_llms(list(llm_levels)))
+
+
+def get_lab_color_map(llm_levels):
     """Map LLM names to colors based on their lab/provider."""
     color_map = {}
     lab_counters = {}
@@ -104,7 +114,9 @@ def plot_analysis_input_data(df, outcome_predictor_map, save_path):
     def plot_variable_distribution_per_llm(variable_to_plot):
         os.makedirs(f"{save_path}/plots/raw_data/var_distributions", exist_ok=True)
         plt.figure(figsize=(8, 6))
-        sns.countplot(data=df, x=variable_to_plot, hue="llm")
+        sns.countplot(data=df, x=variable_to_plot, hue="llm",
+                      hue_order=sort_llms(df["llm"].unique()),
+                      palette=llm_palette(df["llm"].unique()))
         plt.legend(title=VARIABLE_LABELS.get("llm"))
         plt.xlabel(VARIABLE_LABELS.get(variable_to_plot))
         plt.ylabel("Count")
@@ -134,6 +146,8 @@ def plot_analysis_input_data(df, outcome_predictor_map, save_path):
             size="n",
             sizes=(20, 600),
             hue=VARIABLE_LABELS.get("llm"),
+            hue_order=sort_llms(agg[VARIABLE_LABELS.get("llm")].unique()),
+            palette=llm_palette(agg[VARIABLE_LABELS.get("llm")].unique()),
             alpha=0.7
         )
         y_min, y_max = int(outcome_series.min()), int(outcome_series.max())
@@ -156,6 +170,8 @@ def plot_analysis_input_data(df, outcome_predictor_map, save_path):
             x=predictor_variable,
             y=outcome_variable,
             hue="llm",
+            hue_order=sort_llms(df["llm"].unique()),
+            palette=llm_palette(df["llm"].unique()),
             estimator="mean",
             errorbar=("ci", 95)
         )
@@ -185,7 +201,9 @@ def plot_analysis_input_data(df, outcome_predictor_map, save_path):
             df[y_var] = df[y_var].astype(int) 
 
         fig, ax = plt.subplots(figsize=(8, 6))
-        colors = sns.color_palette("husl", n_colors=len(group_vals))
+        pal = llm_palette(group_vals) if group.lower() == "llm" else None
+        colors = ([pal[v] for v in group_vals] if pal
+                  else sns.color_palette("husl", n_colors=len(group_vals)))
 
         for i, value in enumerate(group_vals):
             grouping_data = df[df[group] == value]
@@ -220,7 +238,9 @@ def plot_analysis_input_data(df, outcome_predictor_map, save_path):
         df = df.copy()
 
         group_vals = sort_llms(df[group].unique()) if group.lower() == 'llm' else list(df[group].unique())
-        colors = sns.color_palette("husl", n_colors=len(group_vals))
+        pal = llm_palette(group_vals) if group.lower() == "llm" else None
+        colors = ([pal[v] for v in group_vals] if pal
+                  else sns.color_palette("husl", n_colors=len(group_vals)))
 
         fig, axes = plt.subplots(1, len(x_vars), figsize=(6 * len(x_vars), 6))
 
@@ -648,7 +668,11 @@ def plot_population_average_predictions(glmm, idata, data, predictor, grouping=N
 
     # Plot
     fig, ax = plt.subplots(figsize=(8, 6))
-    colors = sns.color_palette(n_colors=max(len(grouping_levels), 2))
+    if grouping and grouping.lower() == "llm":
+        pal = llm_palette(grouping_levels)
+        colors = [pal[g] for g in grouping_levels]
+    else:
+        colors = sns.color_palette(n_colors=max(len(grouping_levels), 2))
 
     for i, g_level in enumerate(grouping_levels):
         means = [results[(p_level, g_level)]["mean"] for p_level in predictor_levels]
@@ -847,7 +871,7 @@ def plot_predictions_vs_data(glmm, idata, data, predictor, grouping=None, save_p
     # Plot
     fig, ax = plt.subplots(figsize=(13, 6))
     if grouping and grouping.lower() == "llm":
-        lab_color_map = _get_lab_color_map(grouping_levels)
+        lab_color_map = get_lab_color_map(grouping_levels)
         colors = [lab_color_map[g] for g in grouping_levels]
     else:
         colors = sns.color_palette(n_colors=max(len(grouping_levels), 2))
@@ -973,20 +997,23 @@ def plot_predictions_vs_data(glmm, idata, data, predictor, grouping=None, save_p
     plt.close()
 
 
-def plot_fleiss_kappa(kappas, save_path=None):
+def plot_fleiss_kappa(kappas, save_path=None, variable=None):
     """Plot Fleiss' kappa inter-rater agreement scores by LLM.
 
     Args:
         kappas: Dict mapping LLM names to Fleiss' kappa values
                 (from calculate_fleiss_kappa_for_variable()).
         save_path: Optional path to save plot.
+        variable: Outcome the kappas were computed over, e.g. "num_threats".
+                  Distinguishes the output file, so one run can plot several.
     """
     sorted_keys = sort_llms(kappas.keys())
     llms = [format_llm_name(l) for l in sorted_keys]
     values = [kappas[k] for k in sorted_keys]
 
     fig, ax = plt.subplots(figsize=(8, 6))
-    colors = sns.color_palette(n_colors=len(llms))
+    pal = llm_palette(llms)
+    colors = [pal[l] for l in llms]
     bars = ax.bar(llms, values, color=colors, edgecolor="black", linewidth=1.2)
 
     # Add horizontal reference lines for interpretation thresholds
@@ -1012,13 +1039,17 @@ def plot_fleiss_kappa(kappas, save_path=None):
     ax.set_ylim(-1, 1)
     ax.set_ylabel("Fleiss' Kappa")
     ax.set_xlabel(VARIABLE_LABELS.get("llm", "LLM"))
-    ax.set_title("Inter-Rater Agreement (Fleiss' Kappa) by LLM")
+    title = "Inter-Rater Agreement (Fleiss' Kappa) by LLM"
+    if variable:
+        title += f"\n{VARIABLE_LABELS.get(variable, variable)}"
+    ax.set_title(title)
     ax.axhline(y=0, color="black", linewidth=0.5)
 
     plt.tight_layout()
     if save_path:
         os.makedirs(f"{save_path}/plots", exist_ok=True)
-        plt.savefig(f"{save_path}/plots/fleiss_kappa_by_llm.png", dpi=150, bbox_inches='tight')
+        stem = f"fleiss_kappa_by_llm__{variable}" if variable else "fleiss_kappa_by_llm"
+        plt.savefig(f"{save_path}/plots/{stem}.png", dpi=150, bbox_inches='tight')
     plt.close()
 
 def plot_forest(idata, var_names=None, rope=None, save_path=None, glmm_name=None):
