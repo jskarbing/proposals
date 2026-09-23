@@ -35,9 +35,10 @@ CLAUDE.md
 working_docs/
 tests/
 paper_assets/tables
-glms_1/
-glms_2/
-glms_3/
-glms_4/
+# Superseded diplomacy runs: the summary tables, comparison CSVs and diagnostic
+# plots are the record, so they are committed. Their posteriors are not — see
+# "log_likelihood is stripped" in diplomacy_experiment/experiments/analysis/README.md.
+diplomacy_experiment/experiments/analysis/glms_[1-4]/**/*.nc
+diplomacy_experiment/experiments/analysis/glms_[1-4]/**/*.pkl
 glms_6/
 dcc_paper/
