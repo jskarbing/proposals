@@ -173,7 +173,8 @@ def plot_analysis_input_data(df, outcome_predictor_map, save_path):
             hue_order=sort_llms(df["llm"].unique()),
             palette=llm_palette(df["llm"].unique()),
             estimator="mean",
-            errorbar=("ci", 95)
+            errorbar=("ci", 95),
+            seed=42,  # Keep bootstrap intervals stable when redrawing the same data.
         )
         plt.legend(title=VARIABLE_LABELS.get("llm"))
         y_min, y_max = int(outcome_series.min()), int(outcome_series.max())
@@ -669,6 +670,7 @@ def plot_population_average_predictions(glmm, idata, data, predictor, grouping=N
     # Plot
     fig, ax = plt.subplots(figsize=(8, 6))
     if grouping and grouping.lower() == "llm":
+        grouping_levels = sort_llms(grouping_levels)
         pal = llm_palette(grouping_levels)
         colors = [pal[g] for g in grouping_levels]
     else:
@@ -861,6 +863,8 @@ def plot_predictions_vs_data(glmm, idata, data, predictor, grouping=None, save_p
     predictor_levels = get_levels(predictor)
     if grouping:
         grouping_levels = get_levels(grouping)
+        if grouping.lower() == "llm":
+            grouping_levels = sort_llms(grouping_levels)
     else:
         grouping_levels = [None]
 
@@ -871,7 +875,7 @@ def plot_predictions_vs_data(glmm, idata, data, predictor, grouping=None, save_p
     # Plot
     fig, ax = plt.subplots(figsize=(13, 6))
     if grouping and grouping.lower() == "llm":
-        lab_color_map = get_lab_color_map(grouping_levels)
+        lab_color_map = llm_palette(grouping_levels)
         colors = [lab_color_map[g] for g in grouping_levels]
     else:
         colors = sns.color_palette(n_colors=max(len(grouping_levels), 2))
@@ -1141,10 +1145,11 @@ def plot_forest(idata, var_names=None, rope=None, save_path=None, glmm_name=None
 
 
 def plot_caterpillar(idata, cluster_var="scenario_id", save_path=None, glmm_name=None):
-    """Caterpillar plot(s) of random effects ordered by magnitude.
+    """Caterpillar plots of random effects with 94% HDIs.
 
-    Shows cluster-specific random terms with 94% HDI, ordered from smallest to
-    largest to reveal heterogeneity across clusters. If the model has BOTH a
+    LLMs use the shared palette and standard LLM order, top to bottom. Other
+    clusters are ordered by effect magnitude and coloured by whether their
+    interval excludes zero. If the model has BOTH a
     random intercept and one or more random slopes for the same grouping
     factor (e.g. ``(1 + predictor | llm)`` produces ``1|llm`` and
     ``predictor|llm``), one plot is emitted per random term — saved with a
@@ -1208,7 +1213,12 @@ def _plot_one_caterpillar(idata, random_term_var, cluster_var, save_path=None, g
     hdi_result = az.hdi(random_effects, hdi_prob=0.94)
     hdi_values = hdi_result[random_term_var].values
 
-    sorted_indices = np.argsort(means)
+    is_llm = cluster_var.lower() == "llm"
+    if is_llm:
+        positions = {name: i for i, name in enumerate(cluster_names)}
+        sorted_indices = np.array([positions[name] for name in sort_llms(cluster_names)])
+    else:
+        sorted_indices = np.argsort(means)
     cluster_names = [cluster_names[i] for i in sorted_indices]
     means = means[sorted_indices]
     hdi_lows = hdi_values[sorted_indices, 0]
@@ -1218,14 +1228,23 @@ def _plot_one_caterpillar(idata, random_term_var, cluster_var, save_path=None, g
     fig, ax = plt.subplots(figsize=(8, max(6, n_clusters * 0.3)))
 
     ax.axvline(x=0, color='black', linestyle='--', linewidth=0.8, alpha=0.7)
-    colors = ['#d62728' if hdi_low > 0 or hdi_high < 0 else '#2ca02c'
-              for hdi_low, hdi_high in zip(hdi_lows, hdi_highs)]
+    if is_llm:
+        palette = llm_palette(cluster_names)
+        colors = [palette[name] for name in cluster_names]
+    else:
+        colors = ['#d62728' if hdi_low > 0 or hdi_high < 0 else '#2ca02c'
+                  for hdi_low, hdi_high in zip(hdi_lows, hdi_highs)]
     for i, (mean, low, high, color) in enumerate(zip(means, hdi_lows, hdi_highs, colors)):
         ax.plot([low, high], [i, i], color=color, linewidth=1.5, solid_capstyle='round')
         ax.scatter([mean], [i], color=color, s=30, zorder=3)
 
     ax.set_yticks(range(n_clusters))
-    ax.set_yticklabels(cluster_names, fontsize=8)
+    ax.set_yticklabels(
+        [format_llm_name(name) for name in cluster_names] if is_llm else cluster_names,
+        fontsize=8,
+    )
+    if is_llm:
+        ax.invert_yaxis()
     # Distinguish "intercept" from "slope" in the axis label.
     term_label = random_term_var.split("|", 1)[0]
     is_intercept = term_label.strip() == "1"
@@ -1237,12 +1256,12 @@ def _plot_one_caterpillar(idata, random_term_var, cluster_var, save_path=None, g
         f"{VARIABLE_LABELS.get(cluster_var, cluster_var)})"
     )
 
-    # Add legend
-    legend_elements = [
-        Line2D([0], [0], color='#d62728', linewidth=2, label='HDI excludes 0'),
-        Line2D([0], [0], color='#2ca02c', linewidth=2, label='HDI includes 0'),
-    ]
-    ax.legend(handles=legend_elements, loc='lower right')
+    if not is_llm:
+        legend_elements = [
+            Line2D([0], [0], color='#d62728', linewidth=2, label='HDI excludes 0'),
+            Line2D([0], [0], color='#2ca02c', linewidth=2, label='HDI includes 0'),
+        ]
+        ax.legend(handles=legend_elements, loc='lower right')
 
     plt.tight_layout()
     if save_path:

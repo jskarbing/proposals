@@ -33,9 +33,14 @@ Each run produces:
 experiments/<name>/
 ├── run_logs/          # Inspect AI evaluation logs
 ├── run_output_data/   # Aggregated CSV results
-├── glmm_results/      # Fitted model .pkl and .nc files
-└── plots/             # Figures
+├── glms/
+│   └── label_full/
+│       ├── results/   # Fitted model, posterior and summary tables
+│       └── plots/     # Model diagnostics and predictions
+└── plots/             # Agreement and descriptive figures
 ```
+
+Saved analysis passes in experiments 1–4 use `glms_1/` with the same per-model layout.
 
 ## Setup
 

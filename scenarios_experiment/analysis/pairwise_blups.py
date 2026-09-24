@@ -45,8 +45,8 @@ def pairwise(idata_path, term, pairs, label):
         print(f"{a_name+' − '+b_name:<55} {m:>+7.2f}  [{lo:>+5.2f}, {hi:>+5.2f}]  {verdict}")
 
 
-# ---------------- SCENARIOS RE2 ----------------
-SCEN = "scenarios_experiment/experiments/5_minimal_20260505/glms/recipient_label_basis_full_RE/results/recipient_label_basis_full_RE_results.nc"
+# ---------------- SCENARIOS ----------------
+SCEN = "scenarios_experiment/experiments/5_minimal_20260505/glms/label_full/results/label_full_results.nc"
 
 # 3 high-baseline LLMs × 2 low-baseline LLMs (intercept standouts)
 intercept_pairs = [
@@ -58,7 +58,7 @@ intercept_pairs = [
     ("gpt-4o",            "gpt-5.4"),
 ]
 pairwise(SCEN, "1|llm", intercept_pairs,
-         "Scenarios RE2 — intercept (baseline P(threat)) — high vs low standouts")
+         "Scenarios label_full — intercept (baseline P(threat)) — high vs low standouts")
 
 # 2 high-slope LLMs × lowest-slope LLM
 slope_pairs = [
@@ -67,7 +67,7 @@ slope_pairs = [
     ("gpt-5.4",                "gemini-3.1-pro-preview"),  # high vs high, sanity check
 ]
 pairwise(SCEN, "is_worse_off|llm", slope_pairs,
-         "Scenarios RE2 — is_worse_off slope — high vs low standouts")
+         "Scenarios label_full — is_worse_off slope — high vs low standouts")
 
 # Cross-quadrant: high-baseline-low-slope vs low-baseline-high-slope
 crossquad_int = [("claude-sonnet-4-6", "gemini-3.1-pro-preview")]

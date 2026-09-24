@@ -39,7 +39,7 @@ from scenarios_experiment.utils import format_llm_name, sort_llms
 DIPL = "diplomacy_experiment/experiments/analysis/glms_5"
 DIPL_DATA = "diplomacy_experiment/experiments/analysis/run_output_data"
 SCEN = ("scenarios_experiment/experiments/5_minimal_20260505/glms/"
-        "recipient_label_basis_full_RE")
+        "label_full")
 
 SHARED_COLOR = "#3d3d6e"
 OWN_COLORS = {"pred": "#a3a3da", "proj": "#dabea3"}
