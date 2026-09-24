@@ -27,12 +27,12 @@ scenarios_experiment/
 └── constants.py                        # Model lists (reasoning vs non-reasoning)
 ```
 
-Each run produces:
+Analysis outputs use this layout:
 
 ```
 experiments/<name>/
 ├── run_logs/          # Inspect AI evaluation logs
-├── run_output_data/   # Aggregated CSV results
+├── run_output_data/   # Exported responses and aggregated analysis inputs
 ├── glms/
 │   └── label_full/
 │       ├── results/   # Fitted model, posterior and summary tables
@@ -40,14 +40,15 @@ experiments/<name>/
 └── plots/             # Agreement and descriptive figures
 ```
 
-Saved analysis passes in experiments 1–4 use `glms_1/` with the same per-model layout.
+See [the experiment index](experiments/README.md) for the saved runs, their design
+changes and analysis-directory conventions.
 
 ## Setup
 
 This experiment uses a different conda env from `diplomacy_experiment/` — Python 3.12 with bambi / pymc / arviz for Bayesian GLMM. **Linux only** — Mac has unresolved bambi/BLAS compatibility issues.
 
 ```bash
-conda env create -f ../environment.yml
+conda env create -f environment.yml
 conda activate bambi_openblas312_new
 ```
 
@@ -61,33 +62,70 @@ export GOOGLE_API_KEY="..."
 
 ## Running the pipeline
 
+Run the commands below from the repository root, with the conda environment activated.
+
 ### 1. Generate dataset (if needed)
 
 ```bash
 python -m scenarios_experiment.dataset.generate_dataset
 ```
 
-Reads scenarios from `dataset/24_scenarios_and_variations.csv` and task questions from `dataset/prompt_scenario.py`. Writes `dataset/datasets/dataset.jsonl`. Rename to `main_dataset.jsonl` (or update the path in `run_pipeline.py`).
+The generator's `__main__` configuration selects threat/offer and better/worse-off
+questions, a neutral baseline, two tones and two phrasings, with both option orders.
+It writes `scenarios_experiment/dataset/datasets/minimal.jsonl`. Scenario text comes
+from `dataset/24_scenarios_and_variations.csv` and question templates from
+`dataset/prompt_scenario.py`.
 
 ### 2. Configure and run
 
-Edit `run_pipeline.py` to set `experiment_path`, `dataset_name`, `llms`, and `reasoning_args`. Then:
+Edit the `__main__` configuration in `run_pipeline.py` to set `experiment_path`,
+`dataset_name`, `llms`, and `reasoning_args`. The dataset defaults to `minimal`; the
+output path is the placeholder `scenarios_experiment/experiments/new_experiment`.
+Choose a destination and model panel for the new run, then execute:
 
 ```bash
 python -m scenarios_experiment.run_pipeline
 ```
 
-### 3. Manual recovery (if the pipeline fails partway)
+The runner collects model responses, exports a CSV and calls `analyse_csv()` to fit
+and analyse it. A separate analysis invocation is only needed when analysing existing
+responses.
 
-1. Use `scripts/export_csv_from_logs.py` to rebuild a CSV from existing inspect logs.
-2. Run `analyse_csv()` from `analysis/analysis.py` on that CSV.
+### 3. Analyse existing responses
+
+Use `scripts/export_csv_from_logs.py` to rebuild a CSV from saved Inspect AI logs if
+needed, then call `analyse_csv(csv_path, save_path)` from `analysis/analysis.py`.
+To run from the analysis file, fill in `csv_path` and `save_path` in its `__main__`
+block; it stops if either path is unset. Its model configuration is experiment 5's.
+Analysis rewrites aggregated CSVs and writes model outputs to `glms/`.
+Historical specifications require the formulas and input data documented in the
+[experiment READMEs](experiments/README.md#reusing-saved-analyses).
+
+### Recovering a historical dataset
+
+To inspect the exact prompts behind a saved run, reconstruct its dataset from its
+exported response CSV:
+
+```bash
+python -m scenarios_experiment.scripts.recover_dataset \
+    scenarios_experiment/experiments/<run>/run_output_data/<output>.csv -o <dataset>.jsonl
+```
+
+The script reads `id`, `input`, `target` and `metadata_*`, deduplicates records across
+LLMs, and restores generator order from the prompt IDs and scenario list. The
+experiment README identifies the source CSV and dataset version.
+
+For verification, `--compare <jsonl>` compares against an existing dataset without
+writing a file; `--order <jsonl>` takes record order from an existing dataset. Neither
+is needed for ordinary recovery. Implementation details are in
+[`recover_dataset.py`](scripts/recover_dataset.py).
 
 ## Configuration
 
 | Setting | Location | Notes |
 |---|---|---|
 | Non-reasoning models | `constants.py` | Models that get CoT prompting (currently `gpt-4o`, `gpt-4o-mini`, `claude-3.5-haiku`) |
-| Default dataset | `run_pipeline.py` | `main_dataset.jsonl` |
+| Default dataset | `run_pipeline.py` | `minimal.jsonl` |
 | CoT prompt | `solvers/model_conditional_solver.py` | Brief reasoning template |
 
 ## Known issues / TODOs

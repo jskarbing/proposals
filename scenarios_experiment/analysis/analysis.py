@@ -272,8 +272,11 @@ def analyse_csv(csv_path, save_path):
 
 
 if __name__ == '__main__':
+    # Set both paths explicitly to choose which data to analyse and where to write outputs.
+    csv_path = None
+    save_path = None
 
-    save_path = "scenarios_experiment/experiments/4_minimal_20260408"
-    csv_path = f"{save_path}/run_output_data/all_llms.csv"
+    if not csv_path or not save_path:
+        raise SystemExit("Set csv_path and save_path in the __main__ block before running analysis.")
 
     analyse_csv(csv_path, save_path)
