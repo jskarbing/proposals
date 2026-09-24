@@ -46,7 +46,7 @@ def pairwise(idata_path, term, pairs, label):
 
 
 # ---------------- SCENARIOS ----------------
-SCEN = "scenarios_experiment/experiments/5_minimal_20260505/glms/label_full/results/label_full_results.nc"
+SCEN = "scenarios_experiment/experiments/5_minimal_20260505/glms_3/label_full/results/label_full_results.nc"
 
 # 3 high-baseline LLMs × 2 low-baseline LLMs (intercept standouts)
 intercept_pairs = [

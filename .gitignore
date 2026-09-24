@@ -28,7 +28,6 @@ bin/
 logs/
 outputs/
 tiny_dataset.jsonl
-glmm_results/
 CLAUDE.md
 
 #temporary
@@ -40,5 +39,10 @@ paper_assets/tables
 # "log_likelihood is stripped" in diplomacy_experiment/experiments/analysis/README.md.
 diplomacy_experiment/experiments/analysis/glms_[1-4]/**/*.nc
 diplomacy_experiment/experiments/analysis/glms_[1-4]/**/*.pkl
-glms_6/
+/diplomacy_experiment/experiments/analysis/glms_6/
+
+# Superseded scenarios experiment 5 fits: keep tables and plots in Git,
+# with full posteriors and pickled models retained only locally.
+/scenarios_experiment/experiments/5_minimal_20260505/glms_[12]/**/*.nc
+/scenarios_experiment/experiments/5_minimal_20260505/glms_[12]/**/*.pkl
 dcc_paper/

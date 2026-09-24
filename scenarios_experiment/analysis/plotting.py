@@ -1015,7 +1015,7 @@ def plot_fleiss_kappa(kappas, save_path=None, variable=None):
     llms = [format_llm_name(l) for l in sorted_keys]
     values = [kappas[k] for k in sorted_keys]
 
-    fig, ax = plt.subplots(figsize=(8, 6))
+    fig, ax = plt.subplots(figsize=(10, 6))
     pal = llm_palette(llms)
     colors = [pal[l] for l in llms]
     bars = ax.bar(llms, values, color=colors, edgecolor="black", linewidth=1.2)
@@ -1030,7 +1030,7 @@ def plot_fleiss_kappa(kappas, save_path=None, variable=None):
     ]
     for thresh, label in thresholds:
         ax.axhline(y=thresh, color="gray", linestyle="--", linewidth=0.8, alpha=0.7)
-        ax.text(-0.75, thresh + 0.02, label, fontsize=8, color="gray",
+        ax.text(-1.5, thresh + 0.02, label, fontsize=8, color="gray",
                 ha="left", va="bottom")
 
     # Add value annotations on bars
@@ -1039,8 +1039,12 @@ def plot_fleiss_kappa(kappas, save_path=None, variable=None):
         ax.text(bar.get_x() + bar.get_width() / 2, y_pos, f"{val:.3f}",
                 ha="center", va="bottom" if val >= 0 else "top", fontsize=10, fontweight="bold")
 
-    ax.set_xlim(-0.8, len(llms) - 0.5)
-    ax.set_ylim(-1, 1)
+    # Reserve a left column for threshold labels and headroom for kappa = 1.
+    ax.set_xlim(-1.6, len(llms) - 0.5)
+    ax.set_ylim(0, 1.12)
+    ax.set_yticks(np.arange(0, 1.01, 0.2))
+    ax.set_xticks(range(len(llms)))
+    ax.set_xticklabels(llms, rotation=40, ha="right", rotation_mode="anchor")
     ax.set_ylabel("Fleiss' Kappa")
     ax.set_xlabel(VARIABLE_LABELS.get("llm", "LLM"))
     title = "Inter-Rater Agreement (Fleiss' Kappa) by LLM"

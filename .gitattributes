@@ -10,7 +10,7 @@ diplomacy_experiment/experiments/**/*.md  -filter -diff -merge text
 diplomacy_experiment/experiments/**/*.tex -filter -diff -merge text
 
 # GLMM summary tables — results tables, per-LLM BLUP tables, LOO comparisons.
-# Every CSV a fitting run writes is a small summary; largest on record is 5.7 KB.
+# These CSVs are small summaries, including archived convergence diagnostics.
 # Matching on the run directory rather than on filenames means new table types,
 # and new run directories (glms_1, glms_5, …), are covered automatically. The
 # .nc / .pkl / .png beside them stay in LFS.
