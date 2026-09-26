@@ -10,11 +10,13 @@ variable, which diplomacy doesn't have. The diplomacy raw-data plots cluster by
 ``game_id`` instead, and group by ``llm`` × ``role`` × ``perspective``.
 """
 import os
+from copy import copy
 
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import seaborn as sns
+from scipy.sparse import issparse
 
 # Re-export GLMM-related plots verbatim — they accept cluster / predictor /
 # grouping variables as arguments and don't hard-code scenarios columns.
@@ -416,47 +418,69 @@ def plot_game_heatmap(data, outcome, save_path=None):
 # ---------------------------------------------------------------------------
 
 
-def _predict_per_row_p_y1(model, idata, data):
-    """Run M.predict and return the (n_rows, n_samples) posterior of P(y=1).
+def predict_per_row_p_y1(model, idata, data):
+    """Return fitted Bernoulli probabilities as (n_rows, chain * draw).
 
-    Uses ``kind='response_params'`` and ``include_group_specific=True`` so
-    that the posterior of the response-mean parameter incorporates the
-    fitted random effects (BLUPs). Returns a numpy array shaped
-    (n_rows, n_samples) where n_samples = chain x draw.
+    Includes fitted random effects. ``data`` must match ``model.data`` in
+    values, index and order; Bambi's categorical dtype conversions are allowed.
+    This is an in-sample helper: subsets or new observations are not supported.
+    Neither the supplied data nor inference data is modified.
     """
-    new_idata = model.predict(
-        idata, kind="response_params", data=data,
+    if model.family.name != "bernoulli":
+        raise ValueError("Per-row P(y=1) requires a Bernoulli model.")
+    try:
+        pd.testing.assert_frame_equal(
+            data, model.data, check_dtype=False, check_categorical=False,
+            check_exact=True,
+        )
+    except AssertionError as exc:
+        raise ValueError(
+            "Plotting data must match the fitted model's data in values, index "
+            "and row order. Use the stored model.data for saved fits."
+        ) from exc
+    if len(data) != model.response_component.term.data.shape[0]:
+        raise ValueError(
+            "The fitted observation count differs from model.data; "
+            "check for rows dropped during fitting."
+        )
+
+    # Formulae 0.7 supplies sparse group matrices, while Bambi 0.15 passes them
+    # straight to xarray, which requires dense arrays. Convert only a prediction
+    # copy so saved and freshly fitted models retain their original matrices.
+    prediction_model = copy(model)
+    prediction_model.components = model.components.copy()
+    for name, component in model.distributional_components.items():
+        group = component.design.group
+        if group is not None and issparse(group.design_matrix):
+            component = copy(component)
+            component.design = copy(component.design)
+            component.design.group = copy(group)
+            component.design.group.design_matrix = group.design_matrix.toarray()
+            prediction_model.components[name] = component
+
+    # Omitting data= reuses the fitted matrices, including any converted above.
+    # The frame check keeps the plotting masks aligned with these observations.
+    new_idata = prediction_model.predict(
+        idata, kind="response_params",
         include_group_specific=True, inplace=False,
     )
-    posterior_vars = list(new_idata.posterior.data_vars)
-    # Identify the variable predict added (it wasn't in the original idata).
-    original_vars = set(idata.posterior.data_vars)
-    added = [v for v in posterior_vars if v not in original_vars]
-    if not added:
-        # Fall back to common bambi naming.
-        candidates = [v for v in posterior_vars
-                      if v.endswith("_mean") or v in ("p", "mu")]
-        if not candidates:
-            raise KeyError(
-                f"Couldn't locate predicted-probability variable. "
-                f"Posterior vars: {posterior_vars}"
-            )
-        pred_var = candidates[0]
-    else:
-        pred_var = added[0]
-
+    parent = model.family.likelihood.parent
+    pred_var = model.components[parent].alias or parent
     arr = new_idata.posterior[pred_var]
-    # Stack chain × draw into a single sample dim, then transpose so rows are
-    # the leading axis.
-    stacked = arr.stack(sample=("chain", "draw"))
-    # arr's other dim is the obs/row dim — name varies by bambi version
-    # (e.g. "<outcome>_obs" or "__obs__"). We just take whatever isn't
-    # 'sample'.
-    obs_dim = [d for d in stacked.dims if d != "sample"][0]
-    out = stacked.transpose(obs_dim, "sample").values  # (n_rows, n_samples)
-    if out.shape[0] != len(data):
-        # Defensive transpose if dims came out the other way.
-        out = out.T
+    # Bambi 0.15 names the observation dimension __obs__ for response parameters.
+    expected_sizes = {
+        "__obs__": len(data),
+        "chain": idata.posterior.sizes["chain"],
+        "draw": idata.posterior.sizes["draw"],
+    }
+    if dict(arr.sizes) != expected_sizes:
+        raise ValueError(
+            f"Unexpected probability dimensions: {dict(arr.sizes)}; "
+            f"expected {expected_sizes}."
+        )
+    out = arr.stack(sample=("chain", "draw")).transpose("__obs__", "sample").values
+    if not np.isfinite(out).all() or np.any((out < 0) | (out > 1)):
+        raise ValueError("Predicted probabilities must be finite and between 0 and 1.")
     return out
 
 
@@ -500,7 +524,7 @@ def plot_accuracy_decomposition(model, idata, data, question, save_path,
     pred_var = f"{question}_predicted_coplayer"
     outcome_var = f"{question}_actual_coplayer"
 
-    pi = _predict_per_row_p_y1(model, idata, data)  # (n_rows, n_samples)
+    pi = predict_per_row_p_y1(model, idata, data)  # (n_rows, n_samples)
 
     s = data[self_var].astype(int).to_numpy()
     p = data[pred_var].astype(int).to_numpy()
@@ -617,7 +641,7 @@ def plot_disagreement_accuracy(model, idata, data, question, save_path,
     self_var = f"{question}_self"
     pred_var = f"{question}_predicted_coplayer"
 
-    pi = _predict_per_row_p_y1(model, idata, data)  # (n_rows, n_samples)
+    pi = predict_per_row_p_y1(model, idata, data)  # (n_rows, n_samples)
 
     s = data[self_var].astype(int).to_numpy()
     p = data[pred_var].astype(int).to_numpy()

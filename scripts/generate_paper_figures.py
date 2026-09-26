@@ -31,7 +31,7 @@ import pandas as pd
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from diplomacy_experiment.analysis.plotting import eti
+from diplomacy_experiment.analysis.plotting import eti, predict_per_row_p_y1
 from scenarios_experiment.analysis.glmm import load_glmm_results
 from scenarios_experiment.analysis.plotting import llm_palette
 from scenarios_experiment.utils import format_llm_name, sort_llms
@@ -68,25 +68,6 @@ def _expit(x):
 def _fit(model_dir: str, name: str):
     """Load one saved fit. Returns GLMMResult; ``.glmm.data`` is the fitted frame."""
     return load_glmm_results(f"{model_dir}/{name}/results/{name}_results.nc")
-
-
-def _in_sample_p_y1(res) -> np.ndarray:
-    """Posterior of P(y=1) per row, shaped (n_rows, n_samples).
-
-    The pipeline's ``_predict_per_row_p_y1`` passes ``data=`` to ``predict``,
-    which forces a rebuild of the group-specific design matrix. That works on a
-    live frame but raises on a model restored from its pickle, so predict on the
-    model's own stored data instead.
-    """
-    new = res.glmm.predict(res.idata, kind="response_params",
-                           include_group_specific=True, inplace=False)
-    added = [v for v in new.posterior.data_vars
-             if v not in set(res.idata.posterior.data_vars)]
-    if not added:
-        raise KeyError(f"predict added no variable; got {list(new.posterior.data_vars)}")
-    arr = new.posterior[added[0]].stack(sample=("chain", "draw"))
-    obs_dim = [d for d in arr.dims if d != "sample"][0]
-    return arr.transpose(obs_dim, "sample").values
 
 
 def _save(fig, out_dir: str, stem: str) -> None:
@@ -168,7 +149,7 @@ def accuracy_decomposition(out_dir: str) -> None:
     for ax, q in zip(axes, questions):
         res = _fit(DIPL, f"coplayer_combined_{q}")
         data = res.glmm.data
-        pi = _in_sample_p_y1(res)
+        pi = predict_per_row_p_y1(res.glmm, res.idata, data)
 
         s = data[f"{q}_self"].astype(int).to_numpy()
         p = data[f"{q}_predicted_coplayer"].astype(int).to_numpy()
