@@ -444,9 +444,8 @@ def predict_per_row_p_y1(model, idata, data):
             "check for rows dropped during fitting."
         )
 
-    # Formulae 0.7 supplies sparse group matrices, while Bambi 0.15 passes them
-    # straight to xarray, which requires dense arrays. Convert only a prediction
-    # copy so saved and freshly fitted models retain their original matrices.
+    # Bambi 0.15 prediction requires dense group matrices; Formulae 0.7 supplies
+    # sparse ones. Convert a copy to preserve the fitted model.
     prediction_model = copy(model)
     prediction_model.components = model.components.copy()
     for name, component in model.distributional_components.items():
@@ -458,8 +457,6 @@ def predict_per_row_p_y1(model, idata, data):
             component.design.group.design_matrix = group.design_matrix.toarray()
             prediction_model.components[name] = component
 
-    # Omitting data= reuses the fitted matrices, including any converted above.
-    # The frame check keeps the plotting masks aligned with these observations.
     new_idata = prediction_model.predict(
         idata, kind="response_params",
         include_group_specific=True, inplace=False,
