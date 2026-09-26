@@ -264,7 +264,7 @@ def run(paths, save_path: str, show_phrasing_summary: bool = True) -> pd.DataFra
     """Convenience entrypoint: load CSVs, reshape, save aggregated_data.csv."""
     raw = load_csv_data(paths)
     if show_phrasing_summary:
-        print("\nPhrasing sensitivity (forward vs reverse option-order disagreement):")
+        print("\nPhrasing sensitivity (different forward/reverse positive-answer proportions):")
         print(phrasing_sensitivity_summary(raw).to_string(index=False))
     return prepare_data_for_analysis(raw, save_path=save_path)
 
@@ -360,14 +360,12 @@ def build_perspective_wide(long_df: pd.DataFrame,
 
 
 def phrasing_sensitivity_summary(df: pd.DataFrame) -> pd.DataFrame:
-    """Diagnostic: how often did forward vs reverse option-order phrasing disagree?
+    """Diagnostic: how often do forward/reverse positive-answer proportions differ?
 
     For every (perspective × label group), reports across the source rows the
     share of (proposal, role) cells where the forward and reverse positive-label
-    counts disagreed. The denominator is all cells where both phrasings produced
-    at least one response — so cells where forward and reverse both unanimously
-    chose the negative label (e.g. both said "offer" 2/2 times) correctly count
-    as agreement, not as excluded.
+    proportions differ among valid responses. The denominator is cells with
+    recorded positive counts and at least one valid response in each order.
 
     Args:
         df: A DataFrame from ``load_csv_data`` (i.e. the wide source format,
@@ -375,7 +373,8 @@ def phrasing_sensitivity_summary(df: pd.DataFrame) -> pd.DataFrame:
 
     Returns:
         pandas.DataFrame with columns ``perspective``, ``label_group``,
-        ``n_with_both_phrasings``, ``n_disagree``, ``disagree_rate``.
+        ``n_with_both_phrasings``, ``n_unequal_valid_totals``, ``n_disagree``,
+        ``disagree_rate``. Unequal totals are counted among the included cells.
     """
     rows = []
     for perspective in ("self", "coplayer"):
@@ -388,16 +387,21 @@ def phrasing_sensitivity_summary(df: pd.DataFrame) -> pd.DataFrame:
             if any(c not in df.columns for c in needed):
                 continue
             mask = (
-                df[fwd_total].fillna(0).gt(0) & df[rev_total].fillna(0).gt(0)
+                df[needed].notna().all(axis=1)
+                & df[fwd_total].gt(0) & df[rev_total].gt(0)
             )
-            sub = df.loc[mask, [fwd_pos, rev_pos]]
+            sub = df.loc[mask, needed]
             n_total = len(sub)
-            n_disagree = int((sub[fwd_pos] != sub[rev_pos]).sum())
+            # Cross multiplication compares the proportions without division rounding.
+            n_disagree = int((
+                sub[fwd_pos] * sub[rev_total] != sub[rev_pos] * sub[fwd_total]
+            ).sum())
             rate = (n_disagree / n_total) if n_total > 0 else float("nan")
             rows.append({
                 "perspective": perspective,
                 "label_group": group_name,
                 "n_with_both_phrasings": n_total,
+                "n_unequal_valid_totals": int((sub[fwd_total] != sub[rev_total]).sum()),
                 "n_disagree": n_disagree,
                 "disagree_rate": rate,
             })
