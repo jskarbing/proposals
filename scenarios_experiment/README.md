@@ -95,9 +95,24 @@ responses.
 
 Use `scripts/export_csv_from_logs.py` to rebuild a CSV from saved Inspect AI logs if
 needed, then call `analyse_csv(csv_path, save_path)` from `analysis/analysis.py`.
-To run from the analysis file, fill in `csv_path` and `save_path` in its `__main__`
-block; it stops if either path is unset. Its model configuration is experiment 5's.
-Analysis rewrites aggregated CSVs and writes model outputs to `glms/`.
+To run from the analysis file, edit these settings in its `__main__` block;
+both paths are required, and the optional flags are shown with their defaults:
+
+- `csv_path = None`: set the path to the response CSV to analyse.
+- `save_path = None`: set the output directory for data, plots and model results.
+- `raw_plots = False`: generate descriptive plots and scenario heatmaps when enabled.
+- `fit_models = True`: fit the configured GLMMs, generate summaries and diagnostics, and compare models when at least two are fitted.
+- `random_forests = False`: fit threat and rejection forests; requires nonmissing outcomes for both on every prepared row.
+
+Note that recent experiments' data has no action responses,
+so it does not currently support the random-forest option.
+Model comparisons require fits using the same outcome and observations.
+
+To generate descriptive plots without fitting models, call
+`analyse_csv(csv_path, save_path, raw_plots=True, fit_models=False)`.
+Every run writes prepared CSVs, invalid-response reports and kappa plots beneath
+`save_path`. With `fit_models=True`, model outputs are also written to `glms/`.
+
 Historical specifications require the formulas and input data documented in the
 [experiment READMEs](experiments/README.md#reusing-saved-analyses).
 

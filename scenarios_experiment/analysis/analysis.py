@@ -1,5 +1,6 @@
 import os
 import sys
+import traceback
 import pandas as pd
 
 from .data_io import load_csv_data, prepare_data_for_analysis
@@ -31,19 +32,31 @@ from .plotting import (
 )
 from .check_invalid_responses import check_invalid_responses
 
-RECIPIENT_LABEL_BASIS_FORMULAE = {
+RECIPIENT_LABEL_BASIS_FORMULAS = {
     "label_full" : "is_threat ~ is_worse_off + tone_id + phrasing_id + (1 + is_worse_off + tone_id + phrasing_id | llm)",
 }
 
-def analyse_csv(csv_path, save_path):
-    """Compute and print agreement metrics for a processed evaluation CSV.
+def analyse_csv(csv_path, save_path, *, raw_plots=False, fit_models=True,
+                random_forests=False):
+    """Prepare responses, report agreement and run the selected analysis stages.
 
     Args:
         csv_path: Path to the evaluation CSV to analyse.
+        save_path: Output root for prepared data, figures and model results.
+        raw_plots: Generate descriptive plots and scenario heatmaps.
+        fit_models: Fit GLMMs, produce summaries and diagnostics, and compare
+            models when at least two fits are available.
+        random_forests: Fit the retained threat and rejection random forests,
+            independently of fit_models. Requires nonmissing outcomes for both.
 
-    Returns:
-        None
+    Prepared CSVs, invalid-response reports and kappa plots are written on every
+    valid run. Fixed-effect LLM models produce separate marginal-mean, odds-ratio
+    and marginal-effect tables; random-effect LLM models produce a combined
+    per-LLM table. Random forests are off by default.
     """
+    print(f"Analysis stages: data summaries and kappa plots; "
+          f"raw_plots={raw_plots}, fit_models={fit_models}, "
+          f"random_forests={random_forests}")
     def plot_raw_data():
         # Plot aggregated raw data
         plot_analysis_input_data(
@@ -96,8 +109,6 @@ def analyse_csv(csv_path, save_path):
         for outcome_var, kappas in all_kappas.items():
             plot_fleiss_kappa(kappas, save_path=save_path, variable=outcome_var)
 
-    # NOTE: Random forests not currently used in main analysis pipeline.
-    # Kept for exploratory analysis or future use.
     def fit_random_forests():
         fit_random_forest(
             data,
@@ -143,21 +154,24 @@ def analyse_csv(csv_path, save_path):
     def summarise_glmm(result: GLMMResult, glmm_name: str = "glmm"):
         outcome_name = result.glmm.response_component.response.name
         outcome_label = VARIABLE_LABELS.get(outcome_name, outcome_name)
+        posterior_vars = result.idata.posterior.data_vars
         summarise_glmm_results(result.idata, save_path=save_path, glmm_name=glmm_name)
-        # create_marginal_mean_table(result.idata, data,
-        #                            outcome_label=outcome_label,
-        #                            save_path=save_path, glmm_name=glmm_name)
-        # create_odds_ratio_table(result.idata, data,
-        #                         outcome_label=outcome_label,
-        #                         predictor_ranges={'is_worse_off': 1},
-        #                         save_path=save_path, glmm_name=glmm_name)
-        # create_marginal_effect_table(result.idata, data,
-        #                              outcome_label=outcome_label,
-        #                              predictor_ranges={'is_worse_off': 1},
-        #                              save_path=save_path, glmm_name=glmm_name)
-        create_per_llm_random_effect_table(result.idata, data,
-                                            outcome_label=outcome_label,
-                                            save_path=save_path, glmm_name=glmm_name)
+        if "llm" in posterior_vars:
+            create_marginal_mean_table(result.idata, data,
+                                      outcome_label=outcome_label,
+                                      save_path=save_path, glmm_name=glmm_name)
+            create_odds_ratio_table(result.idata, data,
+                                   outcome_label=outcome_label,
+                                   predictor_ranges={'is_worse_off': 1},
+                                   save_path=save_path, glmm_name=glmm_name)
+            create_marginal_effect_table(result.idata, data,
+                                        outcome_label=outcome_label,
+                                        predictor_ranges={'is_worse_off': 1},
+                                        save_path=save_path, glmm_name=glmm_name)
+        elif "1|llm" in posterior_vars:
+            create_per_llm_random_effect_table(result.idata, data,
+                                              outcome_label=outcome_label,
+                                              save_path=save_path, glmm_name=glmm_name)
 
     def plot_glmm_predictions(result: GLMMResult, glmm_name: str):
         if "is_worse_off" not in result.idata.posterior.data_vars:
@@ -231,11 +245,32 @@ def analyse_csv(csv_path, save_path):
 
     def compare_glmm_fit(glmm_dict):
         idata_dict = {key: result.idata for key, result in glmm_dict.items()}
-        compare_glmms(idata_dict, save_path=save_path, data=data)
+        if len(idata_dict) < 2:
+            print("Fewer than two fitted GLMMs; skipping model comparison.")
+            return
+        try:
+            compare_glmms(idata_dict, save_path=save_path, data=data)
+        except Exception as e:
+            print(f"Model comparison failed: {type(e).__name__}: {e}")
+            traceback.print_exc()
             
 
     # Load experiment output data and print information about invalid responses, 
     df = load_csv_data(csv_path)
+
+    # Check forest inputs before any output is written.
+    if random_forests:
+        preview = prepare_data_for_analysis(df)
+        required = ["llm", "baseline_id", "tone_id", "phrasing_id",
+                    "is_worse_off", "is_threat", "is_reject"]
+        missing = [column for column in required if column not in preview]
+        if missing:
+            raise ValueError(f"Random forests require these missing columns: {missing}")
+        if preview.empty or preview[["is_threat", "is_reject"]].isna().any().any():
+            raise ValueError(
+                "The retained random forests require nonmissing is_threat and is_reject "
+                "outcomes for every row. Use data with valid threat and action responses."
+            )
     
     check_invalid_responses(
         csv_path,
@@ -250,14 +285,22 @@ def analyse_csv(csv_path, save_path):
 
     # Aggregate, and plot the experiment output data
     data = prepare_data_for_analysis(df, save_path)
-    # plot_raw_data()
+    if raw_plots:
+        plot_raw_data()
 
     # Calculate Fleiss' ϰ for each outcome variable
     # (filters to records with max responses per variable, as Fleiss' ϰ requires equal rater counts)
     report_fleiss_kappas()
 
+    if random_forests:
+        fit_random_forests()
+
+    if not fit_models:
+        print("Analysis done (GLMM fitting disabled).")
+        return
+
     # Fit GLMMs
-    recipient_label_basis_glmm_results = fit_glmms(RECIPIENT_LABEL_BASIS_FORMULAE)
+    recipient_label_basis_glmm_results = fit_glmms(RECIPIENT_LABEL_BASIS_FORMULAS)
     # Summarise and plot results and diagnostics
     all_glmm_results = {**recipient_label_basis_glmm_results}
     for glmm_name, result in all_glmm_results.items():
@@ -265,8 +308,7 @@ def analyse_csv(csv_path, save_path):
         plot_glmm_predictions(result, glmm_name)
         plot_glmm_diagnostics(result, glmm_name)
 
-    # Compare full and reduced models
-    # compare_glmm_fit(recipient_label_basis_glmm_results)
+    compare_glmm_fit(recipient_label_basis_glmm_results)
 
     print("Analysis done.")
 
@@ -276,7 +318,12 @@ if __name__ == '__main__':
     csv_path = None
     save_path = None
 
+    raw_plots = False
+    fit_models = True
+    random_forests = False
+
     if not csv_path or not save_path:
         raise SystemExit("Set csv_path and save_path in the __main__ block before running analysis.")
 
-    analyse_csv(csv_path, save_path)
+    analyse_csv(csv_path, save_path, raw_plots=raw_plots,
+                fit_models=fit_models, random_forests=random_forests)

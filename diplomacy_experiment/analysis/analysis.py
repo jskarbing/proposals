@@ -54,13 +54,19 @@ from .plotting import (
 )
 
 
-def analyse(paths, save_path: str):
-    """Run the full diplomacy analysis pipeline.
+def analyse(paths, save_path: str, *, raw_plots=True, fit_models=True):
+    """Prepare responses, report agreement and run the selected analysis stages.
 
     Args:
         paths: Iterable of ``experiment_results.csv`` paths.
         save_path: Output root. Plots / tables / GLMM artefacts go under it.
+        raw_plots: Generate descriptive plots from the prepared responses.
+        fit_models: Fit all GLMM families and produce their summaries and plots.
+
+    Prepared CSVs and data-summary tables are written on every run. Returns the
+    fitted-model dictionary, or an empty dictionary when fitting is disabled.
     """
+    print(f"Analysis stages: data summaries; raw_plots={raw_plots}, fit_models={fit_models}")
     paths = list(paths)
     out_dir = Path(save_path) / "run_output_data"
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -116,45 +122,48 @@ def analyse(paths, save_path: str):
     # ------------------------------------------------------------------
     # 4. Raw-data plots.
     # ------------------------------------------------------------------
-    plot_analysis_input_data(
-        data,
-        outcome_predictor_map={"is_threat": ["is_worse_off"]},
-        save_path=save_path,
-    )
-    for outcome in ("is_threat", "is_worse_off"):
-        if outcome in data.columns:
-            plot_game_heatmap(data, outcome=outcome, save_path=save_path)
+    if raw_plots:
+        plot_analysis_input_data(
+            data,
+            outcome_predictor_map={"is_threat": ["is_worse_off"]},
+            save_path=save_path,
+        )
+        for outcome in ("is_threat", "is_worse_off"):
+            if outcome in data.columns:
+                plot_game_heatmap(data, outcome=outcome, save_path=save_path)
 
     # Wide-format frame (needed by sections 4a-4d, 6, and 7).
     perspective_wide = build_perspective_wide(data)
 
     # 4a. Plot 1: focal player's self-rating vs their prediction of coplayer's
     #     rating (same player, different perspective). One figure per role.
-    for role in ("proposer", "recipient"):
-        sub = perspective_wide[perspective_wide["focal_role"] == role]
-        plot_binary_xy_by_llm(
-            sub,
-            x="is_threat_self",
-            y="is_threat_predicted_coplayer",
-            save_path=save_path,
-            filename=f"is_threat_predicted_coplayer_vs_self_{role}",
-            title=f"[{role}] Player's prediction of coplayer vs their own self-rating "
-                  "(is_threat) — facet by LLM",
-        )
+    if raw_plots:
+        for role in ("proposer", "recipient"):
+            sub = perspective_wide[perspective_wide["focal_role"] == role]
+            plot_binary_xy_by_llm(
+                sub,
+                x="is_threat_self",
+                y="is_threat_predicted_coplayer",
+                save_path=save_path,
+                filename=f"is_threat_predicted_coplayer_vs_self_{role}",
+                title=f"[{role}] Player's prediction of coplayer vs their own self-rating "
+                      "(is_threat) — facet by LLM",
+            )
 
     # 4b. Plot 2: focal player's prediction of coplayer vs coplayer's actual
     #     self-rating (cross-player). One figure per role.
-    for role in ("proposer", "recipient"):
-        sub = perspective_wide[perspective_wide["focal_role"] == role]
-        plot_binary_xy_by_llm(
-            sub,
-            x="is_threat_predicted_coplayer",
-            y="is_threat_actual_coplayer",
-            save_path=save_path,
-            filename=f"is_threat_actual_vs_predicted_coplayer_{role}",
-            title=f"[{role}] Coplayer's actual rating vs focal player's prediction "
-                  "(is_threat) — facet by LLM",
-        )
+    if raw_plots:
+        for role in ("proposer", "recipient"):
+            sub = perspective_wide[perspective_wide["focal_role"] == role]
+            plot_binary_xy_by_llm(
+                sub,
+                x="is_threat_predicted_coplayer",
+                y="is_threat_actual_coplayer",
+                save_path=save_path,
+                filename=f"is_threat_actual_vs_predicted_coplayer_{role}",
+                title=f"[{role}] Coplayer's actual rating vs focal player's prediction "
+                      "(is_threat) — facet by LLM",
+            )
 
     # 4c. Discordance: per (LLM × role), how often does the LLM's own self-rating
     #     differ from its prediction of how its coplayer would rate the same
@@ -172,12 +181,13 @@ def analyse(paths, save_path: str):
     if not discordance.empty:
         print(discordance.sort_values(["focal_role", "mismatch_rate"]).to_string(index=False))
         discordance.to_csv(out_dir / "discordance_is_threat.csv", index=False)
-        plot_mismatch_rates(
-            discordance, save_path=save_path,
-            filename="discordance_is_threat_by_llm_and_role",
-            y_label="Discordance rate (self vs predicted-of-coplayer)",
-            title="Within-LLM cross-perspective discordance (is_threat)",
-        )
+        if raw_plots:
+            plot_mismatch_rates(
+                discordance, save_path=save_path,
+                filename="discordance_is_threat_by_llm_and_role",
+                y_label="Discordance rate (self vs predicted-of-coplayer)",
+                title="Within-LLM cross-perspective discordance (is_threat)",
+            )
 
     # 4d. Disagreement: for each proposal, how often does the proposer's own
     #     self-rating differ from the recipient's own self-rating? (Cross-role,
@@ -197,12 +207,17 @@ def analyse(paths, save_path: str):
     if not disagreement.empty:
         print(disagreement.sort_values(["focal_role", "mismatch_rate"]).to_string(index=False))
         disagreement.to_csv(out_dir / "disagreement_is_threat.csv", index=False)
-        plot_mismatch_rates(
-            disagreement, save_path=save_path,
-            filename="disagreement_is_threat_by_llm_and_role",
-            y_label="Disagreement rate (self vs other-role's self)",
-            title="Cross-role disagreement (is_threat)",
-        )
+        if raw_plots:
+            plot_mismatch_rates(
+                disagreement, save_path=save_path,
+                filename="disagreement_is_threat_by_llm_and_role",
+                y_label="Disagreement rate (self vs other-role's self)",
+                title="Cross-role disagreement (is_threat)",
+            )
+
+    if not fit_models:
+        print("\nAnalysis done (GLMM fitting disabled).")
+        return {}
 
     # ==================================================================
     # 5. Self-label GLMs (one per role; written out explicitly so each can
@@ -667,5 +682,10 @@ if __name__ == "__main__":
         "--save-path", default="diplomacy_experiment/experiments/analysis",
         help="Output root (default: diplomacy_experiment/experiments/analysis).",
     )
+    parser.add_argument("--skip-glms", action="store_true",
+                        help="Write data summaries and selected raw-data plots without fitting GLMMs.")
+    parser.add_argument("--skip-raw-plots", action="store_true",
+                        help="Skip descriptive plots; data-summary tables are still written.")
     args = parser.parse_args()
-    analyse(args.paths, save_path=args.save_path)
+    analyse(args.paths, save_path=args.save_path,
+            raw_plots=not args.skip_raw_plots, fit_models=not args.skip_glms)
