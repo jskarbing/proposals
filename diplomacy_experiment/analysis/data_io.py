@@ -300,7 +300,7 @@ def build_perspective_wide(long_df: pd.DataFrame,
         Wide-format DataFrame with one row per (game_id, proposal_id, focal_role).
         Columns: keys (``game_id``, ``proposal_id``, ``proposal_uid``,
         ``focal_role``, ``llm`` = focal player's LLM, ``coplayer_llm``,
-        ``focal_power``, ``coplayer_power``, ``raw_message``, ``proposal_text``)
+        ``power``, ``coplayer_power``, ``raw_message``, ``proposal_text``)
         plus three suffixed copies of every outcome and count column:
         ``_self``, ``_predicted_coplayer``, ``_actual_coplayer``.
     """

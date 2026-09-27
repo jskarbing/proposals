@@ -136,6 +136,7 @@ def analyse(paths, save_path: str, *, raw_plots=True, fit_models=True):
 
     # Wide-format frame (needed by sections 4a-4d, 6, and 7).
     perspective_wide = build_perspective_wide(data)
+    perspective_wide.to_csv(out_dir / "perspective_wide.csv", index=False)
 
     # 4a. Plot 1: focal player's self-rating vs their prediction of coplayer's
     #     rating (same player, different perspective). One figure per role.
