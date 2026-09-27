@@ -1,9 +1,14 @@
 """Diplomacy experiment analysis orchestrator.
 
-Runs the full pipeline: load + reshape + invalid-response check + Fleiss' kappa
-per (LLM × role × perspective) + four explicit GLMs (self-label and
-coplayer-prediction, each split by role) + raw-data plots.
+Prepares responses and reports invalid answers, Fleiss' kappa per
+(LLM × role × perspective), and mismatch rates. Raw-data plots and GLMM fitting
+can be enabled independently. Fitting runs eleven GLMMs in three families:
 
+- Two self-label models, one per role.
+- Six coplayer models: prediction, projection and combined, for each question type.
+- Three recipient threat-label models using own and predicted worse-off judgements.
+
+Fitted models produce summaries, diagnostics and within-family comparisons.
 """
 from __future__ import annotations
 
@@ -19,7 +24,6 @@ from .data_io import (
 )
 from .check_invalid_responses import check_invalid_responses
 from .metrics import (
-    calculate_fleiss_kappa_for_variable,
     calculate_fleiss_kappa_per_subgroup,
     calculate_binary_mismatch_rate,
     FLEISS_KAPPA_VARIABLES,
@@ -32,7 +36,6 @@ from .glmm import (
     create_odds_ratio_table,
     create_marginal_effect_table,
     create_per_llm_random_effect_table,
-    load_glmm_results,
     compare_glmms,
 )
 from .plotting import (
@@ -43,7 +46,6 @@ from .plotting import (
     plot_mismatch_rates,
     plot_population_average_predictions,
     plot_predictions_vs_data,
-    plot_fleiss_kappa,
     plot_forest,
     plot_caterpillar,
     plot_probability_of_direction,
@@ -531,12 +533,9 @@ def analyse(paths, save_path: str, *, raw_plots=True, fit_models=True):
 
 
 def _safe(step_label: str, _model_label: str, fn, *args, **kwargs):
-    """Run a single summary/plot step in isolation.
+    """Run a fit, summary, plot or comparison without aborting subsequent steps.
 
-    A failure in any one step (e.g. a bad caterpillar plot, a posterior
-    predictive check that breaks on a particular formula) shouldn't kill the
-    whole analysis pipeline — there are still 3+ other GLMs to summarise
-    after this one. Logs the error with full traceback and continues.
+    Logs failures with a full traceback and returns None.
 
     The ``_model_label`` parameter is named with a leading underscore to avoid
     colliding with the wrapped function's ``glmm_name`` keyword argument when
@@ -581,20 +580,15 @@ def _summarise_and_plot(result: GLMMResult,
     outcome_name = result.glmm.response_component.response.name
     outcome_label = VARIABLE_LABELS.get(outcome_name, outcome_name)
 
-    posterior_vars = list(result.idata.posterior.data_vars)
-    # The per-LLM tables and the LLM-grouped prediction plots inherited from
-    # scenarios assume llm is a *fixed-effect* categorical (one coefficient per
-    # non-reference level). With llm as a random effect the posterior has
-    # variables like ``1|llm`` and ``predictor|llm`` instead, so those helpers
-    # raise. Detect and skip them; per-LLM heterogeneity is still visible in
-    # the caterpillar plots below.
-    llm_is_fixed = "llm" in posterior_vars
+    posterior_vars = result.idata.posterior.data_vars
 
     _safe("summarise_glmm_results", name,
           summarise_glmm_results, result.idata,
           save_path=save_path, glmm_name=name)
 
-    if llm_is_fixed:
+    # Separate per-LLM tables and LLM-grouped prediction plots require
+    # categorical fixed-effect LLM coefficients.
+    if "llm" in posterior_vars:
         _safe("marginal_mean_table", name,
               create_marginal_mean_table, result.idata, data,
               outcome_label=outcome_label,
@@ -609,9 +603,8 @@ def _summarise_and_plot(result: GLMMResult,
               outcome_label=outcome_label,
               predictor_ranges={focal_predictor: 1},
               save_path=save_path, glmm_name=name)
-    else:
-        # llm is a random effect — use the diplomacy-specific helper that
-        # builds the per-LLM table from BLUPs (fixed + random posterior sums).
+    elif "1|llm" in posterior_vars:
+        # Combine population coefficients with each LLM's random effects.
         _safe("per_llm_random_effect_table", name,
               create_per_llm_random_effect_table,
               result.idata, data,
@@ -619,7 +612,7 @@ def _summarise_and_plot(result: GLMMResult,
               outcome_label=outcome_label,
               save_path=save_path, glmm_name=name)
 
-    if focal_predictor in posterior_vars and llm_is_fixed:
+    if focal_predictor in posterior_vars and "llm" in posterior_vars:
         _safe("plot_population_average_predictions (grouped by llm)", name,
               plot_population_average_predictions,
               result.glmm, result.idata, data,

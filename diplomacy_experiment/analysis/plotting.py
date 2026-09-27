@@ -30,7 +30,6 @@ from scenarios_experiment.analysis.plotting import (  # noqa: F401
     plot_probability_of_direction,
     plot_posterior_predictive_check,
     plot_residuals,
-    get_lab_color_map,
     llm_palette,
 )
 from scenarios_experiment.utils import format_llm_name, sort_llms

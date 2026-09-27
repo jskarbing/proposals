@@ -286,13 +286,8 @@ def build_perspective_wide(long_df: pd.DataFrame,
       * ``*_actual_coplayer``    — the coplayer's actual self-rating (the OTHER
                                     role's ``perspective='self'`` row).
 
-    The pairing lets you ask, in one frame:
-      - Plot 1: x=*_self vs y=*_predicted_coplayer (does the player project
-        their own labelling onto coplayer?)
-      - Plot 2: x=*_predicted_coplayer vs y=*_actual_coplayer (how accurate is
-        the prediction?)
-      - GLM:   *_actual_coplayer ~ llm * *_predicted_coplayer + (1|game_id)
-        (predictive accuracy as a function of the predictor's LLM).
+    Combining these perspectives in one row supports plots and GLMs relating
+    players' own judgements to their predictions and the coplayers' actual judgements.
 
     Args:
         long_df: Output of ``prepare_data_for_analysis`` — one row per
