@@ -80,9 +80,14 @@ def analyse(paths, save_path: str, *, raw_plots=True, fit_models=True):
     # ------------------------------------------------------------------
     per_response_paths = []
     for p in paths:
-        per_response_paths.extend(
-            sorted(Path(p).resolve().parent.parent.glob("interrogation_*/interrogation_per_response.csv"))
-        )
+        game_dir = Path(p).resolve().parent.parent
+        candidates = sorted(game_dir.glob("interrogation_*/interrogation_per_response.csv"))
+        if len(candidates) > 1:
+            raise ValueError(
+                f"Expected at most one interrogation_per_response.csv under {game_dir}; "
+                f"found {len(candidates)}: {', '.join(str(path) for path in candidates)}"
+            )
+        per_response_paths.extend(candidates)
     if per_response_paths:
         check_invalid_responses(
             per_response_paths,
