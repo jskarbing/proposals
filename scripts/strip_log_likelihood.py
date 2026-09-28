@@ -213,9 +213,10 @@ def main() -> int:
         ap.error("--apply requires --out, so the originals have somewhere to go")
 
     total_now = total_after = 0
-    failures = 0
+    total_failures = 0
 
     for run_dir in args.run_dirs:
+        run_failures = 0
         print(f"\n{run_dir}")
         if not args.out:
             now, after = report_run(run_dir)
@@ -239,13 +240,13 @@ def main() -> int:
             keep = args.out / "originals" / rel
             if args.apply and (keep.exists() or keep.is_symlink()):
                 print(f"  FAIL {src}: original backup already exists at {keep}")
-                failures += 1
+                run_failures += 1
                 continue
 
             dst = args.out / "stripped" / rel
             checks = strip_one(src, dst)
             bad = [c for c in checks if not c[1]]
-            failures += len(bad)
+            run_failures += len(bad)
             total_now += src.stat().st_size
             total_after += dst.stat().st_size
             mark = "ok  " if not bad else "FAIL"
@@ -268,12 +269,12 @@ def main() -> int:
                 name = dst.parent.parent.name
                 pkl = src.with_name(src.name.replace("_results.nc", "_model.pkl"))
                 ok, detail = loo_round_trip(dst, pkl, elpd[name])
-                failures += 0 if ok else 1
+                run_failures += 0 if ok else 1
                 print(f"  {'ok  ' if ok else 'FAIL'} loo round trip on {name}: {detail}")
 
         if args.apply and stripped:
-            if failures:
-                print("  NOT applying — checks failed above")
+            if run_failures:
+                print("  NOT applying — checks failed for this run directory")
             else:
                 for src, dst in stripped:
                     keep = args.out / "originals" / src.relative_to(run_dir.parent)
@@ -282,11 +283,13 @@ def main() -> int:
                     shutil.move(str(dst), str(src))
                 print(f"  applied; originals under {args.out / 'originals'}")
 
+        total_failures += run_failures
+
     print(f"\ntotal: {total_now / MB:.1f} MB → {total_after / MB:.1f} MB"
           f"  (saves {(total_now - total_after) / MB:.1f} MB)")
-    if failures:
-        print(f"{failures} check(s) failed")
-    return 1 if failures else 0
+    if total_failures:
+        print(f"{total_failures} check(s) failed")
+    return 1 if total_failures else 0
 
 
 if __name__ == "__main__":
