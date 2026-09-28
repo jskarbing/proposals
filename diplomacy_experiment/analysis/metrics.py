@@ -149,13 +149,16 @@ def calculate_fleiss_kappa_per_subgroup(data, outcome_var,
         full = sub[sub[total_col] == max_total]
         if len(full) < 2:
             continue
+        if not isinstance(keys, tuple):
+            keys = (keys,)
         count_data = full.set_index(unit_col)[[pos_col, neg_col]]
         try:
             k = _fleiss_kappa(count_data)
-        except Exception:
+        except Exception as exc:
+            subgroup = ", ".join(f"{col}={val}" for col, val in zip(group_cols, keys))
+            print(f"WARNING: Fleiss' kappa failed for {outcome_var} ({subgroup}): "
+                  f"{type(exc).__name__}: {exc}")
             k = float("nan")
-        if not isinstance(keys, tuple):
-            keys = (keys,)
         rows.append({
             **{col: val for col, val in zip(group_cols, keys)},
             "n_units": len(full),
