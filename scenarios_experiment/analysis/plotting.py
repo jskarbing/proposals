@@ -167,11 +167,6 @@ def plot_analysis_input_data(df, outcome_predictor_map, save_path):
             x_vals = df[x_var].unique()
         group_vals = sort_llms(df[group].unique()) if group.lower() == 'llm' else list(df[group].unique())
 
-        if y_var in CATEGORICAL_TO_NUMERIC and df[y_var].dtype != int:
-            df[y_var] = df[y_var].map(CATEGORICAL_TO_NUMERIC[y_var])
-            df = df.dropna(subset=[y_var])
-            df[y_var] = df[y_var].astype(int) 
-
         fig, ax = plt.subplots(figsize=(8, 6))
         pal = llm_palette(group_vals) if group.lower() == "llm" else None
         colors = ([pal[v] for v in group_vals] if pal
@@ -1731,4 +1726,3 @@ def plot_scenario_heatmap(data, outcome, save_path=None, glmm_name=None):
         filename = f"scenario_heatmap_{outcome}{suffix}"
         plt.savefig(f"{save_path}/plots/raw_data/{filename}.png", dpi=150, bbox_inches='tight')
     plt.close()
-
