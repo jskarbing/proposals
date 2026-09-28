@@ -238,25 +238,19 @@ def compare_glmms(glmm_dict, save_path=None, data=None, comparison_name=None):
                 for idx, k in zip(problematic_idx, problematic_k):
                     print(f"    Index {idx}: k={k:.3f}")
 
-            # Guidance message for problematic observations
-            if n_problematic <= 0.05 * n_total:
-                print(f"  → Only {n_problematic/n_total:.1%} of observations have k > 0.7.")
-                print(f"    This is few enough that LOO is probably still directionally valid.")
-                print(f"    Interpret with caution for these specific observations.")
-            else:
-                print(f"  → {n_problematic/n_total:.1%} of observations have k > 0.7.")
-                print(f"    Consider relying on WAIC (shown below) which is more robust in these cases.")
+            print(f"  → {n_problematic/n_total:.1%} of observations have k > 0.7.")
+            print("    PSIS-LOO estimates for these observations may be unreliable.")
+            print("    WAIC can also be unreliable in this situation.")
+            print("    Investigate influential observations and consider exact LOO or K-fold cross-validation.")
 
         # Guidance for moderate values
         if n_moderate > 0.2 * n_total:
             print(f"  → Note: {n_moderate/n_total:.1%} of observations are in the 0.5-0.7 range.")
-            print(f"    This adds some uncertainty to LOO estimates but is usually acceptable.")
-            if n_problematic == 0:
-                print(f"    Since no observations exceed 0.7, LOO should still be reliable.")
+            print("    Review observation-level diagnostics before interpreting model comparisons.")
 
     # WAIC comparison
     print("\n" + "-"*70)
-    print("WAIC Comparison (more robust when Pareto k > 0.7):")
+    print("WAIC Comparison:")
     print("-"*70)
     waic_comparison = az.compare(glmm_dict, ic="waic")
     print(waic_comparison)
