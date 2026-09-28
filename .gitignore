@@ -24,29 +24,25 @@ wandb/
 .DS_Store
 Thumbs.db
 
-archive/
+bin/
 logs/
 outputs/
-datasets/
-plots/
-glmm_results/
-run_logs/
-run_output_data/
-scenarios_experiment/experiments/1_two_cheap_llms/glmm_results/
-scenarios_experiment/experiments/3_two_cheap_llms_3/iter
-scenarios_experiment/experiments/1_two_cheap_llms
+tiny_dataset.jsonl
 CLAUDE.md
 
-analysis_output_examples/
-
 #temporary
-diplomacy-comparison/
-results/
-test_experiment/
-test_experiment_2/
 working_docs/
 tests/
-logs_detection/
-logs_game_runs/
-logs_interrogation/
-test/
+paper_assets/tables
+# Superseded diplomacy runs: the summary tables, comparison CSVs and diagnostic
+# plots are the record, so they are committed. Their posteriors are not — see
+# "log_likelihood is stripped" in diplomacy_experiment/experiments/analysis/README.md.
+diplomacy_experiment/experiments/analysis/glms_[1-4]/**/*.nc
+diplomacy_experiment/experiments/analysis/glms_[1-4]/**/*.pkl
+/diplomacy_experiment/experiments/analysis/glms_6/
+
+# Superseded scenarios experiment 5 fits: keep tables and plots in Git,
+# with full posteriors and pickled models retained only locally.
+/scenarios_experiment/experiments/5_minimal_20260505/glms_[12]/**/*.nc
+/scenarios_experiment/experiments/5_minimal_20260505/glms_[12]/**/*.pkl
+dcc_paper/

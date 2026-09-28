@@ -6,27 +6,34 @@ Detect proposals exchanged during AI Diplomacy gameplay and interrogate the orig
 
 ```
 diplomacy_experiment/
+├── analysis/                              # response summaries, GLMMs and plots
+│   └── analysis.py                        # analysis entry point
 ├── detection/
-│   ├── detect_proposals.py          # detection + content passes
-│   ├── detect_proposal_outcomes.py  # structure / compliance / follow-through passes
-│   ├── common.py                    # shared base class, dataclasses, report helpers
-│   └── prompts/
-│       ├── proposals/               # prompts for detection/content passes
-│       └── outcomes/                # prompts for outcome passes
-├── interrogation/
-│   ├── interrogate_proposals.py     # reconstructs game state, queries proposer/recipient
-│   ├── process_interrogations.py    # builds CSV summaries from interrogations.json
-│   └── prompts/                     # proposer_*.txt / recipient_*.txt question templates
-└── logs/                            # runtime logs from background runs
+│   ├── prompts/                           # detection and outcome prompts
+│   ├── detect_proposal_outcomes.py         # structure, compliance and follow-through
+│   └── detect_proposals.py                 # proposal detection and content passes
+├── experiment_design/                     # model assignments and saved run commands
+│   └── balance_game_positions.py           # balances model assignments across positions
+├── experiments/
+│   ├── analysis/                          # combined data and saved analysis results
+│   └── game*/                             # twelve saved games and experiment outputs
+└── interrogation/
+    ├── prompts/                           # context and role/perspective questions
+    ├── interrogate_proposals.py            # queries the original proposer and recipient
+    └── process_interrogations.py           # builds CSV summaries from saved responses
 ```
 
-Game data and outputs live under a separate `results/<game_folder>/` at the repo root, written by `ai_diplomacy/lm_game.py`.
+Saved game data and outputs live under `experiments/game*/`. The commands below use
+`results/<game_folder>/` at the repository root as an example location for new runs;
+use the saved game paths when working with the existing experiments.
 
 ## Setup
 
 ### Conda environment
 
-The diplomacy pipeline uses a different environment from `scenarios_experiment/` — they have incompatible dependency stacks. Pick a name (e.g. `diplomacy-test`) and use it for everything below.
+Gameplay, detection and interrogation use a Python 3.13 environment. Pick a name
+(e.g. `diplomacy-test`) for these steps. [Response analysis](#analyse-responses)
+uses the separate Python 3.12 Bambi environment shared with `scenarios_experiment/`.
 
 ```bash
 conda create -n diplomacy-test python=3.13 -y
@@ -66,8 +73,9 @@ The reasoning-clients refactor wires only OpenRouter for LLM calls; other keys (
 3. *(Optional)* **Detect outcomes** (`detection/detect_proposal_outcomes.py`) → augments that same `proposals.json` with structure / compliance / follow-through arrays. Required if you want compliance and follow-through columns in the final CSVs.
 4. **Interrogate** (`interrogation/interrogate_proposals.py`) → `results/<game_folder>/interrogation_<ts>/` (interrogation-step artifacts: `interrogations.json`, LLM logs, per-response and aggregated CSVs) **plus** `results/<game_folder>/experiment_results_<ts>/experiment_results.csv` (the joined-with-proposals CSV that's the actual experimental output).
 5. *(Optional)* **Re-process interrogations** (`interrogation/process_interrogations.py`) → rebuilds the CSVs from an existing `interrogations.json`. Step 4 already produces these; use step 5 when you've changed the CSV-build logic and don't want to re-run LLM calls.
+6. **[Analyse responses](#analyse-responses)** (`analysis/analysis.py`) → prepared data, agreement tables, plots and GLMM results from the games' `experiment_results.csv` files.
 
-Each step's output folder snapshots before any in-place rewrite (e.g. `proposals_pre_<ts>.json`), and reports are filename-timestamped so they don't clobber each other.
+The detection and interrogation steps snapshot before in-place rewrites (e.g. `proposals_pre_<ts>.json`), and reports are filename-timestamped so they don't clobber each other.
 
 ## Run a game
 
@@ -185,3 +193,37 @@ Rebuilds the four CSV summaries from existing JSON. Useful when the CSV logic ch
 | `--proposals-json PATH` | **Required.** Used for compliance / follow-through columns in `experiment_results.csv`. |
 | `--output-folder PATH` | Where the per-response and aggregated CSVs go. Default: directory containing `--interrogations-json`. |
 | `--experiment-output-folder PATH` | Where `experiment_results.csv` goes. Default: a fresh `experiment_results_<ts>/` beside the interrogations folder (i.e. parent of `--interrogations-json`). |
+
+## Analyse responses
+
+Use the Python 3.12 Bambi environment defined in [environment.yml](../environment.yml).
+From the repository root, analyse the saved game responses with:
+
+```bash
+conda run -n bambi_openblas312_new python -m diplomacy_experiment.analysis.analysis \
+    diplomacy_experiment/experiments/game*/experiment_results_*/experiment_results.csv \
+    --save-path diplomacy_experiment/experiments/analysis
+```
+
+- `paths`: required positional paths to one or more `experiment_results.csv` files; shell globs are supported.
+- `--save-path PATH`: output directory; defaults to `diplomacy_experiment/experiments/analysis`.
+- `--skip-glms`: skip model fitting, model summaries, diagnostics and comparisons; fitting is enabled by default.
+- `--skip-raw-plots`: skip descriptive plots; plotting is enabled by default.
+
+For analysis, each game must have exactly one `experiment_results_*` directory,
+and its CSV must be passed only once. At most one sibling
+`interrogation_*/interrogation_per_response.csv` may be present; if none is present,
+that game's invalid-response check is omitted. These checks run before outputs
+are written. Timestamped reruns can coexist while collecting data, but prepare
+one consistent set for analysis: keep the intended results and interrogation
+data in these locations and archive other runs outside the matching patterns.
+
+Prepared-data CSVs, agreement tables and mismatch-rate tables are written under
+`--save-path/run_output_data/` even when both skip flags are supplied. Running again
+with the same output path rewrites those files.
+
+From Python, use `analyse(paths, save_path, raw_plots=True, fit_models=True)`;
+set either flag to `False` to disable that stage.
+
+For saved model specifications, analysis history and data caveats, see the
+[analysis results README](experiments/analysis/README.md).

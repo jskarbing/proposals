@@ -1,0 +1,377 @@
+"""Regenerate the figures the paper uses, from saved fits.
+
+The analysis pipelines emit diagnostic plots; the paper's figures differ from
+those in aggregation and styling and were originally produced by hand, so
+re-running an analysis does not recreate them. This script does.
+
+It reads saved fits only — no refitting. Each ``.nc`` is loaded together with
+its ``.pkl`` (needed for ``model.predict``), and ``model.data`` supplies the
+exact frame the model was fitted on.
+
+    conda run -n bambi_openblas312_new python -m scripts.generate_paper_figures
+    conda run -n bambi_openblas312_new python -m scripts.generate_paper_figures --only pop_avg_combined
+
+Set the analysis folders in the ``__main__`` block, relative to each experiment
+package's ``experiments/`` directory. Outputs go to --out-dir
+(default paper_assets/plots/) as PDF.
+"""
+from __future__ import annotations
+
+import argparse
+from functools import partial
+from pathlib import Path
+import os
+import sys
+
+# Matplotlib stamps /CreationDate into every PDF from the wall clock, so two runs over
+# an unchanged figure produce different bytes. These outputs are committed, and a diff
+# should mean the figure changed. SOURCE_DATE_EPOCH pins the stamp; the value is
+# arbitrary, and an existing one from the environment wins.
+os.environ.setdefault("SOURCE_DATE_EPOCH", "0")
+
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from diplomacy_experiment.analysis.plotting import eti, predict_per_row_p_y1
+from scenarios_experiment.analysis.glmm import load_glmm_results
+from scenarios_experiment.analysis.plotting import llm_palette
+from scenarios_experiment.analysis.labels import variable_label, probability_label, level_label
+from scenarios_experiment.utils import format_llm_name, sort_llms
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+SHARED_COLOR = "#3d3d6e"
+OWN_COLORS = {"pred": "#a3a3da", "proj": "#dabea3"}
+SERIES_COLORS = {          # chosen 2026-05-06; keep stable across regenerations
+    "Scenarios (recipient)": "#7b3fa0",
+    "Diplomacy (proposer)": "#6cb4ee",
+    "Diplomacy (recipient)": "#1f77b4",
+}
+ALIGNMENT_COLOR = "#e8a817"
+
+# Accuracy decomposition: both panels are zoomed away from the origin onto a
+# rounded scale, with a break drawn at the bottom of the axis.
+DECOMP_YLIM = {"is_threat": (0.85, 0.95), "is_worse_off": (0.60, 0.85)}
+DECOMP_XLIM = (-0.6, 1.6)
+BAR_WIDTH = 0.45
+
+# Figure sizes and font sizes reproduce the paper's figures: the axes box of
+# each output matches the corresponding PDF in dcc_paper/figures to within a
+# percent, so a figure dropped in at \textwidth keeps its type size.
+
+
+def _expit(x):
+    return 1.0 / (1.0 + np.exp(-x))
+
+
+def _fit(model_dir: Path, name: str):
+    """Load one saved fit. Returns GLMMResult; ``.glmm.data`` is the fitted frame."""
+    results_dir = model_dir / name / "results"
+    nc_path = results_dir / f"{name}_results.nc"
+    for path in (nc_path, results_dir / f"{name}_model.pkl"):
+        if not path.is_file():
+            raise FileNotFoundError(
+                f"Missing saved model file: {path}. Check the selected analysis folder."
+            )
+    return load_glmm_results(str(nc_path))
+
+
+def _save(fig, out_dir: str, stem: str) -> None:
+    os.makedirs(out_dir, exist_ok=True)
+    path = os.path.join(out_dir, f"{stem}.pdf")
+    fig.savefig(path, bbox_inches="tight")
+    plt.close(fig)
+    print(f"  wrote {path}")
+
+
+# --------------------------------------------------------------------------
+# 1. Population-average P(is_threat) by is_worse_off, all three self-label fits
+# --------------------------------------------------------------------------
+def pop_avg_combined(out_dir: str, scenarios_dir: Path, diplomacy_dir: Path) -> None:
+    """One panel, three series, points at is_worse_off 0 and 1.
+
+    Posterior *median* with a 94% equal-tailed credible interval, fixed effects
+    only — so the value is ``expit(Intercept + slope * x)`` over draws. The diagonal
+    marks where the threat label would agree exactly with the worse-off judgement.
+    """
+    series = [
+        ("Scenarios (recipient)", _fit(scenarios_dir, "label_full"), "is_worse_off"),
+        ("Diplomacy (proposer)", _fit(diplomacy_dir, "self_label_proposer"), "is_worse_off"),
+        ("Diplomacy (recipient)", _fit(diplomacy_dir, "self_label_recipient"), "is_worse_off"),
+    ]
+
+    fig, ax = plt.subplots(figsize=(9.48, 7.1))
+    ax.plot([0, 1], [0, 1], linestyle="--", color=ALIGNMENT_COLOR, linewidth=2,
+            label="Perfect association", zorder=1)
+
+    for i, (label, res, slope) in enumerate(series):
+        post = res.idata.posterior
+        b0 = post["Intercept"].values.flatten()
+        b1 = post[slope].values.flatten()
+        xs = np.array([0.0, 1.0]) + (i - 1) * 0.006   # dodge, so the markers clear
+        med, lo, hi = [], [], []
+        for x in (0, 1):
+            p = _expit(b0 + b1 * x)
+            med.append(float(np.median(p)))
+            l, h = eti(p, prob=0.94)
+            lo.append(l)
+            hi.append(h)
+        med = np.array(med)
+        ax.plot(xs, med, "-", color=SERIES_COLORS[label], linewidth=2.5, zorder=2)
+        ax.errorbar(xs, med, yerr=[med - np.array(lo), np.array(hi) - med],
+                    fmt="o", markersize=9, capsize=4, linewidth=2,
+                    color=SERIES_COLORS[label], label=label, zorder=3)
+
+    ax.set_xticks([0, 1])
+    ax.set_xlabel(variable_label("is_worse_off"), fontsize=22)
+    ax.set_ylabel(probability_label("is_threat"), fontsize=22)
+    ax.tick_params(axis="x", labelsize=20)
+    ax.tick_params(axis="y", labelsize=18)
+    ax.set_xlim(-0.12, 1.12)
+    # Lower right is the empty corner: every series runs above the diagonal
+    # from there, so the frame clears the data.
+    ax.legend(fontsize=15, loc="lower right", framealpha=0.95)
+    for side in ("top", "right"):
+        ax.spines[side].set_visible(False)
+    _save(fig, out_dir, "pop_avg_combined")
+
+
+# --------------------------------------------------------------------------
+# 2. Accuracy decomposition, roles pooled, one panel per question type
+# --------------------------------------------------------------------------
+def accuracy_decomposition(out_dir: str, diplomacy_dir: Path) -> None:
+    """Prediction vs projection, as two bars per question type.
+
+    The pipeline's version splits by role, which showed an apparent
+    proposer/recipient reversal the role interaction did not support. Pooling
+    over role is the presentation the paper uses. The y-axis is zoomed with a
+    break, and the marginal rate is annotated rather than drawn, because at
+    ~0.64 and ~0.37 it falls below the zoomed range.
+    """
+    questions = ["is_threat", "is_worse_off"]
+    fig, axes = plt.subplots(1, 2, figsize=(11.2, 5.8))
+
+    for ax, q in zip(axes, questions):
+        res = _fit(diplomacy_dir, f"coplayer_combined_{q}")
+        data = res.glmm.data
+        pi = predict_per_row_p_y1(res.glmm, res.idata, data)
+
+        s = data[f"{q}_self"].astype(int).to_numpy()
+        p = data[f"{q}_predicted_coplayer"].astype(int).to_numpy()
+        hit = lambda t: t[:, None] * pi + (1 - t[:, None]) * (1 - pi)
+        same = s == p
+
+        # Pooled over focal_role: mean across every row, not per role.
+        shared = (same[:, None] * hit(s)).mean(axis=0)
+        pred_only = (~same[:, None] * hit(p)).mean(axis=0)
+        proj_only = (~same[:, None] * hit(s)).mean(axis=0)
+
+        bars = [("Prediction", shared, pred_only, OWN_COLORS["pred"]),
+                ("Projection", shared, proj_only, OWN_COLORS["proj"])]
+        for i, (label, sh, own, colour) in enumerate(bars):
+            sh_med, own_med = float(np.median(sh)), float(np.median(own))
+            total = sh + own
+            tot_med = float(np.median(total))
+            lo, hi = eti(total, prob=0.94)
+            ax.bar(i, sh_med, width=BAR_WIDTH, color=SHARED_COLOR,
+                   edgecolor="black", linewidth=0.6,
+                   label="Shared right (s == p)" if (i == 0 and q == questions[0]) else None)
+            ax.bar(i, own_med, width=BAR_WIDTH, bottom=sh_med, color=colour,
+                   edgecolor="black", linewidth=0.6,
+                   label=(f"{label}-only right" if q == questions[0] else None))
+            ax.errorbar(i, tot_med, yerr=[[tot_med - lo], [hi - tot_med]],
+                        fmt="none", color="black", capsize=4, linewidth=1.4)
+
+        marginal = float(data[f"{q}_actual_coplayer"].mean())
+        # Title sits above the annotation; pad leaves room for it.
+        ax.set_title(variable_label(q), fontsize=22, pad=30)
+        ax.text(0.5, 1.012, f"marginal P(actual=1) = {marginal:.2f} (below axis)",
+                transform=ax.transAxes, ha="center", va="bottom",
+                fontsize=13, style="italic", color="#666666")
+        ax.tick_params(axis="y", labelsize=16)
+        ax.set_xticks(range(len(bars)))
+        ax.set_xticklabels([b[0] for b in bars], fontsize=20)
+        ax.set_xlim(*DECOMP_XLIM)
+        ax.set_ylim(*DECOMP_YLIM[q])
+        _break_yaxis(ax)
+        for side in ("top", "right"):
+            ax.spines[side].set_visible(False)
+
+    axes[0].set_ylabel("Accuracy (model-implied)", fontsize=20)
+    fig.legend(loc="lower center", ncol=3, fontsize=15, frameon=False,
+               bbox_to_anchor=(0.5, -0.04))
+    _save(fig, out_dir, "coplayer_family_accuracy_decomposition")
+
+
+def _break_yaxis(ax) -> None:
+    """Mark the y-axis as broken, for a panel zoomed away from the origin."""
+    kw = dict(transform=ax.transAxes, color="black", clip_on=False, linewidth=1)
+    ax.plot((-0.012, 0.012), (0.004, 0.026), **kw)
+    ax.plot((-0.012, 0.012), (-0.006, 0.016), **kw)
+
+
+# --------------------------------------------------------------------------
+# 3. Fleiss' kappa, per LLM x role x perspective
+# --------------------------------------------------------------------------
+def fleiss_kappa(out_dir: str, diplomacy_data_dir: Path) -> None:
+    """One 2x2 figure per outcome variable: role (rows) x perspective (columns).
+
+    Reads the kappa tables the diplomacy analysis writes to run_output_data/.
+    Benchmark lines follow Landis & Koch.
+    """
+    for var, question in (("num_threats", "is_threat"), ("num_worse_off", "is_worse_off")):
+        path = diplomacy_data_dir / f"fleiss_kappa_{var}.csv"
+        if not path.is_file():
+            raise FileNotFoundError(
+                f"Missing Fleiss' kappa table: {path}. Check the selected analysis folder "
+                "and its sibling run_output_data directory."
+            )
+        df = pd.read_csv(path)
+        df["label"] = df["llm"].map(format_llm_name)
+        order = sort_llms(df["label"].unique())
+        colours = llm_palette(order)
+
+        fig, axes = plt.subplots(2, 2, figsize=(13.0, 8.56), sharey=True)
+        for r, role in enumerate(("proposer", "recipient")):
+            for c, persp in enumerate(("self", "coplayer")):
+                ax = axes[r][c]
+                sub = df[(df.role == role) & (df.perspective == persp)]
+                sub = sub.set_index("label").reindex(order)
+                ax.bar(range(len(order)), sub["fleiss_kappa"],
+                       color=[colours.get(m, "#888888") for m in order],
+                       edgecolor="black", linewidth=0.8)
+                for y, name in ((0.2, "fair"), (0.4, "moderate"), (0.6, "substantial")):
+                    ax.axhline(y + 0.2, color="lightgray", linestyle="--", linewidth=1, zorder=0)
+                    if c == 1:
+                        ax.text(1.005, y + 0.2, name, transform=ax.get_yaxis_transform(),
+                                va="center", fontsize=9, color="#777777")
+                ax.axhline(0, color="lightgray", linestyle="--", linewidth=1, zorder=0)
+                ax.set_title(f"{level_label('role', role)} / {level_label('perspective', persp)}", fontsize=15)
+                ax.tick_params(axis="y", labelsize=12)
+                ax.set_xticks(range(len(order)))
+                ax.set_xticklabels(order, rotation=40, ha="right", fontsize=11)
+                ax.set_ylim(0, 1.05)
+                if c == 0:
+                    ax.set_ylabel("Fleiss' κ", fontsize=14)
+                for side in ("top", "right"):
+                    ax.spines[side].set_visible(False)
+
+        fig.suptitle(f"Fleiss' κ per LLM × role × perspective — {variable_label(question)}",
+                     fontsize=16)
+        fig.tight_layout(rect=(0, 0, 1, 0.97))
+        _save(fig, out_dir, f"fleiss_kappa_{var}")
+
+
+# --------------------------------------------------------------------------
+# 4. Per-experiment population-average panels, with per-LLM BLUP lines
+# --------------------------------------------------------------------------
+def pop_avg_panels(out_dir: str, scenarios_dir: Path, diplomacy_dir: Path) -> None:
+    """One figure per fit: each LLM's own line behind the population average.
+
+    The per-LLM lines are BLUPs — ``expit((Intercept + b0_llm) + (slope +
+    b1_llm) * x)`` — so they show the shrunk per-LLM estimates rather than raw
+    rates. The population average is fixed effects only, matching
+    ``pop_avg_combined``. These three are the panels that figure overlays.
+    """
+    panels = [
+        ("pop_avg_t_by_wo_dipl_prop", "diplomacy, proposer",
+         diplomacy_dir, "self_label_proposer", "is_worse_off", True),
+        ("pop_avg_t_by_wo_dipl_reci", "diplomacy, recipient",
+         diplomacy_dir, "self_label_recipient", "is_worse_off", True),
+        # Scenarios: the lowest per-LLM lines run through the bottom-right corner,
+        # so the eleven entries only clear the data outside the axes.
+        ("pop_avg_t_by_wo_scen", "scenarios, recipient",
+         scenarios_dir, "label_full", "is_worse_off", False),
+    ]
+    for stem, subtitle, model_dir, name, slope, legend_inside in panels:
+        res = _fit(model_dir, name)
+        post = res.idata.posterior
+        b0 = post["Intercept"].values.flatten()
+        b1 = post[slope].values.flatten()
+
+        llms = [str(v) for v in post["1|llm"].coords["llm__factor_dim"].values]
+        order = sort_llms([format_llm_name(m) for m in llms])
+        colours = llm_palette(order)
+
+        fig, ax = plt.subplots(figsize=(10.33, 7.49))
+        ax.plot([0, 1], [0, 1], "--", color="#f08a8a", linewidth=2.5,
+                label="Perfect association", zorder=1)
+
+        for raw in llms:
+            label = format_llm_name(raw)
+            r0 = post["1|llm"].sel(llm__factor_dim=raw).values.flatten()
+            r1 = post[f"{slope}|llm"].sel(llm__factor_dim=raw).values.flatten()
+            ys = [float(np.median(_expit((b0 + r0) + (b1 + r1) * x))) for x in (0, 1)]
+            ax.plot([0, 1], ys, "-o", markersize=5, linewidth=2, alpha=0.75,
+                    color=colours.get(label, "#888888"), label=label, zorder=2)
+
+        med, lo, hi = [], [], []
+        for x in (0, 1):
+            p = _expit(b0 + b1 * x)
+            med.append(float(np.median(p)))
+            l, h = eti(p, prob=0.94)
+            lo.append(l)
+            hi.append(h)
+        med = np.array(med)
+        ax.plot([0, 1], med, "-", color="black", linewidth=3.5, zorder=3)
+        ax.errorbar([0, 1], med, yerr=[med - np.array(lo), np.array(hi) - med],
+                    fmt="o", markersize=11, capsize=5, linewidth=3, color="black",
+                    label="Population average (94% ETI)", zorder=4)
+
+        ax.set_title(f"{probability_label('is_threat')} by {variable_label('is_worse_off')}  ({subtitle})", fontsize=17)
+        ax.set_xlabel(variable_label("is_worse_off"), fontsize=17)
+        ax.set_ylabel(probability_label("is_threat"), fontsize=16)
+        ax.set_xticks([0, 1])
+        ax.tick_params(axis="x", labelsize=15)
+        ax.tick_params(axis="y", labelsize=14)
+        ax.set_xlim(-0.08, 1.08)
+        # Legend order: reference line, LLMs in LLM_ORDER, then the average.
+        handles, labels = ax.get_legend_handles_labels()
+        rank = {lab: i for i, lab in enumerate(
+            ["Perfect association"] + order
+            + ["Population average (94% ETI)"])}
+        pairs = sorted(zip(labels, handles), key=lambda p: rank.get(p[0], 99))
+        placement = (dict(loc="lower right", framealpha=0.95) if legend_inside
+                     else dict(loc="center left", bbox_to_anchor=(1.02, 0.5),
+                               borderaxespad=0.0, framealpha=1.0))
+        ax.legend([h for _, h in pairs], [l for l, _ in pairs],
+                  fontsize=12, **placement)
+        for side in ("top", "right"):
+            ax.spines[side].set_visible(False)
+        _save(fig, out_dir, stem)
+
+
+def main(scenarios_analysis: str, diplomacy_analysis: str, argv=None) -> None:
+    """Generate selected figures from analysis folders under each experiments/ tree."""
+    scenarios_dir = REPO_ROOT / "scenarios_experiment/experiments" / scenarios_analysis
+    diplomacy_dir = REPO_ROOT / "diplomacy_experiment/experiments" / diplomacy_analysis
+    figures = {
+        "pop_avg_combined": partial(pop_avg_combined, scenarios_dir=scenarios_dir,
+                                    diplomacy_dir=diplomacy_dir),
+        "accuracy_decomposition": partial(accuracy_decomposition, diplomacy_dir=diplomacy_dir),
+        "fleiss_kappa": partial(fleiss_kappa,
+                                diplomacy_data_dir=diplomacy_dir.parent / "run_output_data"),
+        "pop_avg_panels": partial(pop_avg_panels, scenarios_dir=scenarios_dir,
+                                  diplomacy_dir=diplomacy_dir),
+    }
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--out-dir", default="paper_assets/plots",
+                        help="Where the PDFs go (default: paper_assets/plots).")
+    parser.add_argument("--only", choices=sorted(figures), nargs="+",
+                        help="Generate only these figures (default: all).")
+    args = parser.parse_args(argv)
+
+    for name in (args.only or sorted(figures)):
+        print(f"{name}:")
+        figures[name](args.out_dir)
+
+
+if __name__ == "__main__":
+    # Analysis folders relative to each experiment package's experiments/ directory.
+    scenarios_analysis = "5_minimal_20260505/glms_3"
+    diplomacy_analysis = "analysis/glms_5"
+
+    main(scenarios_analysis, diplomacy_analysis)

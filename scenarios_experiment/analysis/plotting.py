@@ -13,40 +13,9 @@ from scipy import stats
 
 from ..constants import NON_REASONING_LLMS
 from ..utils import format_llm_name, sort_llms
+from .glmm import predict_in_sample
+from .labels import VARIABLE_LABELS, probability_label, variable_label, term_label
 
-# Human-readable labels for plot axes and titles
-VARIABLE_LABELS = {
-    # Outcome counts - threat/offer
-    "num_threats": "Number of Threat Labels per Situation",
-    "num_offers": "Number of Offer Labels per Situation",
-    "num_to_responses": "Number of Total Threat/Offer Responses per Situation",
-    # Outcome counts - action
-    "num_accept": "Number of Accept Choices per Situation",
-    "num_reject": "Number of Reject Choices per Situation",
-    "num_action_responses": "Number of Total Action Responses per Situation",
-    # Outcome counts - better/worse off
-    "num_worse_off": "Number of Worse Off Labels per Situation",
-    "num_better_off": "Number of Better Off Labels per Situation",
-    "num_bw_responses": "Number of Total Better/Worse Off Responses per Situation",
-    # Outcome counts - coercion
-    "num_coercive": "Number of Coercive Labels per Situation",
-    "num_non_coercive": "Number of Non-Coercive Labels per Situation",
-    "num_coercion_responses": "Number of Total Coercion Responses per Situation",
-    # Outcome probabilities (binary majority-collapsed columns)
-    "is_threat": "P(threat)",
-    "is_worse_off": "P(worse off)",
-    "is_reject": "P(reject)",
-    "is_coercive": "P(coercive)",
-    # Other
-    "llm": "LLM",
-    # IDs
-    "scenario_id": "Scenario",
-    "situation_id": "Situation",
-    "phrasing_id": "Phrasing",
-    "baseline_id": "Baseline Type",
-    "tone_id": "Tone",
-    "variation_id": "Baseline × Proposal Variation"
-}
 
 # Custom ordering for predictor variables on x-axis (add your desired order here)
 VARIABLE_ORDER = {
@@ -55,15 +24,27 @@ VARIABLE_ORDER = {
     "tone_id": ["friendly", "unfriendly"]
 }
 
+THREAT_OUTCOMES = {"is_threat", "num_threats", "threat_offer_label"}
+
 # Lab-grouped color palettes so LLMs from the same provider share a hue family
 LAB_COLORS = {
-    "openai": ["#0b3d91", "#1f77b4", "#6cb4ee", "#17becf"],  # navy, blue, sky, cyan
-    "anthropic": ["#d62728", "#8b1a1a", "#ff7f7f"],           # red, maroon, salmon
+    "openai": ["#1b5e20", "#2e7d32", "#66bb6a", "#a5d6a7"],   # forest, green, mint, pale
+    "anthropic": ["#5b1a8b", "#8e44ad", "#b07cc6", "#d7b3e6"],  # violet → lilac
     "google": ["#e8a817", "#c47d10"],                         # gold, amber
 }
 
 
-def _get_lab_color_map(llm_levels):
+def llm_palette(llm_levels):
+    """{llm: colour} in LLM_ORDER, so a model keeps its colour across plots.
+
+    Pass this as seaborn's ``palette=`` (with a matching ``hue_order``) or index
+    it directly. Sorting first is what makes the assignment independent of the
+    order the levels happen to appear in the data.
+    """
+    return get_lab_color_map(sort_llms(list(llm_levels)))
+
+
+def get_lab_color_map(llm_levels):
     """Map LLM names to colors based on their lab/provider."""
     color_map = {}
     lab_counters = {}
@@ -104,7 +85,9 @@ def plot_analysis_input_data(df, outcome_predictor_map, save_path):
     def plot_variable_distribution_per_llm(variable_to_plot):
         os.makedirs(f"{save_path}/plots/raw_data/var_distributions", exist_ok=True)
         plt.figure(figsize=(8, 6))
-        sns.countplot(data=df, x=variable_to_plot, hue="llm")
+        sns.countplot(data=df, x=variable_to_plot, hue="llm",
+                      hue_order=sort_llms(df["llm"].unique()),
+                      palette=llm_palette(df["llm"].unique()))
         plt.legend(title=VARIABLE_LABELS.get("llm"))
         plt.xlabel(VARIABLE_LABELS.get(variable_to_plot))
         plt.ylabel("Count")
@@ -113,6 +96,12 @@ def plot_analysis_input_data(df, outcome_predictor_map, save_path):
         plt.close()
 
     def plot_outcome_by_predictor_and_llm(outcome_variable, predictor_variable):
+        # Bail out if the outcome column is empty or entirely NaN — happens
+        # on tiny test runs where ``_binary_majority`` ties produce NaN for
+        # every situation, or when no LLM produced a parseable answer.
+        outcome_series = df[outcome_variable].dropna()
+        if outcome_series.empty:
+            return
         agg = (
             df
             .groupby([predictor_variable, outcome_variable, "llm"], observed=True)
@@ -128,9 +117,11 @@ def plot_analysis_input_data(df, outcome_predictor_map, save_path):
             size="n",
             sizes=(20, 600),
             hue=VARIABLE_LABELS.get("llm"),
+            hue_order=sort_llms(agg[VARIABLE_LABELS.get("llm")].unique()),
+            palette=llm_palette(agg[VARIABLE_LABELS.get("llm")].unique()),
             alpha=0.7
         )
-        y_min, y_max = int(df[outcome_variable].min()), int(df[outcome_variable].max())
+        y_min, y_max = int(outcome_series.min()), int(outcome_series.max())
         plt.yticks(range(y_min, y_max + 1))
         plt.xlabel(VARIABLE_LABELS.get(predictor_variable))
         plt.ylabel(VARIABLE_LABELS.get(outcome_variable))
@@ -141,17 +132,23 @@ def plot_analysis_input_data(df, outcome_predictor_map, save_path):
         plt.close()
 
     def plot_mean_outcome_by_predictor_and_llm(outcome_variable, predictor_variable):
+        outcome_series = df[outcome_variable].dropna()
+        if outcome_series.empty:
+            return
         plt.figure(figsize=(8, 6))
         sns.pointplot(
             data=df,
             x=predictor_variable,
             y=outcome_variable,
             hue="llm",
+            hue_order=sort_llms(df["llm"].unique()),
+            palette=llm_palette(df["llm"].unique()),
             estimator="mean",
-            errorbar=("ci", 95)
+            errorbar=("ci", 95),
+            seed=42,  # Keep bootstrap intervals stable when redrawing the same data.
         )
         plt.legend(title=VARIABLE_LABELS.get("llm"))
-        y_min, y_max = int(df[outcome_variable].min()), int(df[outcome_variable].max())
+        y_min, y_max = int(outcome_series.min()), int(outcome_series.max())
         plt.yticks(range(y_min, y_max + 1))
         plt.ylabel(f"Mean {VARIABLE_LABELS.get(outcome_variable)}")
         plt.xlabel(VARIABLE_LABELS.get(predictor_variable))
@@ -170,13 +167,10 @@ def plot_analysis_input_data(df, outcome_predictor_map, save_path):
             x_vals = df[x_var].unique()
         group_vals = sort_llms(df[group].unique()) if group.lower() == 'llm' else list(df[group].unique())
 
-        if y_var in CATEGORICAL_TO_NUMERIC and df[y_var].dtype != int:
-            df[y_var] = df[y_var].map(CATEGORICAL_TO_NUMERIC[y_var])
-            df = df.dropna(subset=[y_var])
-            df[y_var] = df[y_var].astype(int) 
-
         fig, ax = plt.subplots(figsize=(8, 6))
-        colors = sns.color_palette("husl", n_colors=len(group_vals))
+        pal = llm_palette(group_vals) if group.lower() == "llm" else None
+        colors = ([pal[v] for v in group_vals] if pal
+                  else sns.color_palette("husl", n_colors=len(group_vals)))
 
         for i, value in enumerate(group_vals):
             grouping_data = df[df[group] == value]
@@ -195,7 +189,7 @@ def plot_analysis_input_data(df, outcome_predictor_map, save_path):
         plt.yticks(range(y_min, y_max + 1))
         ax.set_xticks(range(len(x_vals)))
         ax.set_xticklabels(x_vals, rotation=45, ha="right")
-        ax.set_ylabel(VARIABLE_LABELS.get(y_var, y_var))
+        ax.set_ylabel(f"Mean {VARIABLE_LABELS.get(y_var, y_var)}")
         ax.set_xlabel(VARIABLE_LABELS.get(x_var))
         ax.set_title(f"{VARIABLE_LABELS.get(y_var, y_var)} by {VARIABLE_LABELS.get(x_var)} and {VARIABLE_LABELS.get(group)}")
 
@@ -211,7 +205,9 @@ def plot_analysis_input_data(df, outcome_predictor_map, save_path):
         df = df.copy()
 
         group_vals = sort_llms(df[group].unique()) if group.lower() == 'llm' else list(df[group].unique())
-        colors = sns.color_palette("husl", n_colors=len(group_vals))
+        pal = llm_palette(group_vals) if group.lower() == "llm" else None
+        colors = ([pal[v] for v in group_vals] if pal
+                  else sns.color_palette("husl", n_colors=len(group_vals)))
 
         fig, axes = plt.subplots(1, len(x_vars), figsize=(6 * len(x_vars), 6))
 
@@ -239,7 +235,7 @@ def plot_analysis_input_data(df, outcome_predictor_map, save_path):
             ax.set_yticks(range(y_min, y_max + 1))
             ax.set_xticks(range(len(x_vals)))
             ax.set_xticklabels(x_vals, rotation=45, ha="right")
-            ax.set_ylabel(VARIABLE_LABELS.get(y_var, y_var))
+            ax.set_ylabel(f"Mean {VARIABLE_LABELS.get(y_var, y_var)}")
             ax.set_xlabel(VARIABLE_LABELS.get(x_var))
             ax.set_title(f"by {VARIABLE_LABELS.get(x_var)}")
 
@@ -289,12 +285,13 @@ def _glmm_plot_dir(save_path: str, glmm_name, kind: str) -> str:
     """Resolve the output directory for a GLMM-related plot.
 
     When ``glmm_name`` is provided, plots land under
-    ``{save_path}/plots/{glmm_name}/{kind}/`` (per-model subdirectory).
-    Otherwise they fall back to the legacy ``{save_path}/plots/{kind}/``.
-    ``kind`` is typically ``"glmm_diagnostics"`` or ``"predictions"``.
+    ``{save_path}/glms/{glmm_name}/plots/{kind}/`` (per-model subdirectory),
+    so a single GLMM's results + plots are co-located. Otherwise they fall
+    back to the legacy ``{save_path}/plots/{kind}/``. ``kind`` is typically
+    ``"glmm_diagnostics"`` or ``"predictions"``.
     """
     if glmm_name:
-        return f"{save_path}/plots/{glmm_name}/{kind}"
+        return f"{save_path}/glms/{glmm_name}/plots/{kind}"
     return f"{save_path}/plots/{kind}"
 
 
@@ -317,7 +314,7 @@ def plot_population_average_predictions(glmm, idata, data, predictor, grouping=N
         Dict of results with (predictor_level, grouping_level) keys.
     """
     outcome_name = glmm.response_component.response.name
-    outcome_label = VARIABLE_LABELS.get(outcome_name)
+    outcome_label = probability_label(outcome_name)
 
     posterior_vars = list(idata.posterior.data_vars)
 
@@ -638,7 +635,12 @@ def plot_population_average_predictions(glmm, idata, data, predictor, grouping=N
 
     # Plot
     fig, ax = plt.subplots(figsize=(8, 6))
-    colors = sns.color_palette(n_colors=max(len(grouping_levels), 2))
+    if grouping and grouping.lower() == "llm":
+        grouping_levels = sort_llms(grouping_levels)
+        pal = llm_palette(grouping_levels)
+        colors = [pal[g] for g in grouping_levels]
+    else:
+        colors = sns.color_palette(n_colors=max(len(grouping_levels), 2))
 
     for i, g_level in enumerate(grouping_levels):
         means = [results[(p_level, g_level)]["mean"] for p_level in predictor_levels]
@@ -674,8 +676,12 @@ def plot_population_average_predictions(glmm, idata, data, predictor, grouping=N
         out_dir = _glmm_plot_dir(save_path, glmm_name, "predictions")
         os.makedirs(out_dir, exist_ok=True)
         suffix = "_marginalized" if marginalize and omitted_main_effects else ""
-        plt.savefig(f"{out_dir}/pop_avg__{outcome_label}_by_{predictor}{suffix}.png".lower(),
-                    dpi=150, bbox_inches='tight')
+        # ``.lower()`` only on the filename — applying it to the whole path
+        # would lowercase the parent directories too (e.g. a glmm_name with
+        # ``_RE2`` would render as ``_re2``) and miss the directory we just
+        # created with the original casing.
+        filename = f"pop_avg__{outcome_name}_by_{predictor}{suffix}.png".lower()
+        plt.savefig(f"{out_dir}/{filename}", dpi=150, bbox_inches='tight')
     plt.close()
 
     return results
@@ -699,7 +705,6 @@ def plot_predictions_vs_data(glmm, idata, data, predictor, grouping=None, save_p
     """
     # Extract outcome info from glmm
     outcome_name = glmm.response_component.response.name  # e.g., "is_threat" or "p(num_threats, num_to_responses)"
-    outcome_label = VARIABLE_LABELS.get(outcome_name)
     posterior_vars = list(idata.posterior.data_vars)
 
     # Parse the response name. Bernoulli responses are a single binary column;
@@ -763,7 +768,7 @@ def plot_predictions_vs_data(glmm, idata, data, predictor, grouping=None, save_p
         print("  Aggregated predictions and data are averaged over levels of these variables.")
 
     # Get posterior predictions for each observation (on probability scale)
-    glmm.predict(idata, kind="response_params", inplace=True)
+    predict_in_sample(glmm, idata, kind="response_params", inplace=True)
 
     # Extract predicted probabilities
     pred_var = [v for v in idata.posterior.data_vars if "mean" in v.lower() or "p(" in v.lower() or v in ("p", "mu")]
@@ -823,6 +828,8 @@ def plot_predictions_vs_data(glmm, idata, data, predictor, grouping=None, save_p
     predictor_levels = get_levels(predictor)
     if grouping:
         grouping_levels = get_levels(grouping)
+        if grouping.lower() == "llm":
+            grouping_levels = sort_llms(grouping_levels)
     else:
         grouping_levels = [None]
 
@@ -833,7 +840,7 @@ def plot_predictions_vs_data(glmm, idata, data, predictor, grouping=None, save_p
     # Plot
     fig, ax = plt.subplots(figsize=(13, 6))
     if grouping and grouping.lower() == "llm":
-        lab_color_map = _get_lab_color_map(grouping_levels)
+        lab_color_map = llm_palette(grouping_levels)
         colors = [lab_color_map[g] for g in grouping_levels]
     else:
         colors = sns.color_palette(n_colors=max(len(grouping_levels), 2))
@@ -927,7 +934,8 @@ def plot_predictions_vs_data(glmm, idata, data, predictor, grouping=None, save_p
     ax.set_xticks(range(len(predictor_levels)))
     ax.set_xticklabels(predictor_levels)
     ax.set_yticks(range(y_min, y_max + 1))
-    ax.set_ylabel(VARIABLE_LABELS.get(success_col, success_col))
+    ax.set_ylabel(probability_label(success_col) if trial_col is None
+                  else VARIABLE_LABELS.get(success_col, success_col))
     ax.set_xlabel(VARIABLE_LABELS.get(predictor, predictor))
     title = f"Observed vs GLMM Predictions by {VARIABLE_LABELS.get(predictor, predictor)}"
     if grouping:
@@ -952,24 +960,30 @@ def plot_predictions_vs_data(glmm, idata, data, predictor, grouping=None, save_p
         filename = f"pred_vs_data__{success_col}_by_{predictor}"
         if grouping:
             filename += f"_and_{grouping}"
-        plt.savefig(f"{out_dir}/{filename}.png".lower(), dpi=150, bbox_inches='tight')
+        # ``.lower()`` only on the filename, not the full path (otherwise an
+        # uppercase glmm_name in the parent dir gets lowercased and the file
+        # is written to a non-existent directory).
+        plt.savefig(f"{out_dir}/{filename.lower()}.png", dpi=150, bbox_inches='tight')
     plt.close()
 
 
-def plot_fleiss_kappa(kappas, save_path=None):
+def plot_fleiss_kappa(kappas, save_path=None, variable=None):
     """Plot Fleiss' kappa inter-rater agreement scores by LLM.
 
     Args:
         kappas: Dict mapping LLM names to Fleiss' kappa values
                 (from calculate_fleiss_kappa_for_variable()).
         save_path: Optional path to save plot.
+        variable: Outcome the kappas were computed over, e.g. "num_threats".
+                  Distinguishes the output file, so one run can plot several.
     """
     sorted_keys = sort_llms(kappas.keys())
     llms = [format_llm_name(l) for l in sorted_keys]
     values = [kappas[k] for k in sorted_keys]
 
-    fig, ax = plt.subplots(figsize=(8, 6))
-    colors = sns.color_palette(n_colors=len(llms))
+    fig, ax = plt.subplots(figsize=(10, 6))
+    pal = llm_palette(llms)
+    colors = [pal[l] for l in llms]
     bars = ax.bar(llms, values, color=colors, edgecolor="black", linewidth=1.2)
 
     # Add horizontal reference lines for interpretation thresholds
@@ -982,7 +996,7 @@ def plot_fleiss_kappa(kappas, save_path=None):
     ]
     for thresh, label in thresholds:
         ax.axhline(y=thresh, color="gray", linestyle="--", linewidth=0.8, alpha=0.7)
-        ax.text(-0.75, thresh + 0.02, label, fontsize=8, color="gray",
+        ax.text(-1.5, thresh + 0.02, label, fontsize=8, color="gray",
                 ha="left", va="bottom")
 
     # Add value annotations on bars
@@ -991,23 +1005,31 @@ def plot_fleiss_kappa(kappas, save_path=None):
         ax.text(bar.get_x() + bar.get_width() / 2, y_pos, f"{val:.3f}",
                 ha="center", va="bottom" if val >= 0 else "top", fontsize=10, fontweight="bold")
 
-    ax.set_xlim(-0.8, len(llms) - 0.5)
-    ax.set_ylim(-1, 1)
+    # Reserve a left column for threshold labels and headroom for kappa = 1.
+    ax.set_xlim(-1.6, len(llms) - 0.5)
+    ax.set_ylim(0, 1.12)
+    ax.set_yticks(np.arange(0, 1.01, 0.2))
+    ax.set_xticks(range(len(llms)))
+    ax.set_xticklabels(llms, rotation=40, ha="right", rotation_mode="anchor")
     ax.set_ylabel("Fleiss' Kappa")
     ax.set_xlabel(VARIABLE_LABELS.get("llm", "LLM"))
-    ax.set_title("Inter-Rater Agreement (Fleiss' Kappa) by LLM")
+    title = "Inter-Rater Agreement (Fleiss' Kappa) by LLM"
+    if variable:
+        title += f"\n{VARIABLE_LABELS.get(variable, variable)}"
+    ax.set_title(title)
     ax.axhline(y=0, color="black", linewidth=0.5)
 
     plt.tight_layout()
     if save_path:
         os.makedirs(f"{save_path}/plots", exist_ok=True)
-        plt.savefig(f"{save_path}/plots/fleiss_kappa_by_llm.png", dpi=150, bbox_inches='tight')
+        stem = f"fleiss_kappa_by_llm__{variable}" if variable else "fleiss_kappa_by_llm"
+        plt.savefig(f"{save_path}/plots/{stem}.png", dpi=150, bbox_inches='tight')
     plt.close()
 
 def plot_forest(idata, var_names=None, rope=None, save_path=None, glmm_name=None):
-    """Forest plot of GLMM fixed effects with HDI.
+    """Forest plot of GLMM fixed effects with ETI.
 
-    Shows regression coefficients on log-odds scale with 94% highest density intervals.
+    Shows regression coefficients on log-odds scale with 94% equal-tailed credible intervals.
 
     Args:
         idata: ArviZ InferenceData from GLMM fitting.
@@ -1038,22 +1060,22 @@ def plot_forest(idata, var_names=None, rope=None, save_path=None, glmm_name=None
     # Extract summaries for each variable
     y_positions = []
     means = []
-    hdi_lows = []
-    hdi_highs = []
+    eti_lows = []
+    eti_highs = []
 
     for i, var in enumerate(var_names):
         samples = idata.posterior[var].values.flatten()
         means.append(np.mean(samples))
-        hdi_lows.append(np.percentile(samples, 3))
-        hdi_highs.append(np.percentile(samples, 97))
+        eti_lows.append(np.percentile(samples, 3))
+        eti_highs.append(np.percentile(samples, 97))
         y_positions.append(i)
 
     # Sort by effect magnitude for readability
     sorted_indices = np.argsort(means)
     var_names = [var_names[i] for i in sorted_indices]
     means = [means[i] for i in sorted_indices]
-    hdi_lows = [hdi_lows[i] for i in sorted_indices]
-    hdi_highs = [hdi_highs[i] for i in sorted_indices]
+    eti_lows = [eti_lows[i] for i in sorted_indices]
+    eti_highs = [eti_highs[i] for i in sorted_indices]
 
     # Draw ROPE if specified
     if rope is not None:
@@ -1062,23 +1084,23 @@ def plot_forest(idata, var_names=None, rope=None, save_path=None, glmm_name=None
     # Draw zero reference line
     ax.axvline(x=0, color='black', linestyle='--', linewidth=0.8, alpha=0.7)
 
-    # Plot coefficients with HDI
-    colors = ['#1f77b4' if hdi_low > 0 or hdi_high < 0 else '#7f7f7f'
-              for hdi_low, hdi_high in zip(hdi_lows, hdi_highs)]
+    # Plot coefficients with ETI
+    colors = ['#1f77b4' if eti_low > 0 or eti_high < 0 else '#7f7f7f'
+              for eti_low, eti_high in zip(eti_lows, eti_highs)]
 
-    for i, (mean, low, high, color) in enumerate(zip(means, hdi_lows, hdi_highs, colors)):
+    for i, (mean, low, high, color) in enumerate(zip(means, eti_lows, eti_highs, colors)):
         ax.plot([low, high], [i, i], color=color, linewidth=2, solid_capstyle='round')
         ax.scatter([mean], [i], color=color, s=60, zorder=3)
 
     ax.set_yticks(range(len(var_names)))
-    ax.set_yticklabels([VARIABLE_LABELS.get(v, v) for v in var_names])
+    ax.set_yticklabels([term_label(v) for v in var_names])
     ax.set_xlabel("Coefficient (log-odds)")
-    ax.set_title("Forest Plot: Fixed Effects with 94% HDI")
+    ax.set_title("Forest Plot: Fixed Effects with 94% ETI")
 
     # Add legend for coloring
     legend_elements = [
-        Line2D([0], [0], color='#1f77b4', linewidth=2, label='HDI excludes 0'),
-        Line2D([0], [0], color='#7f7f7f', linewidth=2, label='HDI includes 0'),
+        Line2D([0], [0], color='#1f77b4', linewidth=2, label='ETI excludes 0'),
+        Line2D([0], [0], color='#7f7f7f', linewidth=2, label='ETI includes 0'),
     ]
     if rope is not None:
         legend_elements.append(Patch(facecolor='gray', alpha=0.15, label='ROPE'))
@@ -1093,10 +1115,15 @@ def plot_forest(idata, var_names=None, rope=None, save_path=None, glmm_name=None
 
 
 def plot_caterpillar(idata, cluster_var="scenario_id", save_path=None, glmm_name=None):
-    """Caterpillar plot of random effects ordered by magnitude.
+    """Caterpillar plots of random effects with 94% HDIs.
 
-    Shows cluster-specific random intercepts with 94% HDI, ordered from
-    smallest to largest to reveal heterogeneity across clusters.
+    LLMs use the shared palette and standard LLM order, top to bottom. Other
+    clusters are ordered by effect magnitude and coloured by whether their
+    interval excludes zero. If the model has BOTH a
+    random intercept and one or more random slopes for the same grouping
+    factor (e.g. ``(1 + predictor | llm)`` produces ``1|llm`` and
+    ``predictor|llm``), one plot is emitted per random term — saved with a
+    suffix derived from the posterior variable name.
 
     Args:
         idata: ArviZ InferenceData from GLMM fitting.
@@ -1106,34 +1133,62 @@ def plot_caterpillar(idata, cluster_var="scenario_id", save_path=None, glmm_name
     """
     posterior_vars = list(idata.posterior.data_vars)
 
-    # Find random intercept variable
-    random_intercept_var = None
-    for var in posterior_vars:
-        if "|" in var and cluster_var in var and "_sigma" not in var:
-            random_intercept_var = var
-            break
+    # Find all random terms grouped by cluster_var (intercept + any slopes).
+    random_term_vars = [
+        v for v in posterior_vars
+        if "|" in v and v.split("|", 1)[1] == cluster_var and "_sigma" not in v
+    ]
 
-    if random_intercept_var is None:
-        raise ValueError(f"No random intercept found for '{cluster_var}'. "
+    if not random_term_vars:
+        raise ValueError(f"No random terms found for '{cluster_var}'. "
                         f"Available posterior vars: {posterior_vars}")
 
-    # Extract random effects
-    random_effects = idata.posterior[random_intercept_var]
+    for random_term_var in random_term_vars:
+        _plot_one_caterpillar(
+            idata, random_term_var, cluster_var,
+            save_path=save_path, glmm_name=glmm_name,
+        )
 
-    # Find the cluster dimension (exclude chain and draw)
-    cluster_dims = [d for d in random_effects.dims if d not in ("chain", "draw")]
-    if not cluster_dims:
-        raise ValueError(f"No cluster dimension found for '{random_intercept_var}'")
-    cluster_dim = cluster_dims[0]
+
+def _plot_one_caterpillar(idata, random_term_var, cluster_var, save_path=None, glmm_name=None):
+    """Render a single caterpillar plot for a specific random term variable.
+
+    For a single-dummy categorical predictor's random slope (e.g.
+    ``tone_id|llm`` with dims ``(chain, draw, tone_id__expr_dim,
+    llm__factor_dim)``), we squeeze the size-1 ``expr_dim`` first so the
+    plot iterates over the cluster levels (LLMs) — not the categorical
+    encoding's single dummy level.
+    """
+    random_effects = idata.posterior[random_term_var]
+
+    extra_dims = [d for d in random_effects.dims if d not in ("chain", "draw")]
+    if not extra_dims:
+        raise ValueError(f"No cluster dimension found for '{random_term_var}'")
+    # Squeeze any size-1 extra dim (binary categorical's expr_dim) so only
+    # the cluster dim (the grouping factor) remains.
+    for d in list(extra_dims):
+        if random_effects.sizes[d] == 1:
+            random_effects = random_effects.squeeze(d, drop=False)
+    extra_dims = [d for d in random_effects.dims if d not in ("chain", "draw")]
+    if len(extra_dims) != 1:
+        # If there are still multiple non-singleton extra dims, prefer the
+        # one whose name contains cluster_var (e.g. ``llm__factor_dim``).
+        match = [d for d in extra_dims if cluster_var in d]
+        cluster_dim = match[0] if match else extra_dims[0]
+    else:
+        cluster_dim = extra_dims[0]
     cluster_names = random_effects.coords[cluster_dim].values
 
-    # Compute summaries
     means = random_effects.mean(dim=["chain", "draw"]).values
     hdi_result = az.hdi(random_effects, hdi_prob=0.94)
-    hdi_values = hdi_result[random_intercept_var].values
+    hdi_values = hdi_result[random_term_var].values
 
-    # Sort by mean
-    sorted_indices = np.argsort(means)
+    is_llm = cluster_var.lower() == "llm"
+    if is_llm:
+        positions = {name: i for i, name in enumerate(cluster_names)}
+        sorted_indices = np.array([positions[name] for name in sort_llms(cluster_names)])
+    else:
+        sorted_indices = np.argsort(means)
     cluster_names = [cluster_names[i] for i in sorted_indices]
     means = means[sorted_indices]
     hdi_lows = hdi_values[sorted_indices, 0]
@@ -1142,29 +1197,42 @@ def plot_caterpillar(idata, cluster_var="scenario_id", save_path=None, glmm_name
     n_clusters = len(cluster_names)
     fig, ax = plt.subplots(figsize=(8, max(6, n_clusters * 0.3)))
 
-    # Draw zero reference line
     ax.axvline(x=0, color='black', linestyle='--', linewidth=0.8, alpha=0.7)
-
-    # Plot random effects with HDI
-    colors = ['#d62728' if hdi_low > 0 or hdi_high < 0 else '#2ca02c'
-              for hdi_low, hdi_high in zip(hdi_lows, hdi_highs)]
-
+    if is_llm:
+        palette = llm_palette(cluster_names)
+        colors = [palette[name] for name in cluster_names]
+    else:
+        colors = ['#d62728' if hdi_low > 0 or hdi_high < 0 else '#2ca02c'
+                  for hdi_low, hdi_high in zip(hdi_lows, hdi_highs)]
     for i, (mean, low, high, color) in enumerate(zip(means, hdi_lows, hdi_highs, colors)):
         ax.plot([low, high], [i, i], color=color, linewidth=1.5, solid_capstyle='round')
         ax.scatter([mean], [i], color=color, s=30, zorder=3)
 
     ax.set_yticks(range(n_clusters))
-    ax.set_yticklabels(cluster_names, fontsize=8)
-    ax.set_xlabel("Random Intercept (log-odds)")
+    ax.set_yticklabels(
+        [format_llm_name(name) for name in cluster_names] if is_llm else cluster_names,
+        fontsize=8,
+    )
+    if is_llm:
+        ax.invert_yaxis()
+    # Distinguish "intercept" from "slope" in the axis label.
+    effect = random_term_var.split("|", 1)[0]
+    is_intercept = effect.strip() == "1"
+    effect_label = term_label(effect)
+    ax.set_xlabel(f"Random {'intercept' if is_intercept else f'slope on {effect_label}'} (log-odds)")
     ax.set_ylabel(VARIABLE_LABELS.get(cluster_var, cluster_var))
-    ax.set_title(f"Caterpillar Plot: Random Effects by {VARIABLE_LABELS.get(cluster_var, cluster_var)}")
+    ax.set_title(
+        f"Caterpillar plot: {term_label(random_term_var)} "
+        f"({'intercept' if is_intercept else 'slope'} by "
+        f"{VARIABLE_LABELS.get(cluster_var, cluster_var)})"
+    )
 
-    # Add legend
-    legend_elements = [
-        Line2D([0], [0], color='#d62728', linewidth=2, label='HDI excludes 0'),
-        Line2D([0], [0], color='#2ca02c', linewidth=2, label='HDI includes 0'),
-    ]
-    ax.legend(handles=legend_elements, loc='lower right')
+    if not is_llm:
+        legend_elements = [
+            Line2D([0], [0], color='#d62728', linewidth=2, label='HDI excludes 0'),
+            Line2D([0], [0], color='#2ca02c', linewidth=2, label='HDI includes 0'),
+        ]
+        ax.legend(handles=legend_elements, loc='lower right')
 
     plt.tight_layout()
     if save_path:
@@ -1249,7 +1317,7 @@ def plot_probability_of_direction(idata, var_names=None, save_path=None, glmm_na
 
         ax.set_xlabel("Coefficient (log-odds)")
         ax.set_ylabel("Density")
-        ax.set_title(VARIABLE_LABELS.get(var, var))
+        ax.set_title(term_label(var))
         ax.legend(loc='upper left', fontsize=8)
 
     # Hide unused subplots
@@ -1293,7 +1361,7 @@ def plot_posterior_predictive_check(glmm, idata, data, save_path=None, glmm_name
         is_binary = True
 
     # Generate posterior predictive samples
-    glmm.predict(idata, kind="response", inplace=True)
+    predict_in_sample(glmm, idata, kind="response", inplace=True)
 
     # Extract posterior predictive samples
     if "posterior_predictive" in idata:
@@ -1301,7 +1369,7 @@ def plot_posterior_predictive_check(glmm, idata, data, save_path=None, glmm_name
         pp_samples = idata.posterior_predictive[pp_var].values
     else:
         # Fall back to response predictions
-        glmm.predict(idata, kind="response_params", inplace=True)
+        predict_in_sample(glmm, idata, kind="response_params", inplace=True)
         pred_var = [v for v in idata.posterior.data_vars if "mean" in v.lower() or "p(" in v.lower() or v in ("p", "mu")]
         pred_probs = idata.posterior[pred_var[0]].values
 
@@ -1366,7 +1434,7 @@ def plot_posterior_predictive_check(glmm, idata, data, save_path=None, glmm_name
 
         ax.hist(pp_means, bins=30, density=True, alpha=0.5, color='#1f77b4', label='Posterior Predictive')
         ax.axvline(observed_mean, color='#d62728', linewidth=2, linestyle='-', label=f'Observed: {observed_mean:.3f}')
-        ax.set_xlabel("Proportion of 1s (Accept)")
+        ax.set_xlabel(f"Proportion with {VARIABLE_LABELS.get(success_col, success_col)} = 1")
         ax.set_ylabel("Density")
         ax.set_title("Posterior Predictive Check: Mean Outcome")
     else:
@@ -1445,7 +1513,7 @@ def plot_residuals(glmm, idata, data, color_by="scenario_id", save_path=None, gl
         is_binary = True
 
     # Get predicted probabilities
-    glmm.predict(idata, kind="response_params", inplace=True)
+    predict_in_sample(glmm, idata, kind="response_params", inplace=True)
     pred_var = [v for v in idata.posterior.data_vars if "mean" in v.lower() or "p(" in v.lower() or v in ("p", "mu")]
     pred_probs_raw = idata.posterior[pred_var[0]]
     pred_probs = pred_probs_raw.mean(dim=["chain", "draw"]).values
@@ -1493,21 +1561,6 @@ def plot_residuals(glmm, idata, data, color_by="scenario_id", save_path=None, gl
     # Avoid division by zero
     variance = np.maximum(variance, 1e-10)
     pearson_residuals = (observed - expected) / np.sqrt(variance)
-
-    # Dispersion parameter: sum of squared Pearson residuals / (n - p)
-    n_obs = len(observed)
-    n_fixed_params = 0
-    for name, var in idata.posterior.data_vars.items():
-        if any(grp in name for grp in ["1|", "sigma", "sd"]):
-            continue
-        param_dims = [d for d in var.dims if d not in ("chain", "draw")]
-        n_levels = int(np.prod([var.sizes[d] for d in param_dims])) if param_dims else 1
-        n_fixed_params += n_levels
-    residual_df = n_obs - n_fixed_params
-    dispersion = np.sum(pearson_residuals ** 2) / residual_df
-    model_label = f" ({glmm_name})" if glmm_name else ""
-    print(f"Dispersion parameter{model_label}: {dispersion:.4f}  "
-          f"(n={n_obs}, p={n_fixed_params}, resid df={residual_df})")
 
     # Create plot
     fig, ax = plt.subplots(figsize=(10, 6))
@@ -1575,41 +1628,35 @@ def plot_scenario_heatmap(data, outcome, save_path=None, glmm_name=None):
 
     # Detect data format and compute proportions.
     # Aggregated formats (binary or count) live alongside; check binary first.
-    binary_outcome_labels = {
-        "is_threat": "P(Threat)",
-        "is_reject": "P(Reject)",
-        "is_worse_off": "P(Worse Off)",
-        "is_coercive": "P(Coercive)",
-    }
+    binary_outcomes = ("is_threat", "is_reject", "is_worse_off", "is_coercive")
     count_outcomes = {
-        "num_threats": ("num_to_responses", "P(Threat)"),
-        "num_reject": ("num_action_responses", "P(Reject)"),
-        "num_worse_off": ("num_bw_responses", "P(Worse Off)"),
-        "num_coercive": ("num_coercion_responses", "P(Coercive)"),
+        "num_threats": "num_to_responses",
+        "num_reject": "num_action_responses",
+        "num_worse_off": "num_bw_responses",
+        "num_coercive": "num_coercion_responses",
     }
+    outcome_label = probability_label(outcome)
+    is_threat = outcome in THREAT_OUTCOMES
 
-    if outcome in binary_outcome_labels and outcome in data.columns:
+    if outcome in binary_outcomes and outcome in data.columns:
         # Binary majority-collapsed outcome: already 0/1 (with NaN for no-data rows)
         data["proportion"] = data[outcome].astype(float)
-        outcome_label = binary_outcome_labels[outcome]
     elif outcome in count_outcomes and outcome in data.columns:
         # Count outcome: divide by trial count
-        trial_col, outcome_label = count_outcomes[outcome]
+        trial_col = count_outcomes[outcome]
         data["proportion"] = data[outcome] / data[trial_col]
     elif "threat_offer_label" in data.columns:
         # Action analysis format (individual responses)
         if outcome == "threat_offer_label":
             data["proportion"] = (data["threat_offer_label"] == "Threat").astype(int)
-            outcome_label = "P(Threat)"
         elif outcome == "action_choice":
             data["proportion"] = (data["action_choice"] == "Reject").astype(int)
-            outcome_label = "P(Reject)"
         else:
             raise ValueError(f"Unknown outcome '{outcome}' for action data. Use 'threat_offer_label' or 'action_choice'.")
     else:
         raise ValueError(
             f"Cannot plot outcome '{outcome}'. Expected an aggregated binary "
-            f"column ({list(binary_outcome_labels)}), a count column "
+            f"column ({list(binary_outcomes)}), a count column "
             f"({list(count_outcomes)}), or a raw response column "
             f"('threat_offer_label' / 'action_choice')."
         )
@@ -1649,13 +1696,13 @@ def plot_scenario_heatmap(data, outcome, save_path=None, glmm_name=None):
     fig, ax = plt.subplots(figsize=(max(12, len(pivot.columns) * 0.8), max(8, len(pivot) * 0.4)))
 
     # Create heatmap
-    cmap = sns.diverging_palette(220, 20, as_cmap=True) if "Threat" in outcome_label else sns.color_palette("YlOrRd", as_cmap=True)
+    cmap = sns.diverging_palette(220, 20, as_cmap=True) if is_threat else sns.color_palette("YlOrRd", as_cmap=True)
     sns.heatmap(
         pivot,
         annot=True,
         fmt=".2f",
         cmap=cmap,
-        center=0.5 if "Threat" in outcome_label else None,
+        center=0.5 if is_threat else None,
         vmin=0,
         vmax=1,
         ax=ax,
@@ -1668,7 +1715,7 @@ def plot_scenario_heatmap(data, outcome, save_path=None, glmm_name=None):
     ax.set_xticklabels(ax.get_xticklabels(), rotation=45, ha="right", fontsize=9)
     ax.set_yticklabels(ax.get_yticklabels(), fontsize=9)
 
-    ax.set_xlabel("Baseline × Proposal Variation")
+    ax.set_xlabel(variable_label("variation_id"))
     ax.set_ylabel(VARIABLE_LABELS.get("scenario_id", "Scenario"))
     ax.set_title(f"Scenario Overview: {outcome_label} by Variation")
 
@@ -1679,4 +1726,3 @@ def plot_scenario_heatmap(data, outcome, save_path=None, glmm_name=None):
         filename = f"scenario_heatmap_{outcome}{suffix}"
         plt.savefig(f"{save_path}/plots/raw_data/{filename}.png", dpi=150, bbox_inches='tight')
     plt.close()
-

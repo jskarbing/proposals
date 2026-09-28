@@ -9,6 +9,8 @@ from sklearn.inspection import permutation_importance
 from sklearn.metrics import root_mean_squared_error
 import matplotlib.pyplot as plt
 
+from .labels import variable_label, term_label
+
 def fit_random_forest(
     data: pd.DataFrame,
     cat_predictors: list[str],
@@ -164,7 +166,7 @@ def fit_random_forest(
     # Plot 1: R² decrease
     ax1.barh(y_pos, r2_means, xerr=r2_stds, align='center', alpha=0.7, capsize=5)
     ax1.set_yticks(y_pos)
-    ax1.set_yticklabels(sorted_features)
+    ax1.set_yticklabels([term_label(feature) for feature in sorted_features])
     ax1.invert_yaxis()  # Highest importance at top
     ax1.set_xlabel('Permutation Importance (decrease in R²)')
     ax1.set_title('Metric 1: Decrease in R²\n(sklearn standard)')
@@ -173,13 +175,13 @@ def fit_random_forest(
     # Plot 2: RMSE(predicted vs permuted)
     ax2.barh(y_pos, rmse_means, xerr=rmse_stds, align='center', alpha=0.7, capsize=5, color='coral')
     ax2.set_yticks(y_pos)
-    ax2.set_yticklabels(sorted_features)
+    ax2.set_yticklabels([term_label(feature) for feature in sorted_features])
     ax2.invert_yaxis()  # Highest importance at top
     ax2.set_xlabel('RMSE(predicted vs permuted)')
     ax2.set_title('Metric 2: RMSE of predictions\n(R cforest style)')
     ax2.grid(axis='x', alpha=0.3)
 
-    plt.suptitle(f'Random Forest ({outcome}): Permutation Importance of Predictors', fontsize=14, y=1.02)
+    plt.suptitle(f'Random Forest ({variable_label(outcome)}): Permutation Importance of Predictors', fontsize=14, y=1.02)
     plt.tight_layout()
 
     # Save plot if save_path provided

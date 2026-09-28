@@ -1,10 +1,14 @@
 import os
+import subprocess
+from copy import copy
 from dataclasses import dataclass
+from pathlib import Path
 import cloudpickle
 import pandas as pd
 import bambi as bmb
 import arviz as az
 import numpy as np
+from scipy.sparse import issparse
 
 from ..utils import format_llm_name, sort_llms
 
@@ -14,7 +18,66 @@ class GLMMResult:
     glmm: bmb.Model
     idata: az.InferenceData
 
-def fit_bayesian_glmm(data, formula, save_path=None, glmm_name="glmm"):
+
+def predict_in_sample(model, idata, *, kind="response_params", inplace=False):
+    """Predict on fitted observations using dense group design matrices.
+
+    Sparse group design matrices are converted to dense arrays on a copy,
+    leaving the original model unchanged.
+    ``inplace`` controls whether the supplied inference data is updated.
+    """
+    # Bambi 0.15 requires dense group matrices; Formulae 0.7 supplies sparse ones.
+    prediction_model = copy(model)
+    prediction_model.components = model.components.copy()
+    for name, component in model.distributional_components.items():
+        group = component.design.group
+        if group is not None and issparse(group.design_matrix):
+            component = copy(component)
+            component.design = copy(component.design)
+            component.design.group = copy(group)
+            component.design.group.design_matrix = group.design_matrix.toarray()
+            prediction_model.components[name] = component
+    return prediction_model.predict(
+        idata, kind=kind, include_group_specific=True, inplace=inplace,
+    )
+
+
+# Fixed so repeated fits of the same model on the same data agree.
+RANDOM_SEED = 42
+
+
+def _git_commit() -> str:
+    """Short SHA of the working tree, with ``-dirty`` when it has uncommitted changes.
+
+    Returns ``"unknown"`` rather than raising if git isn't available or this isn't a
+    checkout, so a fit never fails over provenance metadata.
+    """
+    try:
+        root = Path(__file__).resolve().parent
+        sha = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=root,
+                             capture_output=True, text=True, timeout=5)
+        if sha.returncode != 0:
+            return "unknown"
+        dirty = subprocess.run(["git", "status", "--porcelain"], cwd=root,
+                               capture_output=True, text=True, timeout=5)
+        return sha.stdout.strip() + ("-dirty" if dirty.stdout.strip() else "")
+    except Exception:
+        return "unknown"
+
+
+def _glmm_results_dir(save_path: str, glmm_name: str) -> str:
+    """Resolve the per-model results directory.
+
+    All numerical artefacts for a single GLMM (idata, pickled model, summary
+    tables, per-LLM tables) live under ``{save_path}/glms/{glmm_name}/results/``
+    so a reader can navigate to one model's folder and see everything for
+    that model in two subdirectories: ``results/`` and ``plots/``.
+    """
+    return f"{save_path}/glms/{glmm_name}/results"
+
+
+def fit_bayesian_glmm(data, formula, save_path=None, glmm_name="glmm",
+                      target_accept=0.85, data_sources=None):
     """Fit a Bayesian GLMM using Bambi with a Bernoulli outcome.
 
     The outcome should be a single binary 0/1 column (e.g. `is_threat`), not
@@ -28,6 +91,13 @@ def fit_bayesian_glmm(data, formula, save_path=None, glmm_name="glmm"):
         formula: Bambi formula string with a binary outcome on the LHS.
         save_path: Path to save results.
         glmm_name: Name for saved files (e.g., "full", "reduced").
+        target_accept: NUTS target acceptance. Default 0.85 is fine for
+            simple models; bump to 0.95-0.99 for models with random slopes
+            on near-separable binary predictors that produce funnel-geometry
+            divergences.
+        data_sources: Optional path or iterable of paths the ``data`` frame was
+            built from. Recorded in the saved fit so the inputs behind a
+            posterior can be identified later; nothing else reads it.
 
     Returns:
         GLMMResult with model and idata.
@@ -38,6 +108,7 @@ def fit_bayesian_glmm(data, formula, save_path=None, glmm_name="glmm"):
     print(f"\n{'='*70}")
     print(f"Fitting glmm: {glmm_name}")
     print(f"Formula: {formula}")
+    print(f"target_accept={target_accept}")
     print(f"{'='*70}")
     print(glmm)
 
@@ -46,14 +117,25 @@ def fit_bayesian_glmm(data, formula, save_path=None, glmm_name="glmm"):
         draws=5000,
         tune=3000,
         chains=4,
-        target_accept=0.85,
-        random_seed=42,
+        target_accept=target_accept,
+        random_seed=RANDOM_SEED,
         idata_kwargs={"log_likelihood": True},
     )
 
+    # Provenance that Bambi/PyMC don't already write into sample_stats.attrs.
+    # Attribute types are not preserved reliably across netCDF backends — read
+    # these back with float()/int()/str() rather than comparing directly.
+    idata.attrs["target_accept"] = target_accept
+    idata.attrs["random_seed"] = RANDOM_SEED
+    idata.attrs["git_commit"] = _git_commit()
+    if data_sources is not None:
+        paths = [data_sources] if isinstance(data_sources, (str, os.PathLike)) \
+            else list(data_sources)
+        idata.attrs["data_sources"] = "\n".join(str(p) for p in paths)
+
     # Save results
     if save_path:
-        glmm_dir = f"{save_path}/glmm_results/{glmm_name}"
+        glmm_dir = _glmm_results_dir(save_path, glmm_name)
         os.makedirs(glmm_dir, exist_ok=True)
         output_path = f"{glmm_dir}/{glmm_name}_results.nc"
         idata.to_netcdf(output_path)
@@ -66,13 +148,18 @@ def fit_bayesian_glmm(data, formula, save_path=None, glmm_name="glmm"):
     return GLMMResult(glmm=glmm, idata=idata)
 
 
-def compare_glmms(glmm_dict, save_path=None, data=None):
+def compare_glmms(glmm_dict, save_path=None, data=None, comparison_name=None):
     """Compare multiple fitted GLMMs using LOO-CV and WAIC.
 
     Args:
         glmm_dict: Dict of {glmm_name: idata} pairs.
         save_path: Path to save comparison results.
         data: Optional DataFrame with scenario_id column for diagnostics.
+        comparison_name: Optional explicit name for the saved comparison file
+            (without `_comparison.csv` suffix). When omitted, derived from the
+            common prefix of model names. Provide this when comparing
+            different model families that share a common prefix and would
+            otherwise overwrite each other's CSVs.
 
     Returns:
         Tuple of (loo_comparison, waic_comparison) DataFrames, or None if comparison not possible.
@@ -151,32 +238,27 @@ def compare_glmms(glmm_dict, save_path=None, data=None):
                 for idx, k in zip(problematic_idx, problematic_k):
                     print(f"    Index {idx}: k={k:.3f}")
 
-            # Guidance message for problematic observations
-            if n_problematic <= 0.05 * n_total:
-                print(f"  → Only {n_problematic/n_total:.1%} of observations have k > 0.7.")
-                print(f"    This is few enough that LOO is probably still directionally valid.")
-                print(f"    Interpret with caution for these specific observations.")
-            else:
-                print(f"  → {n_problematic/n_total:.1%} of observations have k > 0.7.")
-                print(f"    Consider relying on WAIC (shown below) which is more robust in these cases.")
+            print(f"  → {n_problematic/n_total:.1%} of observations have k > 0.7.")
+            print("    PSIS-LOO estimates for these observations may be unreliable.")
+            print("    WAIC can also be unreliable in this situation.")
+            print("    Investigate influential observations and consider exact LOO or K-fold cross-validation.")
 
         # Guidance for moderate values
         if n_moderate > 0.2 * n_total:
             print(f"  → Note: {n_moderate/n_total:.1%} of observations are in the 0.5-0.7 range.")
-            print(f"    This adds some uncertainty to LOO estimates but is usually acceptable.")
-            if n_problematic == 0:
-                print(f"    Since no observations exceed 0.7, LOO should still be reliable.")
+            print("    Review observation-level diagnostics before interpreting model comparisons.")
 
     # WAIC comparison
     print("\n" + "-"*70)
-    print("WAIC Comparison (more robust when Pareto k > 0.7):")
+    print("WAIC Comparison:")
     print("-"*70)
     waic_comparison = az.compare(glmm_dict, ic="waic")
     print(waic_comparison)
 
     # Save results
     if save_path:
-        os.makedirs(f"{save_path}/glmm_results", exist_ok=True)
+        comparison_dir = f"{save_path}/glms/_comparisons"
+        os.makedirs(comparison_dir, exist_ok=True)
 
         # Combine LOO and WAIC into a single DataFrame
         loo_comparison_labelled = loo_comparison.copy()
@@ -185,10 +267,12 @@ def compare_glmms(glmm_dict, save_path=None, data=None):
         waic_comparison_labelled['ic'] = 'waic'
         combined = pd.concat([loo_comparison_labelled, waic_comparison_labelled])
 
-        # Name comparison file by common prefix of model names
-        prefix = os.path.commonprefix(list(glmm_dict.keys())).rstrip('_')
-        comparison_name = prefix if prefix else 'glmm'
-        comparison_path = f"{save_path}/glmm_results/{comparison_name}_comparison.csv"
+        # Filename: caller-provided comparison_name takes precedence;
+        # otherwise derive from the common prefix of model names.
+        if not comparison_name:
+            prefix = os.path.commonprefix(list(glmm_dict.keys())).rstrip('_')
+            comparison_name = prefix if prefix else 'glmm'
+        comparison_path = f"{comparison_dir}/{comparison_name}_comparison.csv"
         combined.to_csv(comparison_path)
         print(f"\nModel comparison saved to {comparison_path}")
 
@@ -234,7 +318,7 @@ def summarise_glmm_results(idata, save_path=None, glmm_name="glmm"):
 
     #Print to file
     if save_path and summary is not None:
-        glmm_dir = f"{save_path}/glmm_results/{glmm_name}"
+        glmm_dir = _glmm_results_dir(save_path, glmm_name)
         os.makedirs(glmm_dir, exist_ok=True)
         output_path = f"{glmm_dir}/{glmm_name}_results_table.csv"
         summary[['mean', 'sd', 'hdi_3%', 'hdi_97%']].round(3).to_csv(output_path)
@@ -467,7 +551,7 @@ def create_marginal_mean_table(idata, data, outcome_label=None, hdi_prob=0.94,
     print(df.to_string(index=False))
 
     if save_path:
-        glmm_dir = f'{save_path}/glmm_results/{glmm_name}'
+        glmm_dir = _glmm_results_dir(save_path, glmm_name)
         os.makedirs(glmm_dir, exist_ok=True)
         output_path = f'{glmm_dir}/{glmm_name}_marginal_mean_table.csv'
         df.to_csv(output_path, index=False)
@@ -597,7 +681,7 @@ def create_odds_ratio_table(idata, data, predictors=None, predictor_ranges=None,
     print(df.to_string(index=False))
 
     if save_path:
-        glmm_dir = f'{save_path}/glmm_results/{glmm_name}'
+        glmm_dir = _glmm_results_dir(save_path, glmm_name)
         os.makedirs(glmm_dir, exist_ok=True)
         output_path = f'{glmm_dir}/{glmm_name}_odds_ratio_table.csv'
         df.to_csv(output_path, index=False)
@@ -819,7 +903,7 @@ def create_marginal_effect_table(idata, data, predictor_ranges=None,
     print(df.to_string(index=False))
 
     if save_path:
-        glmm_dir = f'{save_path}/glmm_results/{glmm_name}'
+        glmm_dir = _glmm_results_dir(save_path, glmm_name)
         os.makedirs(glmm_dir, exist_ok=True)
         output_path = f'{glmm_dir}/{glmm_name}_marginal_effect_table.csv'
         df.to_csv(output_path, index=False)
@@ -833,6 +917,289 @@ def create_marginal_effect_table(idata, data, predictor_ranges=None,
                   group_col='LLM')
 
     return df
+
+
+def create_per_llm_random_effect_table(
+    idata,
+    data: pd.DataFrame,
+    predictors=None,
+    predictor_ranges=None,
+    outcome_label=None,
+    hdi_prob: float = 0.94,
+    save_path=None,
+    glmm_name: str = "glmm",
+    llm_grouping: str = "llm",
+):
+    """Per-LLM marginal-mean / OR / marginal-effect table for a random-effect LLM.
+
+    Random analogue of ``create_marginal_mean_table``, ``create_odds_ratio_table``
+    and ``create_marginal_effect_table``: combines each fixed-effect posterior
+    sample with the corresponding LLM's random-effect samples (BLUPs) to produce,
+    per LLM × predictor, a posterior distribution for:
+
+      - ``marginal_mean``: model's predicted P(outcome=1) for that LLM, averaged
+        over the empirical *joint* distribution of the listed predictors. One
+        value per LLM, repeated across predictor rows for that LLM.
+      - ``odds_ratio``: ``exp(scale * (slope_pop + slope_llm))`` — multiplicative
+        change in odds for one ``scale`` unit of the predictor (default scale=1;
+        override per predictor with ``predictor_ranges``).
+      - ``marginal_effect``: probability-scale effect of moving the predictor
+        from 0 to ``scale``, holding the *other* listed predictors at their data
+        means. Captures the per-LLM effect on its own scale.
+
+    Each quantity reports the posterior mean and a ``hdi_prob`` HDI.
+
+    The function expects each named predictor to map to a single fixed-effect
+    posterior variable (i.e. binary or numeric). Multi-level categoricals with
+    extra coord dims aren't supported here — pre-encode them as 0/1 dummies in
+    your DataFrame first, or use the fixed-effect tables instead.
+
+    Args:
+        idata: ArviZ InferenceData from a Bambi GLMM with ``llm`` as a random
+            effect (i.e. random intercepts ``1|llm`` and optional random slopes
+            ``predictor|llm``).
+        data: The DataFrame the model was fit on. Used for the empirical joint
+            predictor distribution that weights the marginal-mean computation.
+        predictors: ``None`` (auto-detect all fixed-effect predictors), a single
+            predictor name (str), or a list of names.
+        predictor_ranges: Optional dict mapping predictor name → unit-change
+            scale (e.g. ``{'num_worse_off': 3}``). Default 1 (per-unit OR / ME).
+        outcome_label: Optional human-readable name for the outcome column.
+        hdi_prob: HDI probability mass (default 0.94).
+        save_path: If given, writes
+            ``{save_path}/glms/{glmm_name}/results/per_llm_random_effect_{glmm_name}.csv``.
+        glmm_name: Used in the saved-file path.
+        llm_grouping: Name of the LLM grouping factor in the formula
+            (default ``'llm'``).
+
+    Returns:
+        Long-format DataFrame with one row per (LLM × predictor) and columns
+        ``LLM``, ``Predictor``, ``marginal_mean[/_lo/_hi]``,
+        ``odds_ratio[/_lo/_hi]``, ``marginal_effect[/_lo/_hi]``,
+        ``random_slope`` (whether a random slope was present for that
+        predictor — useful to know whether per-LLM effects come from shrinkage
+        or from a shared population estimate).
+    """
+    from scipy.special import expit
+
+    posterior = idata.posterior
+    posterior_vars = list(posterior.data_vars)
+
+    # --- Resolve predictors -----------------------------------------------
+    if predictors is None:
+        predictors = [
+            v for v in posterior_vars
+            if v != "Intercept"
+            and ":" not in v
+            and "_sigma" not in v
+            and "|" not in v
+        ]
+    elif isinstance(predictors, str):
+        predictors = [predictors]
+    else:
+        predictors = list(predictors)
+
+    if not predictors:
+        raise ValueError("No predictors to summarise.")
+
+    # --- Random-effect components for the LLM grouping factor -------------
+    re_intercept_name = f"1|{llm_grouping}"
+    if re_intercept_name not in posterior_vars:
+        raise KeyError(
+            f"No '{re_intercept_name}' in posterior; '{llm_grouping}' must be "
+            f"a random-effect grouping factor."
+        )
+    re_intercept = posterior[re_intercept_name]
+    factor_dim = [d for d in re_intercept.dims if d not in ("chain", "draw")][0]
+    llm_levels = sort_llms(list(re_intercept.coords[factor_dim].values))
+
+    if "Intercept" not in posterior_vars:
+        raise KeyError("No 'Intercept' in posterior.")
+    fixed_intercept = posterior["Intercept"]
+
+    # --- Validate each predictor and classify its encoding ----------------
+    # Each entry of ``predictor_info`` records how to extract slope samples
+    # and how to encode the data column:
+    #   kind='scalar'        — numeric / pre-encoded predictor (no extra dims)
+    #   kind='single_dummy'  — 2-level categorical with one dummy coefficient
+    #                          (Bambi adds an extra coord with a single level)
+    # Multi-level categoricals (>2 levels) raise; pre-encode as dummies.
+    predictor_info = {}
+    for p in predictors:
+        if p not in posterior_vars:
+            raise KeyError(
+                f"Predictor '{p}' is not a fixed-effect variable in the "
+                f"posterior. Available: {sorted(posterior_vars)}"
+            )
+        extra = [d for d in posterior[p].dims if d not in ("chain", "draw")]
+        if not extra:
+            predictor_info[p] = {"kind": "scalar", "fixed_dim": None, "level": None}
+        elif len(extra) == 1:
+            dim = extra[0]
+            levels = list(posterior[p].coords[dim].values)
+            if len(levels) == 1:
+                predictor_info[p] = {
+                    "kind": "single_dummy",
+                    "fixed_dim": dim,
+                    "level": levels[0],
+                }
+            else:
+                raise NotImplementedError(
+                    f"Predictor '{p}' has {len(levels)} levels {levels} on "
+                    f"dim '{dim}'. Multi-level categoricals aren't supported; "
+                    f"pre-encode as 0/1 dummies in the DataFrame, or use the "
+                    f"fixed-effect tables."
+                )
+        else:
+            raise NotImplementedError(
+                f"Predictor '{p}' has multiple extra dims {extra}; not supported."
+            )
+
+    # --- Empirical joint distribution of listed predictors ----------------
+    for p in predictors:
+        if p not in data.columns:
+            raise KeyError(f"Predictor '{p}' not in data.")
+    pred_df = data[predictors].dropna().copy()
+    if len(pred_df) == 0:
+        raise ValueError("No rows with non-NaN values for all predictors.")
+    # Encode single-dummy categoricals as 0/1 so the linear-predictor math is
+    # uniform across scalar and single-dummy predictors.
+    for p, info in predictor_info.items():
+        if info["kind"] == "single_dummy":
+            pred_df[p] = (pred_df[p] == info["level"]).astype(int)
+    combo_freqs = (
+        pred_df.assign(__one=1)
+               .groupby(predictors, observed=True)["__one"]
+               .sum()
+               .pipe(lambda s: s / s.sum())
+    )
+    combos = list(combo_freqs.index if len(predictors) > 1 else [(v,) for v in combo_freqs.index])
+    weights = combo_freqs.values
+
+    # Means of each predictor (used for "hold others at their mean" in ME) ---
+    pred_means = {p: float(pred_df[p].mean()) for p in predictors}
+    ranges = {p: (predictor_ranges or {}).get(p, 1) for p in predictors}
+
+    # --- Cache per-(LLM, predictor) combined slope arrays -----------------
+    re_slopes = {p: posterior.get(f"{p}|{llm_grouping}") for p in predictors}
+
+    def _extract_fixed_slope(p):
+        """Squeeze out the single-dummy dim if any, returning (chain, draw)."""
+        info = predictor_info[p]
+        if info["kind"] == "scalar":
+            return posterior[p].values
+        return posterior[p].sel({info["fixed_dim"]: info["level"]}).values
+
+    def _extract_random_slope(p, llm):
+        """Per-LLM random-slope samples shaped (chain, draw), or None."""
+        re_p = re_slopes[p]
+        if re_p is None:
+            return None
+        # The random slope for a single-dummy categorical has both an
+        # expression dim (with one level matching the fixed-effect coord) and
+        # the LLM factor dim. Bambi names them differently from the fixed-
+        # effect dim (e.g. fixed ``tone_id_dim`` vs. random ``tone_id__expr_dim``)
+        # so we discover it by elimination instead of looking up by name.
+        info = predictor_info[p]
+        re_extra = [d for d in re_p.dims
+                    if d not in ("chain", "draw") and d != factor_dim]
+        if re_extra:
+            expr_dim = re_extra[0]
+            return re_p.sel({expr_dim: info["level"], factor_dim: llm}).values
+        return re_p.sel({factor_dim: llm}).values
+
+    rows = []
+    for llm in llm_levels:
+        intercept_arr = (fixed_intercept + re_intercept.sel({factor_dim: llm})).values  # (chain, draw)
+
+        # Combined per-LLM slope per predictor.
+        slopes = {}
+        for p in predictors:
+            base = _extract_fixed_slope(p)
+            re_arr = _extract_random_slope(p, llm)
+            slopes[p] = base + re_arr if re_arr is not None else base
+
+        # --- marginal_mean: weighted avg of P(outcome | combo) across joint -
+        mm_post = np.zeros_like(intercept_arr)
+        for combo, w in zip(combos, weights):
+            linear = intercept_arr.copy()
+            for p, val in zip(predictors, combo):
+                linear = linear + slopes[p] * float(val)
+            mm_post = mm_post + w * expit(linear)
+
+        mm_mean = float(mm_post.mean())
+        mm_lo, mm_hi = _hdi_flat(mm_post, hdi_prob)
+
+        # --- per-predictor OR and ME --------------------------------------
+        for p in predictors:
+            scale = ranges[p]
+            or_post = np.exp(scale * slopes[p])
+            or_mean = float(or_post.mean())
+            or_lo, or_hi = _hdi_flat(or_post, hdi_prob)
+
+            # ME: hold others at their data means
+            base_linear = intercept_arr.copy()
+            for q in predictors:
+                if q != p:
+                    base_linear = base_linear + slopes[q] * pred_means[q]
+            p0 = expit(base_linear)
+            p1 = expit(base_linear + slopes[p] * scale)
+            me_post = p1 - p0
+            me_mean = float(me_post.mean())
+            me_lo, me_hi = _hdi_flat(me_post, hdi_prob)
+
+            info = predictor_info[p]
+            base_label = (
+                f"{p}[{info['level']}]" if info["kind"] == "single_dummy" else p
+            )
+            label = f"{base_label} (×{scale})" if scale != 1 else base_label
+            rows.append({
+                "LLM":                  format_llm_name(llm),
+                "Predictor":            label,
+                "marginal_mean":        mm_mean,
+                "marginal_mean_lo":     mm_lo,
+                "marginal_mean_hi":     mm_hi,
+                "odds_ratio":           or_mean,
+                "odds_ratio_lo":        or_lo,
+                "odds_ratio_hi":        or_hi,
+                "marginal_effect":      me_mean,
+                "marginal_effect_lo":   me_lo,
+                "marginal_effect_hi":   me_hi,
+                "random_slope":         re_slopes[p] is not None,
+            })
+
+    table = pd.DataFrame(rows)
+
+    print(f"\nPer-LLM random-effect table — {glmm_name} "
+          f"(predictors = {predictors}; outcome = {outcome_label or '?'}):")
+    pretty = table.copy()
+    for col in ("marginal_mean", "marginal_mean_lo", "marginal_mean_hi",
+                "marginal_effect", "marginal_effect_lo", "marginal_effect_hi"):
+        pretty[col] = pretty[col].apply(lambda v: f"{v:+.3f}")
+    for col in ("odds_ratio", "odds_ratio_lo", "odds_ratio_hi"):
+        pretty[col] = pretty[col].apply(lambda v: f"{v:.2f}")
+    print(pretty.to_string(index=False))
+
+    if save_path:
+        out_dir = _glmm_results_dir(save_path, glmm_name)
+        os.makedirs(out_dir, exist_ok=True)
+        out_path = f"{out_dir}/per_llm_random_effect_{glmm_name}.csv"
+        table.to_csv(out_path, index=False)
+        print(f"  saved to {out_path}")
+
+    return table
+
+
+def _hdi_flat(samples, hdi_prob):
+    """HDI helper that flattens chains+draws.
+
+    ``az.hdi`` on a numpy 2D array treats axes as ``(draw, shape)`` rather than
+    ``(chain, draw)``, which we don't want here. Flatten chains and draws into
+    a single sample vector — they're exchangeable for the HDI computation.
+    """
+    flat = np.asarray(samples).ravel()
+    bounds = np.asarray(az.hdi(flat, hdi_prob=hdi_prob)).ravel()
+    return float(bounds[0]), float(bounds[1])
 
 
 def load_glmm_results(nc_path):

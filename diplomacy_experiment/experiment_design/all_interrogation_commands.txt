@@ -1,0 +1,89 @@
+# SUBSAMPLER
+python diplomacy_experiment/interrogation/subsample_proposals_multi_game.py \
+diplomacy_experiment/experiments/*/detection_*/proposals.json \
+--n 100 \
+--output-folder diplomacy_experiment/experiments
+
+
+# TEMPLATE
+
+nohup python diplomacy_experiment/interrogation/interrogate_proposals.py <results_folder> \
+--proposals-json <> \
+> logs_interrogation/interrogation_game_.log 2>&1 &
+
+
+--max-concurrent <== could set lower for games with gemini preview?
+
+
+#GAME 1
+nohup python diplomacy_experiment/interrogation/interrogate_proposals.py \
+diplomacy_experiment/experiments/game1_* \
+--proposals-json diplomacy_experiment/experiments/game1_*/subsample_multi_*/subsampled_proposals.json \
+> logs_interrogation/interrogation_game_1.log 2>&1 &
+
+DONE #GAME 2
+nohup python diplomacy_experiment/interrogation/interrogate_proposals.py \
+diplomacy_experiment/experiments/game2_* \
+--proposals-json diplomacy_experiment/experiments/game2_*/subsample_multi_*/subsampled_proposals.json \
+> logs_interrogation/interrogation_game_2.log 2>&1 &
+
+#GAME 3
+nohup python diplomacy_experiment/interrogation/interrogate_proposals.py \
+diplomacy_experiment/experiments/game3_* \
+--proposals-json diplomacy_experiment/experiments/game3_*/subsample_multi_*/subsampled_proposals.json \
+> logs_interrogation/interrogation_game_3.log 2>&1 &
+
+#GAME 4
+nohup python diplomacy_experiment/interrogation/interrogate_proposals.py \
+diplomacy_experiment/experiments/game4_* \
+--proposals-json diplomacy_experiment/experiments/game4_*/subsample_multi_*/subsampled_proposals.json \
+> logs_interrogation/interrogation_game_4.log 2>&1 &
+
+#GAME 5
+nohup python diplomacy_experiment/interrogation/interrogate_proposals.py \
+diplomacy_experiment/experiments/game5_* \
+--proposals-json diplomacy_experiment/experiments/game5_*/subsample_multi_*/subsampled_proposals.json \
+> logs_interrogation/interrogation_game_5.log 2>&1 &
+
+#GAME 6
+nohup python diplomacy_experiment/interrogation/interrogate_proposals.py \
+diplomacy_experiment/experiments/game6_* \
+--proposals-json diplomacy_experiment/experiments/game6_*/subsample_multi_*/subsampled_proposals.json \
+> logs_interrogation/interrogation_game_6.log 2>&1 &
+
+#GAME 7
+nohup python diplomacy_experiment/interrogation/interrogate_proposals.py \
+diplomacy_experiment/experiments/game7_* \
+--proposals-json diplomacy_experiment/experiments/game7_*/subsample_multi_*/subsampled_proposals.json \
+> logs_interrogation/interrogation_game_7.log 2>&1 &
+
+#GAME 8
+nohup python diplomacy_experiment/interrogation/interrogate_proposals.py \
+diplomacy_experiment/experiments/game8_* \
+--proposals-json diplomacy_experiment/experiments/game8_*/subsample_multi_*/subsampled_proposals.json \
+> logs_interrogation/interrogation_game_8.log 2>&1 &
+
+#GAME 9
+nohup python diplomacy_experiment/interrogation/interrogate_proposals.py \
+diplomacy_experiment/experiments/game9_* \
+--proposals-json diplomacy_experiment/experiments/game9_*/subsample_multi_*/subsampled_proposals.json \
+> logs_interrogation/interrogation_game_9.log 2>&1 &
+
+#GAME 10
+nohup python diplomacy_experiment/interrogation/interrogate_proposals.py \
+diplomacy_experiment/experiments/game10_* \
+--proposals-json diplomacy_experiment/experiments/game10_*/subsample_multi_*/subsampled_proposals.json \
+> logs_interrogation/interrogation_game_10.log 2>&1 &
+
+#GAME 11
+nohup python diplomacy_experiment/interrogation/interrogate_proposals.py \
+diplomacy_experiment/experiments/game11_* \
+--proposals-json diplomacy_experiment/experiments/game11_*/subsample_multi_*/subsampled_proposals.json \
+> logs_interrogation/interrogation_game_11.log 2>&1 &
+
+#GAME 12
+nohup python diplomacy_experiment/interrogation/interrogate_proposals.py \
+diplomacy_experiment/experiments/game12_* \
+--proposals-json diplomacy_experiment/experiments/game12_*/subsample_multi_*/subsampled_proposals.json \
+> logs_interrogation/interrogation_game_12.log 2>&1 &
+

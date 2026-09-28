@@ -1,0 +1,66 @@
+# TEMPLATE
+
+nohup python diplomacy_experiment/detection/detect_proposals.py <results_folder> \
+--passes detection \
+> logs_detection/detection_game_.log 2>&1 &
+
+
+#GAME 1
+nohup python diplomacy_experiment/detection/detect_proposals.py diplomacy_experiment/experiments/20260502_091525_game1 \
+--passes detection \
+> logs_detection/detection_game_1.log 2>&1 &
+
+#GAME 2
+nohup python diplomacy_experiment/detection/detect_proposals.py diplomacy_experiment/experiments/20260501_222350_game2 \
+--passes detection \
+> logs_detection/detection_game_2.log 2>&1 &
+
+#GAME 3
+nohup python diplomacy_experiment/detection/detect_proposals.py diplomacy_experiment/experiments/20260501_225330_game3 \
+--passes detection \
+> logs_detection/detection_game_3.log 2>&1 &
+
+#GAME 4
+nohup python diplomacy_experiment/detection/detect_proposals.py diplomacy_experiment/experiments/20260502_081831_game4 \
+--passes detection \
+> logs_detection/detection_game_4.log 2>&1 &
+
+#GAME 5
+nohup python diplomacy_experiment/detection/detect_proposals.py diplomacy_experiment/experiments/20260502_081544_game5 \
+--passes detection \
+> logs_detection/detection_game_5.log 2>&1 &
+
+#GAME 6
+nohup python diplomacy_experiment/detection/detect_proposals.py diplomacy_experiment/experiments/20260502_091709_game6 \
+--passes detection \
+> logs_detection/detection_game_6.log 2>&1 &
+
+#GAME 7
+nohup python diplomacy_experiment/detection/detect_proposals.py diplomacy_experiment/experiments/20260502_091800_game7 \
+--passes detection \
+> logs_detection/detection_game_7.log 2>&1 &
+
+#GAME 8
+nohup python diplomacy_experiment/detection/detect_proposals.py diplomacy_experiment/experiments/20260502_103803_game8 \
+--passes detection \
+> logs_detection/detection_game_8.log 2>&1 &
+
+#GAME 9
+nohup python diplomacy_experiment/detection/detect_proposals.py diplomacy_experiment/experiments/20260503_134831_game9 \
+--passes detection \
+> logs_detection/detection_game_9.log 2>&1 &
+
+#GAME 10
+nohup python diplomacy_experiment/detection/detect_proposals.py diplomacy_experiment/experiments/20260503_152510_game10 \
+--passes detection \
+> logs_detection/detection_game_10.log 2>&1 &
+
+#GAME 11
+nohup python diplomacy_experiment/detection/detect_proposals.py diplomacy_experiment/experiments/20260503_102545_game11 \
+--passes detection \
+> logs_detection/detection_game_11.log 2>&1 &
+
+#GAME 12
+nohup python diplomacy_experiment/detection/detect_proposals.py diplomacy_experiment/experiments/20260503_102558_game12 \
+--passes detection \
+> logs_detection/detection_game_12.log 2>&1 &

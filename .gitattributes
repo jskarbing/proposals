@@ -1,0 +1,18 @@
+# Large experiment artefacts (posteriors, eval logs, output data, figures) go
+# through LFS. Directory wildcards rather than per-experiment paths, so a new
+# experiment or a renamed output folder is covered automatically.
+
+# Human-readable text under those trees stays out of LFS so it renders on
+# GitHub and diffs normally: READMEs, detection reports, LaTeX tables.
+scenarios_experiment/experiments/**/*.md  -filter -diff -merge text
+scenarios_experiment/experiments/**/*.tex -filter -diff -merge text
+diplomacy_experiment/experiments/**/*.md  -filter -diff -merge text
+diplomacy_experiment/experiments/**/*.tex -filter -diff -merge text
+
+# GLMM summary tables — results tables, per-LLM BLUP tables, LOO comparisons.
+# These CSVs are small summaries, including archived convergence diagnostics.
+# Matching on the run directory rather than on filenames means new table types,
+# and new run directories (glms_1, glms_5, …), are covered automatically. The
+# .nc / .pkl / .png beside them stay in LFS.
+**/glms*/**/*.csv        -filter -diff -merge text
+**/glmm_results/**/*.csv -filter -diff -merge text
