@@ -153,6 +153,7 @@ def main(tasks, llms, reasoning_args, experiment_path):
 
 
 if __name__ == "__main__":
+    # Replace this placeholder with the output directory for your experiment before running.
     experiment_path = "scenarios_experiment/experiments/new_experiment"
 
     dataset_name = 'minimal'
