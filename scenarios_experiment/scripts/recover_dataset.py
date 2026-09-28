@@ -181,12 +181,15 @@ def write_dataset(records, path):
 
     Args:
         records: Iterable of dataset records.
-        path: Destination .jsonl path.
+        path: Destination .jsonl path; must not already exist.
 
     Returns:
         None
+
+    Raises:
+        FileExistsError: The destination already exists.
     """
-    with open(path, "w") as f:
+    with open(path, "x") as f:
         for record in records:
             f.write(json.dumps(record, ensure_ascii=False) + "\n")
 
@@ -227,7 +230,7 @@ def compare_to_dataset(records, dataset_path):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("csv_path", help="a run's exported output CSV")
-    parser.add_argument("-o", "--out", help="write the recovered dataset here")
+    parser.add_argument("-o", "--out", help="write the recovered dataset to a new file")
     parser.add_argument("--compare", metavar="JSONL",
                         help="verification only: report differences against this dataset")
     parser.add_argument("--order", metavar="JSONL",
@@ -244,7 +247,10 @@ def main(argv=None):
     if args.compare:
         return 0 if compare_to_dataset(records, args.compare) else 1
     if args.out:
-        write_dataset(records, args.out)
+        try:
+            write_dataset(records, args.out)
+        except FileExistsError:
+            parser.error(f"output path already exists: {args.out}; choose a new path")
         print(f"{len(records)} records -> {args.out}")
         return 0
     for record in records:
