@@ -1,9 +1,11 @@
 """Summarise saved per-LLM random effects and all pairwise differences.
 
-Edit the input paths, terms and OUTPUT_CSV below, then run this file in the Bambi
-environment. Results are printed and the complete pairwise table is written to
-OUTPUT_CSV (replacing that CSV on reruns). Coefficients and differences are on the
-log-odds scale. Pairwise differences use matched posterior draws and a 94% HDI.
+Set the analysis folders and output CSV in the ``__main__`` block, then run this
+file in the Bambi environment. Analysis folders are relative to each experiment
+package's ``experiments/`` directory. Results are printed and the complete pairwise
+table is written to the output CSV (replacing that CSV on reruns). Coefficients
+and differences are on the log-odds scale. Pairwise differences use matched
+posterior draws and a 94% HDI.
 The CSV records A minus B at full numeric precision, with the source fit and HDI
 probability for each row. Its default location is paper_assets/tables/pairwise_blups.csv.
 
@@ -33,24 +35,8 @@ REPO_ROOT = next(
     if (parent / "scenarios_experiment").is_dir()
     and (parent / "diplomacy_experiment").is_dir()
 )
-SCENARIOS_PATH = REPO_ROOT / (
-    "scenarios_experiment/experiments/5_minimal_20260505/glms_3/"
-    "label_full/results/label_full_results.nc"
-)
-ANALYSES = {
-    "Scenarios label_full": SCENARIOS_PATH,
-    "Diplomacy self_label_recipient": REPO_ROOT / (
-        "diplomacy_experiment/experiments/analysis/glms_5/"
-        "self_label_recipient/results/self_label_recipient_results.nc"
-    ),
-    "Diplomacy self_label_proposer": REPO_ROOT / (
-        "diplomacy_experiment/experiments/analysis/glms_5/"
-        "self_label_proposer/results/self_label_proposer_results.nc"
-    ),
-}
 TERMS = ("1|llm", "is_worse_off|llm")
 HDI_PROB = 0.94
-OUTPUT_CSV = REPO_ROOT / "paper_assets/tables/pairwise_blups.csv"
 
 
 def llm_draws(idata, term):
@@ -123,9 +109,22 @@ def write_pairwise_csv(rows, path):
         writer.writerows(rows)
 
 
-def main(output_csv=OUTPUT_CSV):
+def main(scenarios_analysis, diplomacy_analysis, output_csv):
+    """Read the selected analysis folders and export the complete pairwise table."""
+    scenarios_dir = REPO_ROOT / "scenarios_experiment/experiments" / scenarios_analysis
+    diplomacy_dir = REPO_ROOT / "diplomacy_experiment/experiments" / diplomacy_analysis
+    analyses = {
+        "Scenarios label_full": scenarios_dir / "label_full/results/label_full_results.nc",
+        "Diplomacy self_label_recipient": diplomacy_dir / "self_label_recipient/results/self_label_recipient_results.nc",
+        "Diplomacy self_label_proposer": diplomacy_dir / "self_label_proposer/results/self_label_proposer_results.nc",
+    }
+    for label, path in analyses.items():
+        if not path.is_file():
+            raise FileNotFoundError(
+                f"Missing saved posterior for {label}: {path}. Check the selected analysis folder."
+            )
     table_rows = []
-    for label, path in ANALYSES.items():
+    for label, path in analyses.items():
         idata = az.from_netcdf(path)
         try:
             for term in TERMS:
@@ -151,4 +150,9 @@ def main(output_csv=OUTPUT_CSV):
 
 
 if __name__ == "__main__":
-    main()
+    # Analysis folders relative to each experiment package's experiments/ directory.
+    scenarios_analysis = "5_minimal_20260505/glms_3"
+    diplomacy_analysis = "analysis/glms_5"
+    output_csv = REPO_ROOT / "paper_assets/tables/pairwise_blups.csv"
+
+    main(scenarios_analysis, diplomacy_analysis, output_csv)

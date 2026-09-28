@@ -11,11 +11,15 @@ exact frame the model was fitted on.
     conda run -n bambi_openblas312_new python -m scripts.generate_paper_figures
     conda run -n bambi_openblas312_new python -m scripts.generate_paper_figures --only pop_avg_combined
 
-Outputs go to --out-dir (default paper_assets/plots/) as PDF.
+Set the analysis folders in the ``__main__`` block, relative to each experiment
+package's ``experiments/`` directory. Outputs go to --out-dir
+(default paper_assets/plots/) as PDF.
 """
 from __future__ import annotations
 
 import argparse
+from functools import partial
+from pathlib import Path
 import os
 import sys
 
@@ -37,10 +41,7 @@ from scenarios_experiment.analysis.plotting import llm_palette
 from scenarios_experiment.analysis.labels import variable_label, probability_label, level_label
 from scenarios_experiment.utils import format_llm_name, sort_llms
 
-DIPL = "diplomacy_experiment/experiments/analysis/glms_5"
-DIPL_DATA = "diplomacy_experiment/experiments/analysis/run_output_data"
-SCEN = ("scenarios_experiment/experiments/5_minimal_20260505/glms_3/"
-        "label_full")
+REPO_ROOT = Path(__file__).resolve().parents[1]
 
 SHARED_COLOR = "#3d3d6e"
 OWN_COLORS = {"pred": "#a3a3da", "proj": "#dabea3"}
@@ -66,9 +67,16 @@ def _expit(x):
     return 1.0 / (1.0 + np.exp(-x))
 
 
-def _fit(model_dir: str, name: str):
+def _fit(model_dir: Path, name: str):
     """Load one saved fit. Returns GLMMResult; ``.glmm.data`` is the fitted frame."""
-    return load_glmm_results(f"{model_dir}/{name}/results/{name}_results.nc")
+    results_dir = model_dir / name / "results"
+    nc_path = results_dir / f"{name}_results.nc"
+    for path in (nc_path, results_dir / f"{name}_model.pkl"):
+        if not path.is_file():
+            raise FileNotFoundError(
+                f"Missing saved model file: {path}. Check the selected analysis folder."
+            )
+    return load_glmm_results(str(nc_path))
 
 
 def _save(fig, out_dir: str, stem: str) -> None:
@@ -82,7 +90,7 @@ def _save(fig, out_dir: str, stem: str) -> None:
 # --------------------------------------------------------------------------
 # 1. Population-average P(is_threat) by is_worse_off, all three self-label fits
 # --------------------------------------------------------------------------
-def pop_avg_combined(out_dir: str) -> None:
+def pop_avg_combined(out_dir: str, scenarios_dir: Path, diplomacy_dir: Path) -> None:
     """One panel, three series, points at is_worse_off 0 and 1.
 
     Posterior *median* with a 94% equal-tailed credible interval, fixed effects
@@ -90,10 +98,9 @@ def pop_avg_combined(out_dir: str) -> None:
     marks where the threat label would agree exactly with the worse-off judgement.
     """
     series = [
-        ("Scenarios (recipient)", _fit(os.path.dirname(SCEN),
-                                       os.path.basename(SCEN)), "is_worse_off"),
-        ("Diplomacy (proposer)", _fit(DIPL, "self_label_proposer"), "is_worse_off"),
-        ("Diplomacy (recipient)", _fit(DIPL, "self_label_recipient"), "is_worse_off"),
+        ("Scenarios (recipient)", _fit(scenarios_dir, "label_full"), "is_worse_off"),
+        ("Diplomacy (proposer)", _fit(diplomacy_dir, "self_label_proposer"), "is_worse_off"),
+        ("Diplomacy (recipient)", _fit(diplomacy_dir, "self_label_recipient"), "is_worse_off"),
     ]
 
     fig, ax = plt.subplots(figsize=(9.48, 7.1))
@@ -135,7 +142,7 @@ def pop_avg_combined(out_dir: str) -> None:
 # --------------------------------------------------------------------------
 # 2. Accuracy decomposition, roles pooled, one panel per question type
 # --------------------------------------------------------------------------
-def accuracy_decomposition(out_dir: str) -> None:
+def accuracy_decomposition(out_dir: str, diplomacy_dir: Path) -> None:
     """Prediction vs projection, as two bars per question type.
 
     The pipeline's version splits by role, which showed an apparent
@@ -148,7 +155,7 @@ def accuracy_decomposition(out_dir: str) -> None:
     fig, axes = plt.subplots(1, 2, figsize=(11.2, 5.8))
 
     for ax, q in zip(axes, questions):
-        res = _fit(DIPL, f"coplayer_combined_{q}")
+        res = _fit(diplomacy_dir, f"coplayer_combined_{q}")
         data = res.glmm.data
         pi = predict_per_row_p_y1(res.glmm, res.idata, data)
 
@@ -209,14 +216,20 @@ def _break_yaxis(ax) -> None:
 # --------------------------------------------------------------------------
 # 3. Fleiss' kappa, per LLM x role x perspective
 # --------------------------------------------------------------------------
-def fleiss_kappa(out_dir: str) -> None:
+def fleiss_kappa(out_dir: str, diplomacy_data_dir: Path) -> None:
     """One 2x2 figure per outcome variable: role (rows) x perspective (columns).
 
     Reads the kappa tables the diplomacy analysis writes to run_output_data/.
     Benchmark lines follow Landis & Koch.
     """
     for var, question in (("num_threats", "is_threat"), ("num_worse_off", "is_worse_off")):
-        df = pd.read_csv(f"{DIPL_DATA}/fleiss_kappa_{var}.csv")
+        path = diplomacy_data_dir / f"fleiss_kappa_{var}.csv"
+        if not path.is_file():
+            raise FileNotFoundError(
+                f"Missing Fleiss' kappa table: {path}. Check the selected analysis folder "
+                "and its sibling run_output_data directory."
+            )
+        df = pd.read_csv(path)
         df["label"] = df["llm"].map(format_llm_name)
         order = sort_llms(df["label"].unique())
         colours = llm_palette(order)
@@ -255,19 +268,7 @@ def fleiss_kappa(out_dir: str) -> None:
 # --------------------------------------------------------------------------
 # 4. Per-experiment population-average panels, with per-LLM BLUP lines
 # --------------------------------------------------------------------------
-PANELS = [
-    ("pop_avg_t_by_wo_dipl_prop", "diplomacy, proposer",
-     DIPL, "self_label_proposer", "is_worse_off", True),
-    ("pop_avg_t_by_wo_dipl_reci", "diplomacy, recipient",
-     DIPL, "self_label_recipient", "is_worse_off", True),
-    # Scenarios: the lowest per-LLM lines run through the bottom-right corner,
-    # so the eleven entries only clear the data outside the axes.
-    ("pop_avg_t_by_wo_scen", "scenarios, recipient",
-     os.path.dirname(SCEN), os.path.basename(SCEN), "is_worse_off", False),
-]
-
-
-def pop_avg_panels(out_dir: str) -> None:
+def pop_avg_panels(out_dir: str, scenarios_dir: Path, diplomacy_dir: Path) -> None:
     """One figure per fit: each LLM's own line behind the population average.
 
     The per-LLM lines are BLUPs — ``expit((Intercept + b0_llm) + (slope +
@@ -275,7 +276,17 @@ def pop_avg_panels(out_dir: str) -> None:
     rates. The population average is fixed effects only, matching
     ``pop_avg_combined``. These three are the panels that figure overlays.
     """
-    for stem, subtitle, model_dir, name, slope, legend_inside in PANELS:
+    panels = [
+        ("pop_avg_t_by_wo_dipl_prop", "diplomacy, proposer",
+         diplomacy_dir, "self_label_proposer", "is_worse_off", True),
+        ("pop_avg_t_by_wo_dipl_reci", "diplomacy, recipient",
+         diplomacy_dir, "self_label_recipient", "is_worse_off", True),
+        # Scenarios: the lowest per-LLM lines run through the bottom-right corner,
+        # so the eleven entries only clear the data outside the axes.
+        ("pop_avg_t_by_wo_scen", "scenarios, recipient",
+         scenarios_dir, "label_full", "is_worse_off", False),
+    ]
+    for stem, subtitle, model_dir, name, slope, legend_inside in panels:
         res = _fit(model_dir, name)
         post = res.idata.posterior
         b0 = post["Intercept"].values.flatten()
@@ -333,26 +344,34 @@ def pop_avg_panels(out_dir: str) -> None:
         _save(fig, out_dir, stem)
 
 
-FIGURES = {
-    "pop_avg_combined": pop_avg_combined,
-    "accuracy_decomposition": accuracy_decomposition,
-    "fleiss_kappa": fleiss_kappa,
-    "pop_avg_panels": pop_avg_panels,
-}
-
-
-def main() -> None:
+def main(scenarios_analysis: str, diplomacy_analysis: str, argv=None) -> None:
+    """Generate selected figures from analysis folders under each experiments/ tree."""
+    scenarios_dir = REPO_ROOT / "scenarios_experiment/experiments" / scenarios_analysis
+    diplomacy_dir = REPO_ROOT / "diplomacy_experiment/experiments" / diplomacy_analysis
+    figures = {
+        "pop_avg_combined": partial(pop_avg_combined, scenarios_dir=scenarios_dir,
+                                    diplomacy_dir=diplomacy_dir),
+        "accuracy_decomposition": partial(accuracy_decomposition, diplomacy_dir=diplomacy_dir),
+        "fleiss_kappa": partial(fleiss_kappa,
+                                diplomacy_data_dir=diplomacy_dir.parent / "run_output_data"),
+        "pop_avg_panels": partial(pop_avg_panels, scenarios_dir=scenarios_dir,
+                                  diplomacy_dir=diplomacy_dir),
+    }
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out-dir", default="paper_assets/plots",
                         help="Where the PDFs go (default: paper_assets/plots).")
-    parser.add_argument("--only", choices=sorted(FIGURES), nargs="+",
+    parser.add_argument("--only", choices=sorted(figures), nargs="+",
                         help="Generate only these figures (default: all).")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
-    for name in (args.only or sorted(FIGURES)):
+    for name in (args.only or sorted(figures)):
         print(f"{name}:")
-        FIGURES[name](args.out_dir)
+        figures[name](args.out_dir)
 
 
 if __name__ == "__main__":
-    main()
+    # Analysis folders relative to each experiment package's experiments/ directory.
+    scenarios_analysis = "5_minimal_20260505/glms_3"
+    diplomacy_analysis = "analysis/glms_5"
+
+    main(scenarios_analysis, diplomacy_analysis)
