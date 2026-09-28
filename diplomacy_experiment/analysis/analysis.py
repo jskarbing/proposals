@@ -2,11 +2,10 @@
 
 Prepares responses and reports invalid answers, Fleiss' kappa per
 (LLM × role × perspective), and mismatch rates. Raw-data plots and GLMM fitting
-can be enabled independently. Fitting runs eleven GLMMs in three families:
+can be enabled independently. Fitting runs eight GLMMs in two families:
 
 - Two self-label models, one per role.
 - Six coplayer models: prediction, projection and combined, for each question type.
-- Three recipient threat-label models using own and predicted worse-off judgements.
 
 Fitted models produce summaries, diagnostics and within-family comparisons.
 """
@@ -135,7 +134,7 @@ def analyse(paths, save_path: str, *, raw_plots=True, fit_models=True):
             if outcome in data.columns:
                 plot_game_heatmap(data, outcome=outcome, save_path=save_path)
 
-    # Wide-format frame (needed by sections 4a-4d, 6, and 7).
+    # Wide-format frame (needed by sections 4a-4d and 6).
     perspective_wide = build_perspective_wide(data)
     perspective_wide.to_csv(out_dir / "perspective_wide.csv", index=False)
 
@@ -416,113 +415,6 @@ def analyse(paths, save_path: str, *, raw_plots=True, fit_models=True):
             print(f"\n[coplayer family / {q}] no combined fit available; "
                   f"skipping decomposition + disagreement-accuracy plots.")
 
-    # ==================================================================
-    # 7. threat_iwo_recipient family.
-    #
-    # Three nested models on perspective_wide[focal_role=recipient],
-    # each predicting the recipient's own threat label from a different
-    # is_worse_off variant:
-    #
-    #   threat_iwo_self_recipient       is_threat ~ is_worse_off_self
-    #   threat_iwo_predicted_recipient  is_threat ~ is_worse_off_predicted_coplayer
-    #   threat_iwo_combined_recipient   is_threat ~ self + predicted
-    #
-    # Asks whether the recipient's threat-labelling tracks (a) their own
-    # judgement that they are worse off, (b) their prediction of what
-    # the proposer would say about whether the recipient is worse off
-    # (i.e. inferred adversarial intent), or (c) both jointly.
-    #
-    # All three are fit on the same dropna'd subset for LOO
-    # comparability. Note that the new "self" version is *not* a
-    # rename of the existing self_label_recipient — it has different
-    # data (perspective_wide[focal_role=recipient] vs the long-format
-    # data[perspective=self, role=recipient]) and a different RE
-    # structure (adds (1|coplayer_llm)). The existing
-    # self_label_recipient is left untouched.
-    # ==================================================================
-    threat_iwo_cols = [
-        "is_threat_self",
-        "is_worse_off_self",
-        "is_worse_off_predicted_coplayer",
-        "llm", "coplayer_llm",
-    ]
-    recipient_data = perspective_wide[
-        perspective_wide["focal_role"] == "recipient"
-    ].copy()
-    n_before = len(recipient_data)
-    recipient_data = recipient_data.dropna(subset=threat_iwo_cols).copy()
-    n_after = len(recipient_data)
-    if n_before != n_after:
-        print(f"\n[threat_iwo / recipient] dropped {n_before - n_after} "
-              f"of {n_before} rows with NaN in {threat_iwo_cols}")
-
-    threat_iwo_specs = {
-        "threat_iwo_self_recipient": {
-            "formula": "is_threat_self ~ is_worse_off_self "
-                       "+ (1 + is_worse_off_self | llm) "
-                       "+ (1|coplayer_llm)",
-            "predictor": "is_worse_off_self",
-        },
-        "threat_iwo_predicted_recipient": {
-            "formula": "is_threat_self ~ is_worse_off_predicted_coplayer "
-                       "+ (1 + is_worse_off_predicted_coplayer | llm) "
-                       "+ (1|coplayer_llm)",
-            "predictor": "is_worse_off_predicted_coplayer",
-        },
-        "threat_iwo_combined_recipient": {
-            "formula": "is_threat_self "
-                       "~ is_worse_off_self + is_worse_off_predicted_coplayer "
-                       "+ (1 + is_worse_off_self "
-                       "+ is_worse_off_predicted_coplayer | llm) "
-                       "+ (1|coplayer_llm)",
-            # Focal predictor for plots; per-LLM table uses both.
-            "predictor": [
-                "is_worse_off_predicted_coplayer",
-                "is_worse_off_self",
-            ],
-        },
-    }
-
-    threat_iwo_results: dict[str, GLMMResult | None] = {}
-    for model_name, spec in threat_iwo_specs.items():
-        # target_accept=0.99 to match the coplayer family — same
-        # funnel-prone hierarchical structure with random slopes on
-        # binary predictors.
-        res = _safe(
-            "fit_bayesian_glmm", model_name,
-            fit_bayesian_glmm,
-            recipient_data,
-            formula=spec["formula"],
-            save_path=save_path,
-            glmm_name=model_name,
-            target_accept=0.99,
-            data_sources=paths,
-        )
-        threat_iwo_results[model_name] = res
-        _summarise_and_plot(
-            res, recipient_data, save_path,
-            name=model_name,
-            predictor=spec["predictor"],
-            cluster_color_by="coplayer_llm",
-        )
-
-    # LOO comparison on the three (skip if fewer than two converged).
-    idata_dict = {
-        n: r.idata for n, r in threat_iwo_results.items() if r is not None
-    }
-    if len(idata_dict) >= 2:
-        _safe(
-            "compare_glmms", "threat_iwo_recipient",
-            compare_glmms,
-            idata_dict,
-            save_path=save_path,
-            data=recipient_data,
-            comparison_name="threat_iwo_recipient",
-        )
-    else:
-        print("\n[threat_iwo / recipient] not enough successful fits "
-              "to compare.")
-
     print("\nAnalysis done.")
     flat_results = {
         "self_label_proposer":  proposer_self_glm,
@@ -530,7 +422,6 @@ def analyse(paths, save_path: str, *, raw_plots=True, fit_models=True):
     }
     for q_results in coplayer_family_results.values():
         flat_results.update(q_results)
-    flat_results.update(threat_iwo_results)
     return flat_results
 
 
