@@ -23,6 +23,7 @@ from the committed .nc files".
 
 ``--apply`` never deletes an original: it moves it under ``<out>/originals/`` before the
 stripped copy takes its path, and refuses to touch a file whose checks did not pass.
+Files without ``log_likelihood`` are skipped; existing original backups are never replaced.
 """
 from __future__ import annotations
 
@@ -225,7 +226,22 @@ def main() -> int:
         files = posterior_files(run_dir)
         stripped: list[tuple[Path, Path]] = []
         for src in files:
+            with h5py.File(src, "r") as f:
+                already_stripped = GROUP not in f
+            if already_stripped:
+                size = src.stat().st_size
+                total_now += size
+                total_after += size
+                print(f"  skipped {src}: already stripped (no {GROUP} group)")
+                continue
+
             rel = src.relative_to(run_dir.parent)
+            keep = args.out / "originals" / rel
+            if args.apply and (keep.exists() or keep.is_symlink()):
+                print(f"  FAIL {src}: original backup already exists at {keep}")
+                failures += 1
+                continue
+
             dst = args.out / "stripped" / rel
             checks = strip_one(src, dst)
             bad = [c for c in checks if not c[1]]
@@ -255,7 +271,7 @@ def main() -> int:
                 failures += 0 if ok else 1
                 print(f"  {'ok  ' if ok else 'FAIL'} loo round trip on {name}: {detail}")
 
-        if args.apply:
+        if args.apply and stripped:
             if failures:
                 print("  NOT applying — checks failed above")
             else:
