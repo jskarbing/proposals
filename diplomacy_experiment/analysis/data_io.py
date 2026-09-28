@@ -149,7 +149,8 @@ def _attach_role_scoped_outcomes(long_df: pd.DataFrame, source_df: pd.DataFrame)
     """Carry role-scoped outcome columns (compliance, follow-through, etc.) onto long_df.
 
     These columns are not per-perspective in the source, so we replicate them
-    across the two perspective rows for each (proposal, role).
+    across the two perspective rows for each (proposal, role). Duplicate source
+    keys must agree on all role-scoped outcomes, including missing values.
     """
     join_cols = ["game_id", "proposal_id", "role"]
     extra_cols = []
@@ -159,7 +160,16 @@ def _attach_role_scoped_outcomes(long_df: pd.DataFrame, source_df: pd.DataFrame)
     if not extra_cols:
         return long_df
 
-    extras = source_df[join_cols + extra_cols].drop_duplicates(subset=join_cols)
+    extras = source_df[join_cols + extra_cols]
+    conflicts = extras.groupby(join_cols, dropna=False, observed=True)[extra_cols].nunique(dropna=False).gt(1)
+    if conflicts.any().any():
+        details = []
+        for keys, columns in conflicts.loc[conflicts.any(axis=1)].iterrows():
+            group = ", ".join(f"{col}={val}" for col, val in zip(join_cols, keys))
+            details.append(f"{group}: {', '.join(columns.index[columns])}")
+        raise ValueError("Conflicting role-scoped outcomes for duplicate source rows:\n"
+                         + "\n".join(details))
+    extras = extras.drop_duplicates(subset=join_cols)
     return long_df.merge(extras, on=join_cols, how="left")
 
 
