@@ -34,6 +34,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from diplomacy_experiment.analysis.plotting import eti, predict_per_row_p_y1
 from scenarios_experiment.analysis.glmm import load_glmm_results
 from scenarios_experiment.analysis.plotting import llm_palette
+from scenarios_experiment.analysis.labels import variable_label, probability_label, level_label
 from scenarios_experiment.utils import format_llm_name, sort_llms
 
 DIPL = "diplomacy_experiment/experiments/analysis/glms_5"
@@ -84,9 +85,9 @@ def _save(fig, out_dir: str, stem: str) -> None:
 def pop_avg_combined(out_dir: str) -> None:
     """One panel, three series, points at is_worse_off 0 and 1.
 
-    Posterior *median* with a 94% HDI, fixed effects only — so the value is
-    ``expit(Intercept + slope * x)`` over draws. The diagonal marks where the
-    threat label would agree exactly with the worse-off judgement.
+    Posterior *median* with a 94% equal-tailed credible interval, fixed effects
+    only — so the value is ``expit(Intercept + slope * x)`` over draws. The diagonal
+    marks where the threat label would agree exactly with the worse-off judgement.
     """
     series = [
         ("Scenarios (recipient)", _fit(os.path.dirname(SCEN),
@@ -118,8 +119,8 @@ def pop_avg_combined(out_dir: str) -> None:
                     color=SERIES_COLORS[label], label=label, zorder=3)
 
     ax.set_xticks([0, 1])
-    ax.set_xlabel("is_worse_off", fontsize=22)
-    ax.set_ylabel("P(is_threat)", fontsize=22)
+    ax.set_xlabel(variable_label("is_worse_off"), fontsize=22)
+    ax.set_ylabel(probability_label("is_threat"), fontsize=22)
     ax.tick_params(axis="x", labelsize=20)
     ax.tick_params(axis="y", labelsize=18)
     ax.set_xlim(-0.12, 1.12)
@@ -179,7 +180,7 @@ def accuracy_decomposition(out_dir: str) -> None:
 
         marginal = float(data[f"{q}_actual_coplayer"].mean())
         # Title sits above the annotation; pad leaves room for it.
-        ax.set_title(q, fontsize=22, pad=30)
+        ax.set_title(variable_label(q), fontsize=22, pad=30)
         ax.text(0.5, 1.012, f"marginal P(actual=1) = {marginal:.2f} (below axis)",
                 transform=ax.transAxes, ha="center", va="bottom",
                 fontsize=13, style="italic", color="#666666")
@@ -214,7 +215,7 @@ def fleiss_kappa(out_dir: str) -> None:
     Reads the kappa tables the diplomacy analysis writes to run_output_data/.
     Benchmark lines follow Landis & Koch.
     """
-    for var in ("num_threats", "num_worse_off"):
+    for var, question in (("num_threats", "is_threat"), ("num_worse_off", "is_worse_off")):
         df = pd.read_csv(f"{DIPL_DATA}/fleiss_kappa_{var}.csv")
         df["label"] = df["llm"].map(format_llm_name)
         order = sort_llms(df["label"].unique())
@@ -235,7 +236,7 @@ def fleiss_kappa(out_dir: str) -> None:
                         ax.text(1.005, y + 0.2, name, transform=ax.get_yaxis_transform(),
                                 va="center", fontsize=9, color="#777777")
                 ax.axhline(0, color="lightgray", linestyle="--", linewidth=1, zorder=0)
-                ax.set_title(f"{role} / {persp}", fontsize=15)
+                ax.set_title(f"{level_label('role', role)} / {level_label('perspective', persp)}", fontsize=15)
                 ax.tick_params(axis="y", labelsize=12)
                 ax.set_xticks(range(len(order)))
                 ax.set_xticklabels(order, rotation=40, ha="right", fontsize=11)
@@ -245,7 +246,7 @@ def fleiss_kappa(out_dir: str) -> None:
                 for side in ("top", "right"):
                     ax.spines[side].set_visible(False)
 
-        fig.suptitle(f"Fleiss' κ per LLM × role × perspective — {var}",
+        fig.suptitle(f"Fleiss' κ per LLM × role × perspective — {variable_label(question)}",
                      fontsize=16)
         fig.tight_layout(rect=(0, 0, 1, 0.97))
         _save(fig, out_dir, f"fleiss_kappa_{var}")
@@ -307,11 +308,11 @@ def pop_avg_panels(out_dir: str) -> None:
         ax.plot([0, 1], med, "-", color="black", linewidth=3.5, zorder=3)
         ax.errorbar([0, 1], med, yerr=[med - np.array(lo), np.array(hi) - med],
                     fmt="o", markersize=11, capsize=5, linewidth=3, color="black",
-                    label="Population average (94% HDI)", zorder=4)
+                    label="Population average (94% ETI)", zorder=4)
 
-        ax.set_title(f"P(is_threat) by is_worse_off  ({subtitle})", fontsize=17)
-        ax.set_xlabel("is_worse_off", fontsize=17)
-        ax.set_ylabel("P(is_threat)", fontsize=16)
+        ax.set_title(f"{probability_label('is_threat')} by {variable_label('is_worse_off')}  ({subtitle})", fontsize=17)
+        ax.set_xlabel(variable_label("is_worse_off"), fontsize=17)
+        ax.set_ylabel(probability_label("is_threat"), fontsize=16)
         ax.set_xticks([0, 1])
         ax.tick_params(axis="x", labelsize=15)
         ax.tick_params(axis="y", labelsize=14)
@@ -320,7 +321,7 @@ def pop_avg_panels(out_dir: str) -> None:
         handles, labels = ax.get_legend_handles_labels()
         rank = {lab: i for i, lab in enumerate(
             ["Perfect association"] + order
-            + ["Population average (94% HDI)"])}
+            + ["Population average (94% ETI)"])}
         pairs = sorted(zip(labels, handles), key=lambda p: rank.get(p[0], 99))
         placement = (dict(loc="lower right", framealpha=0.95) if legend_inside
                      else dict(loc="center left", bbox_to_anchor=(1.02, 0.5),

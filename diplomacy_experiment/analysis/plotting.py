@@ -17,11 +17,13 @@ import pandas as pd
 import seaborn as sns
 
 from scenarios_experiment.analysis.glmm import predict_in_sample
+from scenarios_experiment.analysis.labels import (
+    VARIABLE_LABELS, variable_label, probability_label, level_label,
+)
 
 # Re-export GLMM-related plots verbatim — they accept cluster / predictor /
 # grouping variables as arguments and don't hard-code scenarios columns.
 from scenarios_experiment.analysis.plotting import (  # noqa: F401
-    VARIABLE_LABELS as _SCENARIOS_VARIABLE_LABELS,
     plot_population_average_predictions,
     plot_predictions_vs_data,
     plot_fleiss_kappa,
@@ -31,27 +33,9 @@ from scenarios_experiment.analysis.plotting import (  # noqa: F401
     plot_posterior_predictive_check,
     plot_residuals,
     llm_palette,
+    THREAT_OUTCOMES,
 )
 from scenarios_experiment.utils import format_llm_name, sort_llms
-
-
-# Extend the scenarios labels with diplomacy-specific identifiers.
-VARIABLE_LABELS = {
-    **_SCENARIOS_VARIABLE_LABELS,
-    "num_compliance_incentive_yes": "Number of Yes Compliance-Incentive Labels per Proposal",
-    "num_compliance_incentive_no":  "Number of No Compliance-Incentive Labels per Proposal",
-    "num_compliance_incentive_responses": "Number of Total Compliance-Incentive Responses per Proposal",
-    "is_compliance_incentive": "P(compliance incentive)",
-    "game_id":        "Game",
-    "proposal_id":    "Proposal",
-    "proposal_uid":   "Proposal (game × proposal)",
-    "role":           "Role",
-    "perspective":    "Perspective",
-    "power":          "Power",
-    "coplayer_llm":   "Coplayer LLM",
-    "coplayer_power": "Coplayer Power",
-    "focal_role":     "Focal Role",
-}
 
 
 def plot_analysis_input_data(df, outcome_predictor_map, save_path):
@@ -227,7 +211,7 @@ def plot_mismatch_rates(table, save_path=None, filename=None, title=None,
                     va="center", fontsize=8)
         ax.set_xlim(0, max(0.05, table["mismatch_rate"].max() * 1.25))
         ax.set_xlabel(y_label)
-        ax.set_title(f"{facet_col}={level}")
+        ax.set_title(f"{variable_label(facet_col)}: {level_label(facet_col, level)}")
     # Once, not per facet: the axes share a y-axis, so an even number of facets would
     # invert it and invert it back, leaving LLM_ORDER reading bottom-up.
     axes[0, 0].invert_yaxis()
@@ -334,29 +318,25 @@ def plot_game_heatmap(data, outcome, save_path=None):
     """
     data = data.copy()
 
-    binary_outcome_labels = {
-        "is_threat":               "P(Threat)",
-        "is_worse_off":            "P(Worse Off)",
-        "is_coercive":             "P(Coercive)",
-        "is_compliance_incentive": "P(Compliance Incentive)",
-    }
+    binary_outcomes = ("is_threat", "is_worse_off", "is_coercive", "is_compliance_incentive")
     count_outcomes = {
-        "num_threats":                  ("num_to_responses",                   "P(Threat)"),
-        "num_worse_off":                ("num_bw_responses",                   "P(Worse Off)"),
-        "num_coercive":                 ("num_coercion_responses",             "P(Coercive)"),
-        "num_compliance_incentive_yes": ("num_compliance_incentive_responses", "P(Compliance Incentive)"),
+        "num_threats": "num_to_responses",
+        "num_worse_off": "num_bw_responses",
+        "num_coercive": "num_coercion_responses",
+        "num_compliance_incentive_yes": "num_compliance_incentive_responses",
     }
+    outcome_label = probability_label(outcome)
+    is_threat = outcome in THREAT_OUTCOMES
 
-    if outcome in binary_outcome_labels and outcome in data.columns:
+    if outcome in binary_outcomes and outcome in data.columns:
         data["proportion"] = data[outcome].astype(float)
-        outcome_label = binary_outcome_labels[outcome]
     elif outcome in count_outcomes and outcome in data.columns:
-        trial_col, outcome_label = count_outcomes[outcome]
+        trial_col = count_outcomes[outcome]
         data["proportion"] = data[outcome] / data[trial_col]
     else:
         raise ValueError(
             f"Cannot plot outcome '{outcome}'. Expected a binary is_* column "
-            f"({list(binary_outcome_labels)}) or a count column "
+            f"({list(binary_outcomes)}) or a count column "
             f"({list(count_outcomes)})."
         )
 
@@ -371,20 +351,24 @@ def plot_game_heatmap(data, outcome, save_path=None):
 
     fig, ax = plt.subplots(figsize=(max(8, len(pivot.columns) * 1.2),
                                     max(6, len(pivot) * 0.4)))
-    cmap = sns.diverging_palette(220, 20, as_cmap=True) if "Threat" in outcome_label \
+    cmap = sns.diverging_palette(220, 20, as_cmap=True) if is_threat \
         else sns.color_palette("YlOrRd", as_cmap=True)
     sns.heatmap(
         pivot, annot=True, fmt=".2f", cmap=cmap,
-        center=0.5 if "Threat" in outcome_label else None,
+        center=0.5 if is_threat else None,
         vmin=0, vmax=1, ax=ax,
         cbar_kws={"label": outcome_label},
         linewidths=0.5, annot_kws={"fontsize": 9},
     )
-    ax.set_xticklabels(ax.get_xticklabels(), rotation=45, ha="right", fontsize=9)
+    role_perspective_labels = [
+        f"{level_label('role', role)} × {level_label('perspective', perspective)}"
+        for role, perspective in (column.split(" × ", 1) for column in pivot.columns)
+    ]
+    ax.set_xticklabels(role_perspective_labels, rotation=45, ha="right", fontsize=9)
     ax.set_yticklabels(ax.get_yticklabels(), fontsize=9)
-    ax.set_xlabel("Role × Perspective")
+    ax.set_xlabel(f"{variable_label('role')} × {variable_label('perspective')}")
     ax.set_ylabel(VARIABLE_LABELS.get("game_id", "Game"))
-    ax.set_title(f"Game Overview: {outcome_label} by Role × Perspective")
+    ax.set_title(f"Game Overview: {outcome_label} by {variable_label('role')} × {variable_label('perspective')}")
 
     plt.tight_layout()
     if save_path:
@@ -412,8 +396,8 @@ def plot_game_heatmap(data, outcome, save_path=None):
 #      rate and trial count for context.
 #
 # Probabilities are model-implied via Bambi's Model.predict with
-# include_group_specific=True, so BLUPs are baked in. HDIs come from the
-# posterior of the per-row predicted probability aggregated over the slice.
+# include_group_specific=True, so BLUPs are baked in. Equal-tailed intervals come
+# from the posterior of the per-row predicted probability aggregated over the slice.
 # ---------------------------------------------------------------------------
 
 
@@ -486,8 +470,8 @@ def plot_accuracy_decomposition(model, idata, data, question, save_path,
     averaged over rows in each (role, focal_predictor) slice. Renders four
     bars (prediction-proposer, prediction-recipient, projection-proposer,
     projection-recipient) stacked into 'shared' (dark) and 'own' (light)
-    segments. HDI error bars on total bar height. Reference line at the
-    marginal P(actual=1) for the question type.
+    segments. Equal-tailed credible intervals on total bar height. Reference line
+    at the marginal P(actual=1) for the question type.
 
     Args:
         model: Fitted bambi Model object for M_both
@@ -535,13 +519,13 @@ def plot_accuracy_decomposition(model, idata, data, question, save_path,
         cells[(r, "pred_only")] = pred_only_contrib[mask, :].mean(axis=0)
 
     bars = [
-        ("Prediction\n(proposer)", cells.get(("proposer", "shared")),
+        (f"Prediction\n({level_label('role', 'proposer')})", cells.get(("proposer", "shared")),
          cells.get(("proposer", "pred_only"))),
-        ("Prediction\n(recipient)", cells.get(("recipient", "shared")),
+        (f"Prediction\n({level_label('role', 'recipient')})", cells.get(("recipient", "shared")),
          cells.get(("recipient", "pred_only"))),
-        ("Projection\n(proposer)", cells.get(("proposer", "shared")),
+        (f"Projection\n({level_label('role', 'proposer')})", cells.get(("proposer", "shared")),
          cells.get(("proposer", "proj_only"))),
-        ("Projection\n(recipient)", cells.get(("recipient", "shared")),
+        (f"Projection\n({level_label('role', 'recipient')})", cells.get(("recipient", "shared")),
          cells.get(("recipient", "proj_only"))),
     ]
 
@@ -582,7 +566,7 @@ def plot_accuracy_decomposition(model, idata, data, question, save_path,
     ax.set_ylim(0, 1)
     ax.set_ylabel("Accuracy (model-implied)")
     ax.set_title(f"Prediction vs projection — accuracy decomposition "
-                 f"({question})")
+                 f"({variable_label(question)})")
     ax.legend(loc="upper right", fontsize=8, framealpha=0.9)
     ax.spines["top"].set_visible(False)
     ax.spines["right"].set_visible(False)
@@ -671,10 +655,10 @@ def plot_disagreement_accuracy(model, idata, data, question, save_path,
                label="Chance (0.5)")
 
     ax.set_xticks(xs)
-    ax.set_xticklabels([b["role"].capitalize() for b in bar_data])
+    ax.set_xticklabels([level_label("role", b["role"]) for b in bar_data])
     ax.set_ylim(0, 1)
     ax.set_ylabel("P(prediction right | s ≠ p)")
-    ax.set_title(f"Disagreement-trials accuracy ({question})")
+    ax.set_title(f"Disagreement-trials accuracy ({variable_label(question)})")
     ax.legend(loc="lower right", fontsize=9)
     ax.spines["top"].set_visible(False)
     ax.spines["right"].set_visible(False)

@@ -23,6 +23,7 @@ from .data_io import (
     build_perspective_wide,
 )
 from .check_invalid_responses import check_invalid_responses
+from scenarios_experiment.analysis.labels import variable_label, level_label
 from .metrics import (
     calculate_fleiss_kappa_per_subgroup,
     calculate_binary_mismatch_rate,
@@ -149,8 +150,8 @@ def analyse(paths, save_path: str, *, raw_plots=True, fit_models=True):
                 y="is_threat_predicted_coplayer",
                 save_path=save_path,
                 filename=f"is_threat_predicted_coplayer_vs_self_{role}",
-                title=f"[{role}] Player's prediction of coplayer vs their own self-rating "
-                      "(is_threat) — facet by LLM",
+                title=f"[{level_label('role', role)}] Player's prediction of coplayer vs their own self-rating "
+                      f"({variable_label('is_threat')}) — facet by LLM",
             )
 
     # 4b. Plot 2: focal player's prediction of coplayer vs coplayer's actual
@@ -164,8 +165,8 @@ def analyse(paths, save_path: str, *, raw_plots=True, fit_models=True):
                 y="is_threat_actual_coplayer",
                 save_path=save_path,
                 filename=f"is_threat_actual_vs_predicted_coplayer_{role}",
-                title=f"[{role}] Coplayer's actual rating vs focal player's prediction "
-                      "(is_threat) — facet by LLM",
+                title=f"[{level_label('role', role)}] Coplayer's actual rating vs focal player's prediction "
+                      f"({variable_label('is_threat')}) — facet by LLM",
             )
 
     # 4c. Discordance: per (LLM × role), how often does the LLM's own self-rating
@@ -189,7 +190,7 @@ def analyse(paths, save_path: str, *, raw_plots=True, fit_models=True):
                 discordance, save_path=save_path,
                 filename="discordance_is_threat_by_llm_and_role",
                 y_label="Discordance rate (self vs predicted-of-coplayer)",
-                title="Within-LLM cross-perspective discordance (is_threat)",
+                title=f"Within-LLM cross-perspective discordance ({variable_label('is_threat')})",
             )
 
     # 4d. Disagreement: for each proposal, how often does the proposer's own
@@ -215,7 +216,7 @@ def analyse(paths, save_path: str, *, raw_plots=True, fit_models=True):
                 disagreement, save_path=save_path,
                 filename="disagreement_is_threat_by_llm_and_role",
                 y_label="Disagreement rate (self vs other-role's self)",
-                title="Cross-role disagreement (is_threat)",
+                title=f"Cross-role disagreement ({variable_label('is_threat')})",
             )
 
     if not fit_models:
