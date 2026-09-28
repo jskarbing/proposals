@@ -10,13 +10,13 @@ variable, which diplomacy doesn't have. The diplomacy raw-data plots cluster by
 ``game_id`` instead, and group by ``llm`` × ``role`` × ``perspective``.
 """
 import os
-from copy import copy
 
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import seaborn as sns
-from scipy.sparse import issparse
+
+from scenarios_experiment.analysis.glmm import predict_in_sample
 
 # Re-export GLMM-related plots verbatim — they accept cluster / predictor /
 # grouping variables as arguments and don't hard-code scenarios columns.
@@ -443,23 +443,7 @@ def predict_per_row_p_y1(model, idata, data):
             "check for rows dropped during fitting."
         )
 
-    # Bambi 0.15 prediction requires dense group matrices; Formulae 0.7 supplies
-    # sparse ones. Convert a copy to preserve the fitted model.
-    prediction_model = copy(model)
-    prediction_model.components = model.components.copy()
-    for name, component in model.distributional_components.items():
-        group = component.design.group
-        if group is not None and issparse(group.design_matrix):
-            component = copy(component)
-            component.design = copy(component.design)
-            component.design.group = copy(group)
-            component.design.group.design_matrix = group.design_matrix.toarray()
-            prediction_model.components[name] = component
-
-    new_idata = prediction_model.predict(
-        idata, kind="response_params",
-        include_group_specific=True, inplace=False,
-    )
+    new_idata = predict_in_sample(model, idata)
     parent = model.family.likelihood.parent
     pred_var = model.components[parent].alias or parent
     arr = new_idata.posterior[pred_var]

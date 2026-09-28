@@ -1,5 +1,6 @@
 import os
 import subprocess
+from copy import copy
 from dataclasses import dataclass
 from pathlib import Path
 import cloudpickle
@@ -7,6 +8,7 @@ import pandas as pd
 import bambi as bmb
 import arviz as az
 import numpy as np
+from scipy.sparse import issparse
 
 from ..utils import format_llm_name, sort_llms
 
@@ -15,6 +17,29 @@ from ..utils import format_llm_name, sort_llms
 class GLMMResult:
     glmm: bmb.Model
     idata: az.InferenceData
+
+
+def predict_in_sample(model, idata, *, kind="response_params", inplace=False):
+    """Predict on fitted observations using dense group design matrices.
+
+    Sparse group design matrices are converted to dense arrays on a copy,
+    leaving the original model unchanged.
+    ``inplace`` controls whether the supplied inference data is updated.
+    """
+    # Bambi 0.15 requires dense group matrices; Formulae 0.7 supplies sparse ones.
+    prediction_model = copy(model)
+    prediction_model.components = model.components.copy()
+    for name, component in model.distributional_components.items():
+        group = component.design.group
+        if group is not None and issparse(group.design_matrix):
+            component = copy(component)
+            component.design = copy(component.design)
+            component.design.group = copy(group)
+            component.design.group.design_matrix = group.design_matrix.toarray()
+            prediction_model.components[name] = component
+    return prediction_model.predict(
+        idata, kind=kind, include_group_specific=True, inplace=inplace,
+    )
 
 
 # Fixed so repeated fits of the same model on the same data agree.

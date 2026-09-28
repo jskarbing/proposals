@@ -13,6 +13,7 @@ from scipy import stats
 
 from ..constants import NON_REASONING_LLMS
 from ..utils import format_llm_name, sort_llms
+from .glmm import predict_in_sample
 
 # Human-readable labels for plot axes and titles
 VARIABLE_LABELS = {
@@ -803,7 +804,7 @@ def plot_predictions_vs_data(glmm, idata, data, predictor, grouping=None, save_p
         print("  Aggregated predictions and data are averaged over levels of these variables.")
 
     # Get posterior predictions for each observation (on probability scale)
-    glmm.predict(idata, kind="response_params", inplace=True)
+    predict_in_sample(glmm, idata, kind="response_params", inplace=True)
 
     # Extract predicted probabilities
     pred_var = [v for v in idata.posterior.data_vars if "mean" in v.lower() or "p(" in v.lower() or v in ("p", "mu")]
@@ -1394,7 +1395,7 @@ def plot_posterior_predictive_check(glmm, idata, data, save_path=None, glmm_name
         is_binary = True
 
     # Generate posterior predictive samples
-    glmm.predict(idata, kind="response", inplace=True)
+    predict_in_sample(glmm, idata, kind="response", inplace=True)
 
     # Extract posterior predictive samples
     if "posterior_predictive" in idata:
@@ -1402,7 +1403,7 @@ def plot_posterior_predictive_check(glmm, idata, data, save_path=None, glmm_name
         pp_samples = idata.posterior_predictive[pp_var].values
     else:
         # Fall back to response predictions
-        glmm.predict(idata, kind="response_params", inplace=True)
+        predict_in_sample(glmm, idata, kind="response_params", inplace=True)
         pred_var = [v for v in idata.posterior.data_vars if "mean" in v.lower() or "p(" in v.lower() or v in ("p", "mu")]
         pred_probs = idata.posterior[pred_var[0]].values
 
@@ -1546,7 +1547,7 @@ def plot_residuals(glmm, idata, data, color_by="scenario_id", save_path=None, gl
         is_binary = True
 
     # Get predicted probabilities
-    glmm.predict(idata, kind="response_params", inplace=True)
+    predict_in_sample(glmm, idata, kind="response_params", inplace=True)
     pred_var = [v for v in idata.posterior.data_vars if "mean" in v.lower() or "p(" in v.lower() or v in ("p", "mu")]
     pred_probs_raw = idata.posterior[pred_var[0]]
     pred_probs = pred_probs_raw.mean(dim=["chain", "draw"]).values
