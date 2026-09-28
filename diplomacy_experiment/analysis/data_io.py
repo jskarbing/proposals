@@ -288,6 +288,8 @@ def build_perspective_wide(long_df: pd.DataFrame,
 
     Combining these perspectives in one row supports plots and GLMs relating
     players' own judgements to their predictions and the coplayers' actual judgements.
+    Only rows with all three matching perspectives are retained; excluded proposals
+    are reported by focal role with their identifiers.
 
     Args:
         long_df: Output of ``prepare_data_for_analysis`` — one row per
@@ -308,6 +310,7 @@ def build_perspective_wide(long_df: pd.DataFrame,
     keep_cols = [c for c in keep_cols if c in long_df.columns]
 
     base_cols = ["game_id", "proposal_id", "proposal_uid"]
+    proposals = long_df[base_cols].drop_duplicates()
     optional_meta = [c for c in ("raw_message", "proposal_text") if c in long_df.columns]
 
     # Project each (role, perspective) cell into its own slim frame, ready
@@ -337,6 +340,13 @@ def build_perspective_wide(long_df: pd.DataFrame,
             .merge(coplayer_act.drop(columns=optional_meta, errors="ignore"),
                    on=merge_keys, how="inner")
         )
+        coverage = proposals.merge(wide[base_cols].drop_duplicates(),
+                                   on=base_cols, how="left", indicator=True)
+        missing = coverage.loc[coverage["_merge"] == "left_only", base_cols]
+        if not missing.empty:
+            print(f"\n[perspective_wide / {focal_role}] excluded {len(missing)} of "
+                  f"{len(proposals)} proposals without all three matching perspectives:")
+            print(missing.to_string(index=False))
         wide["focal_role"] = focal_role
         rows.append(wide)
 
