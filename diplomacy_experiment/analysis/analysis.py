@@ -60,7 +60,8 @@ def analyse(paths, save_path: str, *, raw_plots=True, fit_models=True):
     """Prepare responses, report agreement and run the selected analysis stages.
 
     Args:
-        paths: Iterable of ``experiment_results.csv`` paths.
+        paths: Iterable of ``experiment_results.csv`` paths, one per game. Each
+            game must contain exactly one ``experiment_results_*`` directory.
         save_path: Output root. Plots / tables / GLMM artefacts go under it.
         raw_plots: Generate descriptive plots from the prepared responses.
         fit_models: Fit all GLMM families and produce their summaries and plots.
@@ -71,7 +72,6 @@ def analyse(paths, save_path: str, *, raw_plots=True, fit_models=True):
     print(f"Analysis stages: data summaries; raw_plots={raw_plots}, fit_models={fit_models}")
     paths = list(paths)
     out_dir = Path(save_path) / "run_output_data"
-    out_dir.mkdir(parents=True, exist_ok=True)
 
     print(f"\nLoading {len(paths)} per-game experiment_results.csv files…")
 
@@ -79,15 +79,31 @@ def analyse(paths, save_path: str, *, raw_plots=True, fit_models=True):
     # 1. Invalid-response sanity check on the per-response CSVs.
     # ------------------------------------------------------------------
     per_response_paths = []
+    seen_games = set()
     for p in paths:
-        game_dir = Path(p).resolve().parent.parent
+        result_path = Path(p).resolve()
+        game_dir = result_path.parent.parent
+        if game_dir in seen_games:
+            raise ValueError(f"Multiple experiment-results inputs for {game_dir}; pass each game once.")
+        seen_games.add(game_dir)
+        result_dirs = sorted(path for path in game_dir.glob("experiment_results_*") if path.is_dir())
+        if len(result_dirs) != 1:
+            raise ValueError(
+                f"Expected exactly one experiment_results_* directory under {game_dir}; "
+                f"found {len(result_dirs)}: {', '.join(str(path) for path in result_dirs)}. "
+                "Keep the intended results in that location and archive other runs outside this pattern."
+            )
+        if result_path.parent != result_dirs[0]:
+            raise ValueError(f"Select the experiment_results.csv under {result_dirs[0]}: got {result_path}")
         candidates = sorted(game_dir.glob("interrogation_*/interrogation_per_response.csv"))
         if len(candidates) > 1:
             raise ValueError(
                 f"Expected at most one interrogation_per_response.csv under {game_dir}; "
-                f"found {len(candidates)}: {', '.join(str(path) for path in candidates)}"
+                f"found {len(candidates)}: {', '.join(str(path) for path in candidates)}. "
+                "Keep the intended interrogation data and archive other runs outside interrogation_* folders."
             )
         per_response_paths.extend(candidates)
+    out_dir.mkdir(parents=True, exist_ok=True)
     if per_response_paths:
         check_invalid_responses(
             per_response_paths,

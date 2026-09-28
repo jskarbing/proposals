@@ -210,6 +210,14 @@ conda run -n bambi_openblas312_new python -m diplomacy_experiment.analysis.analy
 - `--skip-glms`: skip model fitting, model summaries, diagnostics and comparisons; fitting is enabled by default.
 - `--skip-raw-plots`: skip descriptive plots; plotting is enabled by default.
 
+For analysis, each game must have exactly one `experiment_results_*` directory,
+and its CSV must be passed only once. At most one sibling
+`interrogation_*/interrogation_per_response.csv` may be present; if none is present,
+that game's invalid-response check is omitted. These checks run before outputs
+are written. Timestamped reruns can coexist while collecting data, but prepare
+one consistent set for analysis: keep the intended results and interrogation
+data in these locations and archive other runs outside the matching patterns.
+
 Prepared-data CSVs, agreement tables and mismatch-rate tables are written under
 `--save-path/run_output_data/` even when both skip flags are supplied. Running again
 with the same output path rewrites those files.
