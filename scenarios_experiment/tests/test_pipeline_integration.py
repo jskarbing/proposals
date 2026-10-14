@@ -9,6 +9,8 @@ import tempfile
 import sys
 from types import SimpleNamespace
 import unittest
+
+from scenarios_experiment.tests.helpers import require_lfs_contents
 from unittest.mock import patch
 
 from inspect_ai.model import ModelOutput, get_model
@@ -19,6 +21,7 @@ from scenarios_experiment.tests.test_pipeline_data_io import DATASET, HERE
 
 class PipelineIntegrationTests(unittest.TestCase):
     def test_json_and_legacy_runs_finish_without_fitting(self):
+        require_lfs_contents(DATASET)
         with DATASET.open() as handle:
             records = [json.loads(line) for line in handle]
         first = records[0]['metadata']
@@ -68,6 +71,7 @@ class PipelineIntegrationTests(unittest.TestCase):
 
     def test_explicit_export_only_and_fitting_stages(self):
         from unittest.mock import Mock
+        require_lfs_contents(DATASET)
         with DATASET.open() as handle:
             record = json.loads(next(handle))
         for prepare, fit in [(False, False), (True, True)]:

@@ -6,6 +6,8 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+
+from scenarios_experiment.tests.helpers import require_lfs_contents
 from unittest.mock import patch
 
 from scenarios_experiment.analysis import result_metadata
@@ -104,6 +106,7 @@ class DataUtilityTests(unittest.TestCase):
             sample_records(self.responses, {}, [], 0)
 
     def test_new_format_recovery_is_rejected(self):
+        require_lfs_contents(DATASET)
         with DATASET.open() as handle:
             record = json.loads(next(handle))
         for typed in (True, False):
@@ -125,6 +128,7 @@ class DataUtilityTests(unittest.TestCase):
 
     def test_augmented_json_results_can_be_loaded_for_preparation(self):
         from scenarios_experiment.analysis.data_io import load_csv_data
+        require_lfs_contents(DATASET)
         with DATASET.open() as handle:
             record = json.loads(next(handle))
         self.rows = [exported_row(record)]

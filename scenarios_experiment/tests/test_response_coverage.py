@@ -6,6 +6,8 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+
+from scenarios_experiment.tests.helpers import require_lfs_contents
 from unittest.mock import patch
 
 from scenarios_experiment.analysis import result_metadata
@@ -21,6 +23,7 @@ class ResponseCoverageTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
+        require_lfs_contents(DATASET)
         with DATASET.open() as handle:
             records = [json.loads(line) for line in handle]
         first = records[0]['metadata']

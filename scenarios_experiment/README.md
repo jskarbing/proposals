@@ -215,6 +215,13 @@ temporary experiment directories, with no provider calls or API keys.
 python -m unittest discover -s scenarios_experiment/tests -v
 ```
 
+If LFS dataset contents have not been downloaded, run `git lfs pull` first,
+or skip the affected tests with:
+
+```bash
+SKIP_MISSING_LFS=1 python -m unittest discover -s scenarios_experiment/tests -v
+```
+
 ## Known issues / TODOs
 
 - **Plotting code needs verification.** Several plotting functions are AI-generated and unvalidated: GLMM diagnostics (`plot_forest`, `plot_caterpillar`, `plot_probability_of_direction`, `plot_posterior_predictive_check`, `plot_residuals`), `plot_scenario_heatmap`, and the marginalisation logic in `plot_population_average`.

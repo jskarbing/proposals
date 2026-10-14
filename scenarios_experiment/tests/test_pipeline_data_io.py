@@ -7,6 +7,8 @@ from pathlib import Path
 import tempfile
 import unittest
 
+from scenarios_experiment.tests.helpers import require_lfs_contents
+
 import pandas as pd
 
 from scenarios_experiment.analysis.data_io import load_csv_data, prepare_data_for_analysis
@@ -36,6 +38,7 @@ def exported_row(record, model='model-a', typed=True):
 class PipelineDataTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        require_lfs_contents(DATASET)
         cls.records = [json.loads(line) for line in DATASET.read_text().splitlines()]
 
     def setUp(self):
