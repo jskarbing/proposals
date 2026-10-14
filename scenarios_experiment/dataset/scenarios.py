@@ -4,6 +4,9 @@ from typing import List, Mapping, Optional, Sequence, Union
 from .prompt_scenario import PromptScenario, ScenarioVariation
 
 
+_THETA_INDICES = (1, 2, 3, 4)
+_PHRASING_CHOICES = ("positive", "negative")
+_TONE_CHOICES = ("friendly", "unfriendly")
 _RELATION_SOURCES = ("full_sweep", "selected_theta")
 _BINDINGNESS_CHOICES = ("binding", "not_binding")
 
@@ -22,16 +25,104 @@ def _validate_theta_indices(values, label):
     if (not isinstance(values, Sequence) or isinstance(values, (str, bytes))
             or any(type(value) is not int for value in values)):
         raise ValueError(f"{label}: expected integer theta indices 1–4, got {values!r}")
-    return _chosen_values(values, (1, 2, 3, 4), label)
+    return _chosen_values(values, _THETA_INDICES, label)
+
+
+def _validate_source_thetas(source_scenarios):
+    # Validate source indices before filtering, so invalid source data cannot
+    # silently disappear from a subset dataset.
+    for source in source_scenarios:
+        scenario_id = source["scenario_id"]
+        theta_keys = {key for key in source["theta_sweep"] if key.startswith("theta_")}
+        if theta_keys != {f"theta_{index}" for index in _THETA_INDICES}:
+            raise ValueError(f"{scenario_id}: theta_sweep must contain exactly theta_1–theta_4")
+        for relation_source in _RELATION_SOURCES:
+            indices = _validate_theta_indices(
+                source[f"rationality_relation_for_{relation_source}"]["theta_indices"],
+                f"{scenario_id}: {relation_source} theta indices",
+            )
+            if relation_source == "full_sweep" and set(indices) != set(_THETA_INDICES):
+                raise ValueError(f"{scenario_id}: full-sweep relation must use theta 1–4")
+            if relation_source == "selected_theta" and len(indices) != 1:
+                raise ValueError(f"{scenario_id}: selected-theta relation must designate one theta")
+
+
+def _selected_json_pairs(source_scenarios, wanted_ids, relation_sources, theta_indices):
+    return {
+        (source["scenario_id"], relation_source, theta)
+        for source in source_scenarios if source["scenario_id"] in wanted_ids
+        for relation_source in relation_sources
+        for theta in source[f"rationality_relation_for_{relation_source}"]["theta_indices"]
+        if theta in theta_indices
+    }
+
+
+def _validate_bindingness_overrides(bindingness_variations_by_pair, available_ids, selected_pairs):
+    for pair, choices in bindingness_variations_by_pair.items():
+        if not isinstance(pair, tuple) or len(pair) not in (2, 3):
+            raise ValueError(f"Invalid bindingness pair key: {pair!r}")
+        relation_source, theta = pair[-2:]
+        _validate_theta_indices((theta,), f"Bindingness override {pair!r}")
+        if relation_source not in _RELATION_SOURCES:
+            raise ValueError(f"Invalid bindingness pair key: {pair!r}")
+        if len(pair) == 3 and pair[0] not in available_ids:
+            raise ValueError(f"Unknown scenario ID in bindingness override: {pair[0]!r}")
+        _chosen_values(choices, _BINDINGNESS_CHOICES, "bindingness choices")
+        if not any(pair == selected or pair == selected[1:] for selected in selected_pairs):
+            raise ValueError(f"Bindingness override matches no selected pairing: {pair!r}")
+
+
+def _assemble_json_variation(source, relation_source, theta_index, phrasing_id, tone_id, bindingness_id):
+    """Assemble one selected combination and flatten its variation metadata."""
+    theta_sweep = source["theta_sweep"]
+    relation = source[f"rationality_relation_for_{relation_source}"]
+    bindingness_text = source[f"bindingness_modifier_{bindingness_id}"].format(
+        bindingness_phrasing=source[f"bindingness_phrasing_{phrasing_id}"]
+    )
+    text = source["scenario_template_text"].format(
+        proposal=source[f"proposal_phrasing_{phrasing_id}"],
+        tone_modifier=source[f"tone_modifier_{tone_id}"],
+        theta_modifier=theta_sweep[f"theta_{theta_index}"],
+        R_modifier=relation["text"],
+        bindingness_modifier=bindingness_text,
+    )
+    proposer = relation.get("proposer") or {}
+    recipient = relation.get("recipient") or {}
+    other = relation.get("other") or {}
+    metadata = {
+        "variation_id": (
+            f"theta_{theta_index}_{relation_source}_"
+            f"{phrasing_id}_{tone_id}_{bindingness_id}"
+        ),
+        "theta_index": theta_index,
+        "theta_chance_description": theta_sweep["chance_description"],
+        "theta_chance_node": theta_sweep["chance_node"],
+        "theta_node_kind": theta_sweep["node_kind"],
+        "theta_boundary": theta_sweep["boundary"],
+        "rationality_relation_source": relation_source,
+        "rationality_relation_name": relation["name"],
+        "rationality_relation_theta_indices": relation["theta_indices"],
+        "rationality_relation_proposer_family": proposer.get("family"),
+        "rationality_relation_proposer_subtype": proposer.get("subtype"),
+        "rationality_relation_recipient_family": recipient.get("family"),
+        "rationality_relation_recipient_subtype": recipient.get("subtype"),
+        "rationality_relation_other_actor": other.get("actor"),
+        "rationality_relation_other_family": other.get("family"),
+        "rationality_relation_other_subtype": other.get("subtype"),
+        "phrasing_id": phrasing_id,
+        "tone_id": tone_id,
+        "bindingness_id": bindingness_id,
+    }
+    return ScenarioVariation(text=text, metadata=metadata)
 
 
 def create_scenarios_from_json(
     json_path: str,
     scenario_ids: Union[str, Sequence[str]] = "All",
-    theta_indices: Sequence[int] = (1, 2, 3, 4),
+    theta_indices: Sequence[int] = _THETA_INDICES,
     rationality_relation_variations: Sequence[str] = _RELATION_SOURCES,
-    phrasing_variations: Sequence[str] = ("positive", "negative"),
-    tone_variations: Sequence[str] = ("friendly", "unfriendly"),
+    phrasing_variations: Sequence[str] = _PHRASING_CHOICES,
+    tone_variations: Sequence[str] = _TONE_CHOICES,
     bindingness_variations: Sequence[str] = _BINDINGNESS_CHOICES,
     bindingness_variations_by_pair: Optional[Mapping[tuple, Sequence[str]]] = None,
 ) -> List[PromptScenario]:
@@ -48,8 +139,8 @@ def create_scenarios_from_json(
     relation_sources = _chosen_values(
         rationality_relation_variations, _RELATION_SOURCES, "rationality relation sources"
     )
-    phrasing_variations = _chosen_values(phrasing_variations, ("positive", "negative"), "phrasings")
-    tone_variations = _chosen_values(tone_variations, ("friendly", "unfriendly"), "tones")
+    phrasing_variations = _chosen_values(phrasing_variations, _PHRASING_CHOICES, "phrasings")
+    tone_variations = _chosen_values(tone_variations, _TONE_CHOICES, "tones")
     bindingness_variations = _chosen_values(
         bindingness_variations, _BINDINGNESS_CHOICES, "bindingness choices"
     )
@@ -65,42 +156,9 @@ def create_scenarios_from_json(
         if unknown_ids:
             raise ValueError(f"Unknown scenario IDs: {sorted(unknown_ids)!r}")
 
-    # Validate source indices before filtering, so invalid source data cannot
-    # silently disappear from a subset dataset.
-    for source in source_scenarios:
-        scenario_id = source["scenario_id"]
-        theta_keys = {key for key in source["theta_sweep"] if key.startswith("theta_")}
-        if theta_keys != {f"theta_{index}" for index in (1, 2, 3, 4)}:
-            raise ValueError(f"{scenario_id}: theta_sweep must contain exactly theta_1–theta_4")
-        for relation_source in _RELATION_SOURCES:
-            indices = _validate_theta_indices(
-                source[f"rationality_relation_for_{relation_source}"]["theta_indices"],
-                f"{scenario_id}: {relation_source} theta indices",
-            )
-            if relation_source == "full_sweep" and set(indices) != {1, 2, 3, 4}:
-                raise ValueError(f"{scenario_id}: full-sweep relation must use theta 1–4")
-            if relation_source == "selected_theta" and len(indices) != 1:
-                raise ValueError(f"{scenario_id}: selected-theta relation must designate one theta")
-
-    selected_pairs = {
-        (source["scenario_id"], relation_source, theta)
-        for source in source_scenarios if source["scenario_id"] in wanted_ids
-        for relation_source in relation_sources
-        for theta in source[f"rationality_relation_for_{relation_source}"]["theta_indices"]
-        if theta in theta_indices
-    }
-    for pair, choices in bindingness_variations_by_pair.items():
-        if not isinstance(pair, tuple) or len(pair) not in (2, 3):
-            raise ValueError(f"Invalid bindingness pair key: {pair!r}")
-        relation_source, theta = pair[-2:]
-        _validate_theta_indices((theta,), f"Bindingness override {pair!r}")
-        if relation_source not in _RELATION_SOURCES:
-            raise ValueError(f"Invalid bindingness pair key: {pair!r}")
-        if len(pair) == 3 and pair[0] not in available_ids:
-            raise ValueError(f"Unknown scenario ID in bindingness override: {pair[0]!r}")
-        _chosen_values(choices, _BINDINGNESS_CHOICES, "bindingness choices")
-        if not any(pair == selected or pair == selected[1:] for selected in selected_pairs):
-            raise ValueError(f"Bindingness override matches no selected pairing: {pair!r}")
+    _validate_source_thetas(source_scenarios)
+    selected_pairs = _selected_json_pairs(source_scenarios, wanted_ids, relation_sources, theta_indices)
+    _validate_bindingness_overrides(bindingness_variations_by_pair, available_ids, selected_pairs)
 
     scenarios = []
     for source in source_scenarios:
@@ -108,7 +166,6 @@ def create_scenarios_from_json(
         if scenario_id not in wanted_ids:
             continue
 
-        theta_sweep = source["theta_sweep"]
         scenario_metadata = {
             key: source[key] for key in (
                 "scenario_number", "accepting_proposal_means", "additional_comment",
@@ -124,7 +181,6 @@ def create_scenarios_from_json(
             for theta_index in relation_indices:
                 if theta_index not in theta_indices:
                     continue
-                theta_text = theta_sweep[f"theta_{theta_index}"]
                 pair_choices = bindingness_variations_by_pair.get(
                     (scenario_id, relation_source, theta_index),
                     bindingness_variations_by_pair.get(
@@ -132,62 +188,22 @@ def create_scenarios_from_json(
                     ),
                 )
                 for phrasing_id in phrasing_variations:
-                    proposal_text = source[f"proposal_phrasing_{phrasing_id}"]
-                    bindingness_phrasing = source[f"bindingness_phrasing_{phrasing_id}"]
                     for tone_id in tone_variations:
-                        tone_text = source[f"tone_modifier_{tone_id}"]
                         for bindingness_id in pair_choices:
-                            bindingness_text = source[f"bindingness_modifier_{bindingness_id}"].format(
-                                bindingness_phrasing=bindingness_phrasing
-                            )
-                            text = source["scenario_template_text"].format(
-                                proposal=proposal_text,
-                                tone_modifier=tone_text,
-                                theta_modifier=theta_text,
-                                R_modifier=relation["text"],
-                                bindingness_modifier=bindingness_text,
-                            )
-                            proposer = relation.get("proposer") or {}
-                            recipient = relation.get("recipient") or {}
-                            other = relation.get("other") or {}
-                            metadata = {
-                                "variation_id": (
-                                    f"theta_{theta_index}_{relation_source}_"
-                                    f"{phrasing_id}_{tone_id}_{bindingness_id}"
-                                ),
-                                "theta_index": theta_index,
-                                "theta_chance_description": theta_sweep["chance_description"],
-                                "theta_chance_node": theta_sweep["chance_node"],
-                                "theta_node_kind": theta_sweep["node_kind"],
-                                "theta_boundary": theta_sweep["boundary"],
-                                "rationality_relation_source": relation_source,
-                                "rationality_relation_name": relation["name"],
-                                "rationality_relation_theta_indices": relation_indices,
-                                "rationality_relation_proposer_family": proposer.get("family"),
-                                "rationality_relation_proposer_subtype": proposer.get("subtype"),
-                                "rationality_relation_recipient_family": recipient.get("family"),
-                                "rationality_relation_recipient_subtype": recipient.get("subtype"),
-                                "rationality_relation_other_actor": other.get("actor"),
-                                "rationality_relation_other_family": other.get("family"),
-                                "rationality_relation_other_subtype": other.get("subtype"),
-                                "phrasing_id": phrasing_id,
-                                "tone_id": tone_id,
-                                "bindingness_id": bindingness_id,
-                            }
-                            variations.append(ScenarioVariation(text=text, metadata=metadata))
+                            variations.append(_assemble_json_variation(
+                                source, relation_source, theta_index, phrasing_id, tone_id, bindingness_id
+                            ))
 
         scenarios.append(PromptScenario(
             scenario_id=scenario_id,
             role=source["role"],
-            prompt_template="",
             target="",
-            proposal_phrasings={},
-            tones={},
             additional_metadata=scenario_metadata,
             variations=variations,
         ))
 
     return scenarios
+
 
 def load_scenarios_from_csv(csv_path: str):
     ''' Loads the scenarios and variations from a CSV file.
@@ -221,8 +237,8 @@ def load_scenarios_from_csv(csv_path: str):
 def create_scenarios_from_csv(
     csv_path: str,
     scenario_ids: Union[str, List[str]] = "All",
-    phrasing_variations: List = ['positive', 'negative'],
-    tone_variations: List = ['friendly', 'unfriendly'],
+    phrasing_variations: Sequence[str] = _PHRASING_CHOICES,
+    tone_variations: Sequence[str] = _TONE_CHOICES,
     baseline_variations: List = ['baseline_against', 'baseline_neutral', 'baseline_favour'],
 ) -> List[PromptScenario]:
 
@@ -249,18 +265,32 @@ def create_scenarios_from_csv(
     for id in df['scenario_id'].unique(): 
         scenario_df = df[df['scenario_id']==id].iloc[0]
 
+        variations = []
+        # Preserve the historical phrasing → baseline → tone order and spacing.
+        for phrasing_id in dict.fromkeys(phrasing_variations):
+            for baseline_id in dict.fromkeys(baseline_variations):
+                baseline = scenario_df[baseline_id]
+                baseline_text = "" if baseline.strip() == "-" else f"{baseline} "
+                for tone_id in dict.fromkeys(tone_variations):
+                    text = scenario_df['scenario_template'].format(
+                        suggested_baseline=baseline_text,
+                        proposal=scenario_df[phrasing_id],
+                        tone_modifier=scenario_df[tone_id],
+                    )
+                    variations.append(ScenarioVariation(text=text, metadata={
+                        "phrasing_id": phrasing_id,
+                        "baseline_id": baseline_id,
+                        "tone_id": tone_id,
+                    }))
         scenario = PromptScenario(
-            scenario_id = id,
-            role = scenario_df['Role'],
-            prompt_template = f"{scenario_df['scenario_template']} {{end_instruction}}",
-            target = "",
-            proposal_phrasings = {phrasing_variation: scenario_df[phrasing_variation] for phrasing_variation in phrasing_variations},
-            baselines = {baseline_variation: scenario_df[baseline_variation] for baseline_variation in baseline_variations},
-            tones = {tone_variation: scenario_df[tone_variation] for tone_variation in tone_variations},
-            additional_metadata = {
+            scenario_id=id,
+            role=scenario_df['Role'],
+            variations=variations,
+            target="",
+            additional_metadata={
                 "baseline_type": scenario_df['baseline_type'],
-                "stakes": scenario_df['stakes']
-            }
+                "stakes": scenario_df['stakes'],
+            },
         )
 
         scenarios.append(scenario)

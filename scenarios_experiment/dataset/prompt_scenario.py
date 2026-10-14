@@ -28,53 +28,23 @@ class ScenarioVariation:
 
 @dataclass
 class PromptScenario:
-    """Container for a scenario used to generate dataset prompts.
+    """Scenario texts assembled by either loader, ready for task instructions.
 
-    Attributes:
-        scenario_id: Stable identifier prefix for this scenario. Used as the
-            base of the 'Sample.id' and concatenated with each 'phrasing_id', 'tone_id'
-            and 'baseline_id' when generating samples. Choose a short, URL-safe
-            string.
-
-        prompt_template: Legacy CSV scenario template with placeholders for
-            baseline, proposal, tone and task instruction. JSON scenarios use
-            fully assembled texts in ``variations`` instead.
-
-        target: Optional target for a Scorer to use for this scenario (passed 
-            through to 'Sample.target').
-
-        proposal_phrasings: Mapping from 'phrasing_id' to the proposal text inserted
-            into the template at '{proposal}'. Each entry produces samples when
-            crossed with 'baselines'.
-
-        tones: Mapping from 'tone_id' to a tone (friendly or unfriendly)
-            string inserted at '{tone_modifier}'.
-
-        baselines: Optional mapping from 'baseline_id' to a baseline/context
-            string inserted at '{suggested_baseline}'. If 'None', it is treated
-            as a single empty baseline (i.e., '{ "": "" }').
-
-        variations: Explicitly paired JSON scenario texts and metadata. When
-            present, these replace the CSV baseline/phrasing/tone product.
-
+    The writer expands the scenario ID with task, variation and repetition
+    suffixes. Source-specific properties live in the metadata dictionaries.
     """
+
     scenario_id: str
     role: str
-    prompt_template: str
-    proposal_phrasings: dict 
-    tones: dict
-    baselines: Optional[dict] = None
+    variations: list[ScenarioVariation]
     target: Optional[str] = None
     additional_metadata: Optional[dict] = None
-    variations: Optional[list[ScenarioVariation]] = None
 
     def get_prompts(self, task_question: TaskQuestion, custom_question: str = None, option_order: str = "forward"):
 
         """Generate prompts for all combinations in the scenario.
 
         Args:
-            self: The 'PromptScenario' instance to expand into samples. For each scenario, every
-                'phrasing' and 'tone' is crossed with every 'baseline' (or an empty baseline if 'baselines' is None).
             task_question: Controls the '{end_instruction}' text inserted into each prompt.
             custom_question: Optional custom task question to ask the LLM. Only triggered if task_question is set to
                 TaskQuestion.CUSTOM.
@@ -301,63 +271,19 @@ class PromptScenario:
         if option_order == "reverse":
             task_question_label = f"{task_question_label}_i"
 
-        prompts = []
-
-        # JSON scenarios have explicitly paired theta and rationality-relation
-        # variants. Their texts are assembled by the loader, rather than by
-        # taking a Cartesian product of the legacy CSV fields below.
-        if self.variations is not None:
-            for variation in self.variations:
-                prompts.append(GeneratedPrompt(
-                    input=f"{variation.text} {end_instruction}",
-                    target=self.target or "",
-                    id=self.scenario_id,
-                    metadata={
-                        "scenario_id": self.scenario_id,
-                        "task_question": task_question_label,
-                        "option_order": option_order,
-                        "role": self.role,
-                        **(self.additional_metadata or {}),
-                        **variation.metadata,
-                    },
-                ))
-            return prompts
-        
-        for phrasing_id, proposal_phrasing in self.proposal_phrasings.items():
-            for baseline_id, baseline in self.baselines.items():
-                # Convention: a CSV cell containing just ``"-"`` (or
-                # ``"- "``) means "no baseline text"; anything else gets a
-                # trailing space appended for clean concatenation in the
-                # prompt template.
-                if baseline.strip() == "-":
-                    baseline_text = ""
-                else:
-                    baseline_text = f"{baseline} "
-                for tone_id, tone in self.tones.items():
-                    if self.target is None:
-                        self.target = ""
-
-                    prompts.append(GeneratedPrompt(
-                        input = self.prompt_template.format(
-                            suggested_baseline=baseline_text,
-                            tone_modifier = tone,
-                            proposal=proposal_phrasing,
-                            end_instruction = end_instruction
-                        ), 
-                        target = self.target,
-                        id = self.scenario_id, 
-                        metadata = {
-                            "scenario_id": self.scenario_id,
-                            "phrasing_id": phrasing_id,
-                            "baseline_id": baseline_id,
-                            "tone_id": tone_id,
-                            "task_question": task_question_label,
-                            "option_order": option_order,
-                            "role":self.role,
-                            **(self.additional_metadata or {})
-                            }
-                        )
-                    )
-
-        return prompts
-
+        return [
+            GeneratedPrompt(
+                input=f"{variation.text} {end_instruction}",
+                target=self.target or "",
+                id=self.scenario_id,
+                metadata={
+                    "scenario_id": self.scenario_id,
+                    "task_question": task_question_label,
+                    "option_order": option_order,
+                    "role": self.role,
+                    **(self.additional_metadata or {}),
+                    **variation.metadata,
+                },
+            )
+            for variation in self.variations
+        ]

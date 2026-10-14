@@ -83,11 +83,18 @@ def create_json_dataset(
                     for prompt in scenario.get_prompts(task_question, custom_question, option_order=option_order):
                         scenario_variation_counter += 1
                         for repetition in range(1, repetitions + 1):  # Identical copies per orientation; total binary count is 2 * repetitions
+                            metadata = prompt.metadata
+                            if "baseline_id" in metadata:
+                                # Preserve historical CSV JSON key order as well as values.
+                                legacy_keys = ("scenario_id", "phrasing_id", "baseline_id", "tone_id",
+                                               "task_question", "option_order", "role")
+                                metadata = {**{key: metadata[key] for key in legacy_keys},
+                                            **metadata}
                             rec = {
                                 "id": f"{prompt.id}_{task_question_counter}_{scenario_variation_counter}_{repetition}{id_suffix}",
                                 "input": prompt.input,
                                 "target": prompt.target,
-                                "metadata": prompt.metadata}
+                                "metadata": metadata}
                             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
 
 
