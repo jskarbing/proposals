@@ -6,6 +6,9 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
+
+from scenarios_experiment.analysis import result_metadata
 
 from scenarios_experiment.analysis.check_invalid_responses import response_coverage
 from scenarios_experiment.analysis.prepare_results import prepare_results
@@ -104,3 +107,57 @@ class ResponseCoverageTests(unittest.TestCase):
         row = report[(report.llm == 'model-a') & (report.id == self.rows[0]['id'])].iloc[0]
         self.assertEqual(row.status, 'invalid_label')
         self.assertEqual(row.answer, 'NA')
+
+    @patch.object(result_metadata, 'SCENARIO_FIELDS', result_metadata.SCENARIO_FIELDS + ('new_category', 'new_flag', 'new_score'))
+    @patch.object(result_metadata, 'JSON_FIELDS', result_metadata.JSON_FIELDS + ('new_category', 'new_flag', 'new_score'))
+    def test_declared_scenario_properties_survive_preparation_with_snapshot(self):
+        from scenarios_experiment.scripts.augment_output import add_scenario_properties_to_output_file
+        original_csv = self.write()
+        original_bytes = original_csv.read_bytes()
+        snapshot_bytes = self.snapshot.read_bytes()
+        manifest = self.snapshot.parent / 'manifest.json'
+        manifest_bytes = manifest.read_bytes()
+        additions = {'new_category': 'strategic', 'new_flag': True, 'new_score': 2.5}
+        new_source = self.root / 'updated_scenarios.json'
+        new_source.write_text(json.dumps([
+            {'scenario_id': scenario, **additions}
+            for scenario in {r['metadata']['scenario_id'] for r in self.records}
+        ]))
+        augmented = self.root / 'augmented.csv'
+        add_scenario_properties_to_output_file(new_source, original_csv, list(additions),
+                                               augmented_csv_path=augmented)
+        with contextlib.redirect_stdout(io.StringIO()):
+            prepared = prepare_results(augmented, self.experiment)
+        for key, value in additions.items():
+            self.assertEqual(prepared[key].iloc[0], value)
+        for name in ('aggregated_data.csv', 'aggregated_data_with_reasoning.csv'):
+            with (self.experiment / 'run_output_data' / name).open() as handle:
+                self.assertTrue(set(additions) <= set(next(csv.reader(handle))))
+        report = response_coverage(augmented, self.experiment)
+        self.assertTrue(report.attrs['coverage_checked'])
+        self.assertEqual(self.snapshot.read_bytes(), snapshot_bytes)
+        self.assertEqual(manifest.read_bytes(), manifest_bytes)
+        self.assertEqual(original_csv.read_bytes(), original_bytes)
+
+    @patch.object(result_metadata, 'SCENARIO_FIELDS', result_metadata.SCENARIO_FIELDS + ('new_category',))
+    @patch.object(result_metadata, 'JSON_FIELDS', result_metadata.JSON_FIELDS + ('new_category',))
+    def test_conflicting_declared_metadata_fails(self):
+        for i, row in enumerate(self.rows):
+            metadata = json.loads(row['metadata_json'])
+            metadata['new_category'] = 'a' if i == 0 else 'b'
+            row['metadata_json'] = json.dumps(metadata)
+            row['metadata_new_category'] = metadata['new_category']
+        with self.assertRaisesRegex(ValueError, 'Conflicting new_category for situation_id'):
+            response_coverage(self.write(), self.experiment)
+
+    def test_undeclared_metadata_additions_rejected_with_snapshot(self):
+        for typed in (True, False):
+            self.rows = [exported_row(r, typed=typed) for r in self.records]
+            for row in self.rows:
+                row['metadata_undeclared_property'] = 'value'
+                if typed:
+                    metadata = json.loads(row['metadata_json'])
+                    metadata['undeclared_property'] = 'value'
+                    row['metadata_json'] = json.dumps(metadata)
+            with self.subTest(typed=typed), self.assertRaisesRegex(ValueError, 'Undeclared metadata additions'):
+                response_coverage(self.write(), self.experiment)

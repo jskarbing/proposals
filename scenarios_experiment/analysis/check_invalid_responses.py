@@ -1,5 +1,6 @@
 """Report task-aware answer quality and coverage against a saved experiment input."""
 
+import csv
 import hashlib
 import json
 from pathlib import Path
@@ -8,6 +9,7 @@ import pandas as pd
 
 from .data_io import read_result_csv, create_situation_id
 from .result_metadata import validate_result_groups
+from . import result_metadata
 
 TASK_COLUMNS = {
     'label': 'response.Threat or Offer',
@@ -53,6 +55,9 @@ def response_coverage(csv_path, experiment_path=None, columns=None):
     columns = list(VALID_VALUES) if columns is None else columns
     if set(columns) - set(VALID_VALUES):
         raise ValueError('Unknown response columns')
+    with open(csv_path, newline='', encoding='utf-8') as handle:
+        flat_fields = {key.removeprefix('metadata_') for key in next(csv.reader(handle))
+                       if key.startswith('metadata_') and key != 'metadata_json'}
     df = create_situation_id(read_result_csv(csv_path, preserve_response_text=True))
     validate_result_groups(df)
     snapshot = Path(experiment_path) / 'input/dataset.jsonl' if experiment_path else None
@@ -88,8 +93,16 @@ def response_coverage(csv_path, experiment_path=None, columns=None):
                 raise ValueError(f'Unexpected sample ID: {row.id}')
             record = expected[row.id]
             metadata = record['metadata']
-            if 'metadata_json' in df and json.loads(row.metadata_json) != metadata:
-                raise ValueError(f'Snapshot metadata conflict for sample {row.id}')
+            # Only declared scenario properties may be added after the run.
+            allowed_additions = set(result_metadata.SCENARIO_FIELDS) | {'role', 'stakes', 'baseline_type'}
+            if flat_fields - set(metadata) - allowed_additions:
+                raise ValueError(f'Undeclared metadata additions for sample {row.id}')
+            if 'metadata_json' in df:
+                actual_metadata = json.loads(row.metadata_json)
+                if (set(actual_metadata) - set(metadata) - allowed_additions or
+                        any(key not in actual_metadata or actual_metadata[key] != value
+                            for key, value in metadata.items())):
+                    raise ValueError(f'Snapshot metadata conflict for sample {row.id}')
             for key, value in metadata.items():
                 name = 'task_question_id' if key == 'task_question' else key
                 if name not in row or not _equal(row[name], value):

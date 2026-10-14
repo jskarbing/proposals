@@ -132,7 +132,7 @@ def parse_result_metadata(df):
             boundary = metadata['theta_boundary']
             if boundary is not None and (type(boundary) not in (int, float) or not math.isfinite(boundary)):
                 raise ValueError(f'{label}: invalid theta_boundary')
-        fields = JSON_FIELDS if format_name == 'json' else LEGACY_FIELDS
+        fields = JSON_FIELDS if format_name == 'json' else LEGACY_FIELDS + SCENARIO_FIELDS
         metadata_rows.append({key: metadata[key] for key in fields + TASK_FIELDS if key in metadata})
 
     # Use canonical names for analysis, with the established task-question alias.
@@ -166,7 +166,7 @@ def validate_result_groups(df):
     for key, allowed in [('phrasing_id', {'positive', 'negative'}), ('tone_id', {'friendly', 'unfriendly'})]:
         if not df[key].isin(allowed).all():
             raise ValueError(f'Unknown {key} value')
-    fields = [key for key in dict.fromkeys(JSON_FIELDS + LEGACY_FIELDS) if key in df]
+    fields = [key for key in dict.fromkeys(JSON_FIELDS + LEGACY_FIELDS + SCENARIO_FIELDS) if key in df]
     # Across-model checks also imply within-(model, situation) consistency.
     for grouping, columns in [('situation_id', fields),
                               ('id', fields + ['task_question_id', 'option_order', 'input', 'target'])]:

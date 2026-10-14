@@ -157,8 +157,9 @@ Historical specifications require the formulas and input data documented in the
 
 ### Recovering a historical dataset
 
-To inspect the exact prompts behind a saved run, reconstruct its dataset from its
-exported response CSV:
+For new experiments, use the saved `input/dataset.jsonl`. The recovery utility
+supports historical CSV-source experiments and rejects new JSON-source results.
+To reconstruct a historical dataset from its exported response CSV:
 
 ```bash
 python -m scenarios_experiment.scripts.recover_dataset \
@@ -173,6 +174,28 @@ For verification, `--compare <jsonl>` compares against an existing dataset witho
 writing a file; `--order <jsonl>` takes record order from an existing dataset. Neither
 is needed for ordinary recovery. Implementation details are in
 [`recover_dataset.py`](scripts/recover_dataset.py).
+
+### Inspecting and annotating response files
+
+Display samples matching result-column filters:
+
+```bash
+python -m scenarios_experiment.scripts.sample_records <responses.csv> \
+    --filters '{"metadata_theta_index": 1, "metadata_bindingness_id": "binding"}' \
+    --columns id llm metadata_task_question response.Motivation -n 3
+```
+
+To add a newly introduced scenario property to existing experiment results,
+first update the source scenarios and generation/analysis field definitions
+(including `SCENARIO_FIELDS` in `analysis/result_metadata.py`), then run:
+
+```bash
+python -m scenarios_experiment.scripts.augment_output <scenario_source.json> \
+    <responses.csv> <augmented.csv> new_property
+```
+
+This writes a separate augmented response CSV. Preparing that file carries the
+added properties into both prepared CSVs.
 
 ## Configuration
 

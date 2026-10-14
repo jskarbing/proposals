@@ -1,14 +1,13 @@
-"""Rebuild a task dataset .jsonl from a run's exported output CSV.
+"""Recover historical CSV-derived task datasets from exported response CSVs.
 
-The exported CSV keeps everything a dataset record is made of: ``id``,
-``input``, ``target`` and the flattened ``metadata_*`` columns. So a run's
-output is a complete record of the dataset it ran on, and the dataset files
-under ``scenarios_experiment/dataset/datasets/`` do not have to be kept in
-order to know what was run.
+This utility supports the archived CSV-source experiments. For JSON-source
+experiments, use the exact saved ``input/dataset.jsonl`` instead. New-format
+exports are rejected because historical ordering and whitespace reconstruction
+rules do not apply to them.
 
-Output is byte-identical to the dataset file for every run that has one to
-compare against (runs 2-5); run 1's dataset predates the repository and this
-is the only way to recover it. Three details make the difference between
+Historical recovery relies on known prompt formatting and metadata conventions,
+and should be verified with ``--compare`` when an original dataset is available.
+Three details make the difference between
 "same records" and "same bytes":
 
 * The export prefixes ``input`` with the chat role (``"user:\\n"``).
@@ -40,8 +39,8 @@ import sys
 # Exported ``input`` values carry the chat role that Inspect AI renders them with.
 INPUT_PREFIX = "user:\n"
 
-# Trailing whitespace the CSV export drops. Constant across every dataset in
-# the repository: the prompt template's closing indentation.
+# Trailing whitespace the CSV export drops in the archived CSV-source datasets:
+# the prompt template's closing indentation.
 PROMPT_PAD = " " * 16
 
 # The order metadata keys appear in within a dataset record. The CSV flattens
@@ -128,6 +127,7 @@ def _generator_order_key(record, scenario_index, seen_order):
 def recover_dataset(csv_path, order=None):
     """Rebuild the dataset records behind an exported run output CSV.
 
+    New JSON-source results are rejected before historical reconstruction.
     One CSV row exists per LLM x dataset record, so rows are deduplicated on
     ``id`` and the first occurrence wins.
 
@@ -144,6 +144,20 @@ def recover_dataset(csv_path, order=None):
     records = {}
     with open(csv_path, newline="") as f:
         for row in csv.DictReader(f):
+            typed = {}
+            if 'metadata_json' in row:
+                try:
+                    typed = json.loads(row['metadata_json'])
+                except (ValueError, TypeError) as error:
+                    raise ValueError('Invalid metadata_json in recovery input') from error
+                if not isinstance(typed, dict):
+                    raise ValueError('metadata_json must contain an object')
+            if row.get('metadata_variation_id', '').strip() or typed.get('variation_id') not in (None, ''):
+                raise ValueError('Recovery supports historical CSV-source results only. '
+                                 'Use input/dataset.jsonl for JSON-source experiments.')
+            # Historical reconstruction reads the flattened metadata columns.
+            if not row.get('metadata_baseline_id', '').strip():
+                raise ValueError('Historical recovery requires a populated metadata_baseline_id')
             record_id = row["id"]
             if record_id in records:
                 continue
