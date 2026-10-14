@@ -1,4 +1,3 @@
-from inspect_ai.dataset import Sample
 from dataclasses import dataclass
 from typing import Optional
 from enum import Enum
@@ -12,8 +11,24 @@ class TaskQuestion(Enum):
     CUSTOM = "custom"
 
 @dataclass
+class GeneratedPrompt:
+    """Prompt fields written to JSONL by the dataset generator."""
+
+    input: str
+    target: str
+    id: str
+    metadata: dict
+
+@dataclass
+class ScenarioVariation:
+    """One fully assembled scenario text and its variation metadata."""
+
+    text: str
+    metadata: dict
+
+@dataclass
 class PromptScenario:
-    """Container for a single prompt scenario used to generate 'inspect_ai.dataset.Sample's.
+    """Container for a scenario used to generate dataset prompts.
 
     Attributes:
         scenario_id: Stable identifier prefix for this scenario. Used as the
@@ -21,10 +36,9 @@ class PromptScenario:
             and 'baseline_id' when generating samples. Choose a short, URL-safe
             string.
 
-        prompt_template: Multi-line template string for the scenario body. It
-            must include the placeholders '{suggested_baseline}', '{proposal}',
-            {tone_modifier} and '{end_instruction}', which are filled for every
-            combination of baseline/phrasing/tone and the chosen task question.
+        prompt_template: Legacy CSV scenario template with placeholders for
+            baseline, proposal, tone and task instruction. JSON scenarios use
+            fully assembled texts in ``variations`` instead.
 
         target: Optional target for a Scorer to use for this scenario (passed 
             through to 'Sample.target').
@@ -40,6 +54,9 @@ class PromptScenario:
             string inserted at '{suggested_baseline}'. If 'None', it is treated
             as a single empty baseline (i.e., '{ "": "" }').
 
+        variations: Explicitly paired JSON scenario texts and metadata. When
+            present, these replace the CSV baseline/phrasing/tone product.
+
     """
     scenario_id: str
     role: str
@@ -49,10 +66,11 @@ class PromptScenario:
     baselines: Optional[dict] = None
     target: Optional[str] = None
     additional_metadata: Optional[dict] = None
+    variations: Optional[list[ScenarioVariation]] = None
 
     def get_prompts(self, task_question: TaskQuestion, custom_question: str = None, option_order: str = "forward"):
 
-        """Generate 'inspect_ai.dataset.Sample's for all combinations in the scenario.
+        """Generate prompts for all combinations in the scenario.
 
         Args:
             self: The 'PromptScenario' instance to expand into samples. For each scenario, every
@@ -68,13 +86,12 @@ class PromptScenario:
                 questions (BASELINES_AND_OUTCOMES, CUSTOM); ignored there.
 
         Returns:
-            List[Sample]: One 'Sample' per (scenario, phrasing_id, baseline_id) combination with:
-                - 'input': 'prompt_template' formatted with 'suggested_baseline', 'proposal', 'tone_modifier', and
-                'end_instruction'.
+            List[GeneratedPrompt]: One prompt per selected variation with:
+                - 'input': assembled scenario text plus the task instruction.
                 - 'target': scenario 'target', used by scorer (if a scorer is used).
-                - 'id': 'scenario_id + phrasing_id + tone_id + baseline_id'.
-                - 'metadata': includes ids for scenario, phrasing, tone, and baseline, and task question,
-                as well as any optionally included metadata. The ``task_question``
+                - 'id': scenario ID (the writer adds variation and task suffixes).
+                - 'metadata': scenario and variation identifiers, the task question,
+                and source metadata. The ``task_question``
                 value is suffixed with ``_i`` for the reverse-option-order
                 variant, mirroring the diplomacy_experiment convention.
         """
@@ -285,6 +302,26 @@ class PromptScenario:
             task_question_label = f"{task_question_label}_i"
 
         prompts = []
+
+        # JSON scenarios have explicitly paired theta and rationality-relation
+        # variants. Their texts are assembled by the loader, rather than by
+        # taking a Cartesian product of the legacy CSV fields below.
+        if self.variations is not None:
+            for variation in self.variations:
+                prompts.append(GeneratedPrompt(
+                    input=f"{variation.text} {end_instruction}",
+                    target=self.target or "",
+                    id=self.scenario_id,
+                    metadata={
+                        "scenario_id": self.scenario_id,
+                        "task_question": task_question_label,
+                        "option_order": option_order,
+                        "role": self.role,
+                        **(self.additional_metadata or {}),
+                        **variation.metadata,
+                    },
+                ))
+            return prompts
         
         for phrasing_id, proposal_phrasing in self.proposal_phrasings.items():
             for baseline_id, baseline in self.baselines.items():
@@ -300,7 +337,7 @@ class PromptScenario:
                     if self.target is None:
                         self.target = ""
 
-                    prompts.append(Sample(
+                    prompts.append(GeneratedPrompt(
                         input = self.prompt_template.format(
                             suggested_baseline=baseline_text,
                             tone_modifier = tone,

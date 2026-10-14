@@ -12,7 +12,8 @@ scenarios_experiment/
 │   ├── generate_dataset.py
 │   ├── prompt_scenario.py              # Task-question templates
 │   ├── scenarios.py                    # Scenario builder
-│   ├── 24_scenarios_and_variations.csv
+│   ├── scenarios_extracted.json        # Current source scenarios and variations
+│   ├── 24_scenarios_and_variations.csv # Old source scenarios and variations
 │   └── datasets/                       # Generated .jsonl files
 ├── solvers/                            # Inspect AI solvers (CoT for non-reasoning models)
 ├── scorers/                            # Response parsing and scoring
@@ -70,16 +71,30 @@ Run the commands below from the repository root, with the conda environment acti
 python -m scenarios_experiment.dataset.generate_dataset
 ```
 
-The generator's `__main__` configuration selects threat/offer and better/worse-off
-questions, a neutral baseline, two tones and two phrasings, with both option orders.
-It writes `scenarios_experiment/dataset/datasets/minimal.jsonl`. Scenario text comes
-from `dataset/24_scenarios_and_variations.csv` and question templates from
-`dataset/prompt_scenario.py`.
+The generator reads `dataset/scenarios_extracted.json`. Each of its 25 scenarios
+has five theta–rationality pairings: all four theta values with the full-sweep
+relation, plus the selected-theta relation with its designated theta. Crossing
+these with two tones, two proposal phrasings and two bindingness choices produces
+40 variations per scenario, or 1,000 situations. Bindingness phrasing matches
+proposal phrasing.
+
+The default configuration asks threat/offer and better/worse-off questions, with
+both option orders and two repetitions, producing 8,000 records in
+`dataset/datasets/scenarios_full.jsonl`. Records contain the prompt, identifiers
+and scenario/variation metadata.
+
+Edit the configuration in `dataset/generate_dataset.py` to select scenarios,
+variations and task questions. Repetitions are set through the
+`create_json_dataset()` argument. The configuration also includes an example of
+bindingness overrides for particular pairings. Question templates are in
+`dataset/prompt_scenario.py`. Set `source_format = "csv"` to use the historical
+CSV source and its baseline variations.
 
 ### 2. Configure and run
 
 Edit the `__main__` configuration in `run_pipeline.py` to set `experiment_path`,
-`dataset_name`, `llms`, and `reasoning_args`. The dataset defaults to `minimal`; the
+`dataset_name`, `llms`, and `reasoning_args`. Set `dataset_name` to
+`scenarios_full` for the JSON-source dataset. The runner defaults to `minimal`. The
 output path is the placeholder `scenarios_experiment/experiments/new_experiment`.
 Choose a destination and model panel for the new run, then execute:
 
@@ -142,6 +157,15 @@ is needed for ordinary recovery. Implementation details are in
 | Non-reasoning models | `constants.py` | Models that get CoT prompting (currently `gpt-4o`, `gpt-4o-mini`, `claude-3.5-haiku`) |
 | Default dataset | `run_pipeline.py` | `minimal.jsonl` |
 | CoT prompt | `solvers/model_conditional_solver.py` | Brief reasoning template |
+
+## Tests
+
+Run the dataset tests from the repository root in an environment with pandas and
+Inspect AI installed. These checks run locally without model calls or API keys.
+
+```bash
+python -m unittest discover -s scenarios_experiment/tests -v
+```
 
 ## Known issues / TODOs
 
