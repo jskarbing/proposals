@@ -73,8 +73,9 @@ python -m scenarios_experiment.dataset.generate_dataset
 ```
 
 The generator reads `dataset/scenarios_extracted.json`. Each of its 25 scenarios
-has five theta–rationality pairings: all four theta values with the full-sweep
-relation, plus the selected-theta relation with its designated theta. Crossing
+has five theta–rationality relation pairings: all four theta values with the
+full-sweep rationality relation, plus the selected-theta rationality relation
+with its designated theta. Crossing
 these with two tones, two proposal phrasings and two bindingness choices produces
 40 variations per scenario, or 1,000 situations. Bindingness phrasing matches
 proposal phrasing.
@@ -95,7 +96,7 @@ CSV source and its baseline variations.
 
 Edit the `__main__` configuration in `run_pipeline.py` to set `experiment_path`,
 `dataset_name`, `llms`, and `reasoning_args`. Set `dataset_name` to
-`scenarios_full` for the JSON-source dataset. The runner defaults to `minimal`. The
+`scenarios_full` for the JSON-source dataset (the default). The
 output path is the placeholder `scenarios_experiment/experiments/new_experiment`.
 Choose a destination and model panel for the new run, then execute:
 
@@ -109,9 +110,27 @@ inputs are protected against accidental replacement.
 
 Responses are exported to `run_output_data/`, including complete scenario and
 variation metadata as individual columns and a JSON representation preserving
-their types. The runner then calls `analyse_csv()` to analyse the results.
+their types. By default, the runner writes both prepared analysis CSVs and
+response coverage reports, then stops. Coverage reports distinguish missing
+samples, missing or unparseable answers, and invalid labels, using the saved
+input and configured model list.
 
-### 3. Analyse existing responses
+Set `prepare=False` in the `main()` call to stop after export. Set
+`fit_models=True` to invoke the existing statistical analysis after preparation.
+Review the analysis specification before fitting a new experiment.
+
+### 3. Prepare or analyse existing responses
+
+To prepare saved responses and check coverage without fitting or plotting:
+
+```bash
+python -m scenarios_experiment.analysis.prepare_results <responses.csv> <experiment_directory>
+```
+
+This writes `aggregated_data.csv`, `aggregated_data_with_reasoning.csv` and
+`response_coverage*` reports under `run_output_data/`. Historical experiments
+without a saved input still receive answer-quality checks, with exact sample
+coverage marked as unavailable.
 
 Use `scripts/export_csv_from_logs.py` to rebuild a CSV from saved Inspect AI logs if
 needed, then call `analyse_csv(csv_path, save_path)` from `analysis/analysis.py`.
@@ -130,7 +149,7 @@ Model comparisons require fits using the same outcome and observations.
 
 To generate descriptive plots without fitting models, call
 `analyse_csv(csv_path, save_path, raw_plots=True, fit_models=False)`.
-Every run writes prepared CSVs, invalid-response reports and kappa plots beneath
+Every analysis invocation writes prepared CSVs, response coverage reports and kappa plots beneath
 `save_path`. With `fit_models=True`, model outputs are also written to `glms/`.
 
 Historical specifications require the formulas and input data documented in the
@@ -160,7 +179,7 @@ is needed for ordinary recovery. Implementation details are in
 | Setting | Location | Notes |
 |---|---|---|
 | Non-reasoning models | `constants.py` | Models that get CoT prompting (currently `gpt-4o`, `gpt-4o-mini`, `claude-3.5-haiku`) |
-| Default dataset | `run_pipeline.py` | `minimal.jsonl` |
+| Default dataset | `run_pipeline.py` | `scenarios_full.jsonl` |
 | CoT prompt | `solvers/model_conditional_solver.py` | Brief reasoning template |
 
 ## Tests

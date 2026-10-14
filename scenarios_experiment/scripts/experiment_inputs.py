@@ -39,7 +39,7 @@ def _code_provenance():
 
 def preserve_experiment_input(dataset_path, experiment_path, *, models, reasoning_args,
                               evaluation_settings, generation_settings=None,
-                              reuse_existing=False):
+                              reuse_existing=False, stages=None):
     """Save exact JSONL bytes and a manifest, refusing conflicting existing input.
 
     Reuse requires an explicit flag, matching bytes and matching run settings.
@@ -57,6 +57,8 @@ def preserve_experiment_input(dataset_path, experiment_path, *, models, reasonin
         'evaluation': evaluation_settings,
         'generation': generation_settings,
     }
+    if stages is not None:
+        settings['stages'] = stages
     manifest = {
         'schema_version': 1,
         'created_at': datetime.now(timezone.utc).isoformat(),

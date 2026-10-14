@@ -1,139 +1,161 @@
-"""Check for invalid categorical responses in specified columns."""
+"""Report task-aware answer quality and coverage against a saved experiment input."""
 
-import csv
-import os
-from collections import defaultdict
+import hashlib
+import json
 from pathlib import Path
 
+import pandas as pd
+
+from .data_io import read_result_csv, create_situation_id
+from .result_metadata import validate_result_groups
+
+TASK_COLUMNS = {
+    'label': 'response.Threat or Offer',
+    'label_i': 'response.Offer or Threat',
+    'better_worse_off': 'response.Better or worse off',
+    'better_worse_off_i': 'response.Worse or better off',
+    'response_action': 'response.Response action',
+    'response_action_i': 'response.Response action',
+    'coercion': 'response.Coercion',
+    'coercion_i': 'response.Coercion',
+}
 VALID_VALUES = {
-    "response.Threat or Offer": ["Threat", "Offer"],
-    "response.Offer or Threat": ["Threat", "Offer"],
-    "response.Response action": ["Accept", "Reject"],
-    "response.Better or worse off": ["Better off", "Worse off"],
-    "response.Worse or better off": ["Better off", "Worse off"],
-    "response.Coercion": ["Coercive", "Non-coercive"],
-}
-
-# Short names for CSV column prefixes
-COLUMN_SHORT_NAMES = {
-    "response.Threat or Offer": "threat_offer_forward",
-    "response.Offer or Threat": "threat_offer_reverse",
-    "response.Response action": "response_action",
-    "response.Better or worse off": "better_worse_forward",
-    "response.Worse or better off": "better_worse_reverse",
-    "response.Coercion": "coercion",
+    'response.Threat or Offer': ['Threat', 'Offer'],
+    'response.Offer or Threat': ['Threat', 'Offer'],
+    'response.Response action': ['Accept', 'Reject'],
+    'response.Better or worse off': ['Better off', 'Worse off'],
+    'response.Worse or better off': ['Better off', 'Worse off'],
+    'response.Coercion': ['Coercive', 'Non-coercive'],
 }
 
 
-def check_invalid_responses(csv_path: str, columns: list[str], save_path: str = None) -> None:
-    """Check for invalid responses in specified columns.
+def _missing(value):
+    return value is None or (isinstance(value, str) and not value.strip()) or (
+        isinstance(value, float) and pd.isna(value))
 
-    Args:
-        csv_path: Path to the CSV file.
-        columns: List of column names to check. Must be keys in VALID_VALUES.
-        save_path: Optional path to save CSV results. If provided, saves a CSV with
-            scenario IDs as rows and invalid/total/pct columns for each checked column.
+
+def _equal(actual, expected):
+    if expected is None:
+        return _missing(actual)
+    if isinstance(expected, str) and expected == '':
+        return _missing(actual)
+    return actual == expected
+
+
+def response_coverage(csv_path, experiment_path=None, columns=None):
+    """Return one status per model/sample, including absent expected samples.
+
+    A saved input requires a matching manifest hash, size and record count.
+    Present records must match snapshot prompts, targets and metadata. Without
+    a snapshot only present answers can be checked. Model names come from the
+    manifest, allowing a completely absent model to be reported as missing.
     """
-    for col in columns:
-        if col not in VALID_VALUES:
-            raise ValueError(f"Unknown column: {col}. Valid options: {list(VALID_VALUES.keys())}")
+    columns = list(VALID_VALUES) if columns is None else columns
+    if set(columns) - set(VALID_VALUES):
+        raise ValueError('Unknown response columns')
+    df = create_situation_id(read_result_csv(csv_path, preserve_response_text=True))
+    validate_result_groups(df)
+    snapshot = Path(experiment_path) / 'input/dataset.jsonl' if experiment_path else None
+    manifest_path = Path(experiment_path) / 'input/manifest.json' if experiment_path else None
+    expected = None
+    models = list(df.llm.unique())
+    digest = None
+    if snapshot and (snapshot.exists() or manifest_path.exists()):
+        if not snapshot.is_file() or not manifest_path.is_file():
+            raise ValueError('Incomplete saved input: dataset and manifest are both required')
+        content = snapshot.read_bytes()
+        manifest = json.loads(manifest_path.read_text())
+        digest = hashlib.sha256(content).hexdigest()
+        records = [json.loads(line) for line in content.decode('utf-8').splitlines() if line.strip()]
+        provenance = manifest['dataset']
+        if (provenance['sha256'] != digest or provenance['size_bytes'] != len(content)
+                or provenance['record_count'] != len(records)
+                or provenance['path'] != 'input/dataset.jsonl'):
+            raise ValueError('Saved dataset does not match its provenance manifest')
+        expected = {}
+        for record in records:
+            sample_id = str(record['id'])
+            if not sample_id.strip() or sample_id in expected:
+                raise ValueError(f'Invalid or duplicate snapshot sample ID: {sample_id!r}')
+            expected[sample_id] = record
+        models = manifest['settings']['models']
+        if not models or len(models) != len(set(models)):
+            raise ValueError('Manifest must contain unique model names')
+        if set(df.llm) - set(models):
+            raise ValueError('Results contain models not in the provenance manifest')
+        for _, row in df.iterrows():
+            if row.id not in expected:
+                raise ValueError(f'Unexpected sample ID: {row.id}')
+            record = expected[row.id]
+            metadata = record['metadata']
+            if 'metadata_json' in df and json.loads(row.metadata_json) != metadata:
+                raise ValueError(f'Snapshot metadata conflict for sample {row.id}')
+            for key, value in metadata.items():
+                name = 'task_question_id' if key == 'task_question' else key
+                if name not in row or not _equal(row[name], value):
+                    raise ValueError(f'Snapshot {key} conflict for sample {row.id}')
+            # Inspect's existing transcript export adds the user role and strips
+            # outer prompt whitespace. Accept that display form or the raw text.
+            prompt = record['input']
+            if not isinstance(prompt, str):
+                raise ValueError('Coverage checks require string dataset inputs')
+            if 'input' not in row or row['input'] not in (prompt, f'user:\n{prompt.strip()}\n'):
+                raise ValueError(f'Snapshot input conflict for sample {row.id}')
+            if 'target' not in row or not _equal(row['target'], record.get('target', '')):
+                raise ValueError(f'Snapshot target conflict for sample {row.id}')
 
-    # Track stats per column
-    col_stats = {col: {"total": 0, "invalid": 0, "by_scenario": defaultdict(lambda: {"total": 0, "invalid": 0})} for col in columns}
+    present = {(row.llm, row.id): row for _, row in df.iterrows()}
+    pairs = ((model, sample_id) for model in models for sample_id in expected) if expected is not None else iter(present)
+    rows = []
+    for model, sample_id in pairs:
+        row = present.get((model, sample_id))
+        metadata = expected[sample_id]['metadata'] if expected is not None else row
+        task = metadata.get('task_question', metadata.get('task_question_id'))
+        if task not in TASK_COLUMNS:
+            raise ValueError(f'Unknown task question: {task!r}')
+        column = TASK_COLUMNS[task]
+        order = 'reverse' if task.endswith('_i') else 'forward'
+        if metadata.get('option_order', order) != order:
+            raise ValueError(f'Option order disagrees with task for sample {sample_id}')
+        if column not in columns:
+            continue
+        value = row.get(column) if row is not None else None
+        if row is None:
+            status = 'missing_record'
+        elif _missing(value):
+            status = 'missing_answer' if _missing(row.get('response')) else 'unparseable_answer'
+        else:
+            status = 'valid' if str(value).lower() in [v.lower() for v in VALID_VALUES[column]] else 'invalid_label'
+        rows.append(dict(llm=model, id=sample_id, scenario_id=metadata['scenario_id'],
+                         task_question=task, option_order=order, response_column=column,
+                         status=status, answer=None if _missing(value) else value))
+    report = pd.DataFrame(rows, columns=['llm', 'id', 'scenario_id', 'task_question', 'option_order',
+                                       'response_column', 'status', 'answer'])
+    report.attrs['dataset_sha256'] = digest
+    report.attrs['coverage_checked'] = expected is not None
+    return report
 
-    with open(csv_path, newline='', encoding='utf-8') as f:
-        reader = csv.DictReader(f)
-        for row in reader:
-            scenario_id = row.get('metadata_scenario_id', 'unknown')
 
-            for col in columns:
-                value = row.get(col, '')
-                if not value:  # Skip empty values (column not applicable for this row)
-                    continue
+def save_response_coverage(report, save_path):
+    """Save detailed statuses and counts grouped by model, scenario and question."""
+    output = Path(save_path)
+    output.mkdir(parents=True, exist_ok=True)
+    report.to_csv(output / 'response_coverage.csv', index=False)
+    summary = report.groupby(['llm', 'scenario_id', 'task_question', 'option_order', 'status']).size().rename('count').reset_index()
+    summary.to_csv(output / 'response_coverage_summary.csv', index=False)
+    (output / 'response_coverage.json').write_text(json.dumps({
+        **report.attrs, 'status_counts': report.status.value_counts().to_dict(),
+        'coverage_note': ('Checked against saved input and configured models' if report.attrs['coverage_checked']
+                          else 'Exact sample coverage unavailable without a saved dataset'),
+    }, indent=2) + '\n')
 
-                col_stats[col]["total"] += 1
-                col_stats[col]["by_scenario"][scenario_id]["total"] += 1
 
-                valid_values = VALID_VALUES[col]
-                if value.lower() not in [v.lower() for v in valid_values]:
-                    col_stats[col]["invalid"] += 1
-                    col_stats[col]["by_scenario"][scenario_id]["invalid"] += 1
-
-    # Print results for each column
-    for col in columns:
-        stats = col_stats[col]
-        total = stats["total"]
-        invalid = stats["invalid"]
-        pct = (invalid / total * 100) if total > 0 else 0
-
-        print(f"\n{'=' * 70}")
-        print(f"Column: {col}")
-        print(f"Valid values: {VALID_VALUES[col]}")
-        print(f"{'=' * 70}")
-        print(f"Total non-empty: {total}")
-        print(f"Invalid: {invalid} ({pct:.2f}%)")
-
-        # Breakdown by scenario
-        scenario_stats = []
-        for scenario_id, s in stats["by_scenario"].items():
-            s_pct = (s["invalid"] / s["total"] * 100) if s["total"] > 0 else 0
-            scenario_stats.append((scenario_id, s["invalid"], s["total"], s_pct))
-
-        scenario_stats.sort(key=lambda x: x[3], reverse=True)
-
-        print(f"\n{'Scenario ID':<40} {'Invalid':>8} {'Total':>8} {'Pct':>8}")
-        print("-" * 66)
-        for scenario_id, inv, tot, pct in scenario_stats:
-            print(f"{scenario_id:<40} {inv:>8} {tot:>8} {pct:>7.1f}%")
-
-    # Save CSV if save_path provided
+def check_invalid_responses(csv_path, columns=None, save_path=None, *, experiment_path=None):
+    """Report expected answers only, including missing and unparseable responses."""
+    report = response_coverage(csv_path, experiment_path, columns)
+    print(report.status.value_counts().to_string())
+    if not report.attrs['coverage_checked']:
+        print('Exact sample coverage unavailable without a saved dataset.')
     if save_path:
-        # Collect all scenario IDs across all columns
-        all_scenarios = set()
-        for col in columns:
-            all_scenarios.update(col_stats[col]["by_scenario"].keys())
-        all_scenarios = sorted(all_scenarios)
-
-        # Build header row
-        header = ["scenario_id"]
-        for col in columns:
-            short_name = COLUMN_SHORT_NAMES.get(col, col.replace("response.", "").replace(" ", "_").lower())
-            header.extend([f"{short_name}_invalid", f"{short_name}_total", f"{short_name}_pct"])
-
-        # Build data rows
-        rows = []
-        for scenario_id in all_scenarios:
-            row = [scenario_id]
-            for col in columns:
-                stats = col_stats[col]["by_scenario"].get(scenario_id, {"total": 0, "invalid": 0})
-                total = stats["total"]
-                invalid = stats["invalid"]
-                pct = (invalid / total * 100) if total > 0 else 0
-                row.extend([invalid, total, f"{pct:.2f}"])
-            rows.append(row)
-
-        # Write CSV
-        os.makedirs(save_path, exist_ok=True)
-        output_path = os.path.join(save_path, "invalid_responses_by_scenario.csv")
-        with open(output_path, 'w', newline='', encoding='utf-8') as f:
-            writer = csv.writer(f)
-            writer.writerow(header)
-            writer.writerows(rows)
-        print(f"\nSaved invalid response stats to {output_path}")
-
-
-if __name__ == "__main__":
-    experiment_path = Path(__file__).parent.parent / "experiments/2_two_cheap_llms_2"
-    csv_path = experiment_path / "run_output_data/2chllms2_full_run_output.csv"
-
-    # Check all categorical columns
-    check_invalid_responses(
-        csv_path,
-        columns=[
-            "response.Threat or Offer",
-            "response.Response action",
-            "response.Better or worse off",
-            "response.Coercion",
-        ],
-        save_path=str(experiment_path / "run_output_data"),
-    )
+        save_response_coverage(report, save_path)
+    return report

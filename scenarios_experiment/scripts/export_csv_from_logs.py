@@ -176,8 +176,8 @@ CustomColumns: list[Column] = [
     SampleColumn("id", path="id", required=True, type=str),
     EvalColumn("llm", path="eval.model"),
     EvalColumn("metadata", path="eval.metadata"),
-    SampleColumn("input", path=sample_input_as_str, required=True),
-    SampleColumn("target", path="target", required=True, value=list_as_str),
+    SampleColumn("input", path=sample_input_as_str, required=True, full=True),
+    SampleColumn("target", path="target", required=True, value=list_as_str, full=True),
     SampleColumn("score_*", path="scores", value=score_values),
 ]
 

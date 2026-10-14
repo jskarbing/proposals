@@ -7,11 +7,17 @@ import pandas as pd
 from .result_metadata import parse_result_metadata, validate_result_groups
 
 
-def read_result_csv(path):
-    """Load responses normally but preserve literal metadata cells for comparison."""
+def read_result_csv(path, *, preserve_response_text=False):
+    """Read literal metadata, optionally keeping response text for quality checks.
+
+    Literal responses distinguish invalid labels such as "NA" from empty cells.
+    Normal preparation retains pandas' existing missing-value handling.
+    """
     with open(path, newline='', encoding='utf-8') as handle:
         headers = next(csv.reader(handle))
     converters = {key: str for key in headers if key.startswith('metadata_') or key in ('id', 'llm')}
+    if preserve_response_text:
+        converters.update({key: str for key in headers if key == 'response' or key.startswith('response.')})
     df = pd.read_csv(path, converters=converters)
     if df.empty:
         raise ValueError('Result CSV contains no responses')

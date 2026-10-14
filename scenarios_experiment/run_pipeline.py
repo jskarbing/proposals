@@ -101,13 +101,17 @@ def _build_models_with_configs(llm_names, reasoning_args):
 
 
 def main(dataset_name, llms, reasoning_args, experiment_path, *, dataset_path=None,
-         generation_settings=None, reuse_existing_input=False):
-    """Run the end-to-end evaluation, logging, CSV export and analysis.
+         generation_settings=None, reuse_existing_input=False,
+         prepare=True, fit_models=False):
+    """Evaluate and export responses, optionally prepare results and fit models.
 
     Args:
         dataset_name: Dataset name, or None when dataset_path is supplied.
         dataset_path: Optional explicit source JSONL path.
         generation_settings: Known generation settings, or None when unknown.
+        prepare: Write prepared data and response coverage reports (default True).
+        fit_models: Explicitly invoke existing statistical analysis after preparation.
+            Requires prepare=True. Existing formulas are used unchanged.
         reuse_existing_input: Verify and reuse an existing matching snapshot.
         llms: List of LLM identifier strings (e.g. ``"anthropic/claude-sonnet-4-6"``).
         reasoning_args: Dictionary of reasoning configuration applied to each
@@ -116,9 +120,12 @@ def main(dataset_name, llms, reasoning_args, experiment_path, *, dataset_path=No
             CSVs and analysis output should be written.
 
     Returns:
-        None
+        Path to the exported response CSV.
     """
 
+    if fit_models and not prepare:
+        raise ValueError('fit_models=True requires prepare=True')
+    stages = {'evaluate': True, 'export': True, 'prepare': prepare, 'fit_models': fit_models}
     evaluation_settings = {
         "fail_on_error": 2, "continue_on_fail": False, "max_retries": 2,
     }
@@ -126,7 +133,7 @@ def main(dataset_name, llms, reasoning_args, experiment_path, *, dataset_path=No
     snapshot = preserve_experiment_input(
         source, experiment_path, models=llms, reasoning_args=reasoning_args,
         evaluation_settings=evaluation_settings, generation_settings=generation_settings,
-        reuse_existing=reuse_existing_input,
+        reuse_existing=reuse_existing_input, stages=stages,
     )
     tasks = [distinguish_threats_and_offers(dataset_path=str(snapshot))]
 
@@ -160,18 +167,20 @@ def main(dataset_name, llms, reasoning_args, experiment_path, *, dataset_path=No
     csv_path = export_csv_from_logs(log_paths, experiment_path)
     print(f'Finished creating CSV file at {csv_path}.')
 
-    # Import fitting dependencies only after evaluation and export.
-    from .analysis.analysis import analyse_csv
-
-    # Analyse the CSV file
-    analyse_csv(csv_path, save_path = experiment_path)
+    if prepare:
+        from .analysis.prepare_results import prepare_results
+        prepare_results(csv_path, experiment_path)
+    if fit_models:
+        from .analysis.analysis import analyse_csv
+        analyse_csv(csv_path, save_path=experiment_path, fit_models=True)
+    return csv_path
 
 
 if __name__ == "__main__":
     # Replace this placeholder with the output directory for your experiment before running.
     experiment_path = "scenarios_experiment/experiments/new_experiment"
 
-    dataset_name = 'minimal'
+    dataset_name = 'scenarios_full'
     reasoning_args = {
         "effort": "medium",
         "summary": "auto",
