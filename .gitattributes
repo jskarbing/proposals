@@ -16,3 +16,6 @@ diplomacy_experiment/experiments/**/*.tex -filter -diff -merge text
 # .nc / .pkl / .png beside them stay in LFS.
 **/glms*/**/*.csv        -filter -diff -merge text
 **/glmm_results/**/*.csv -filter -diff -merge text
+
+# Small provenance manifests alongside LFS experiment input snapshots.
+scenarios_experiment/experiments/**/input/manifest.json -filter diff merge text

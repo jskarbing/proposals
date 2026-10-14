@@ -32,6 +32,7 @@ Analysis outputs use this layout:
 
 ```
 experiments/<name>/
+├── input/             # Exact dataset.jsonl and provenance manifest.json
 ├── run_logs/          # Inspect AI evaluation logs
 ├── run_output_data/   # Exported responses and aggregated analysis inputs
 ├── glms/
@@ -102,9 +103,13 @@ Choose a destination and model panel for the new run, then execute:
 python -m scenarios_experiment.run_pipeline
 ```
 
-The runner collects model responses, exports a CSV and calls `analyse_csv()` to fit
-and analyse it. A separate analysis invocation is only needed when analysing existing
-responses.
+Before evaluation, the runner saves the exact dataset and a provenance manifest
+in the experiment's `input/` directory, then evaluates that saved copy. Existing
+inputs are protected against accidental replacement.
+
+Responses are exported to `run_output_data/`, including complete scenario and
+variation metadata as individual columns and a JSON representation preserving
+their types. The runner then calls `analyse_csv()` to analyse the results.
 
 ### 3. Analyse existing responses
 
@@ -160,8 +165,9 @@ is needed for ordinary recovery. Implementation details are in
 
 ## Tests
 
-Run the dataset tests from the repository root in an environment with pandas and
-Inspect AI installed. These checks run locally without model calls or API keys.
+Run the tests from the repository root in an environment with pandas, pyarrow
+and Inspect AI installed. Export tests use Inspect’s local mock model and
+temporary experiment directories, with no provider calls or API keys.
 
 ```bash
 python -m unittest discover -s scenarios_experiment/tests -v

@@ -7,11 +7,10 @@ from dotenv import load_dotenv
 load_dotenv()
 
 from inspect_ai import eval, eval_retry
-from inspect_ai.log import list_eval_logs
 from inspect_ai.model import GenerateConfig, get_model
 
 from .scripts.export_csv_from_logs import export_csv_from_logs
-from .analysis.analysis import analyse_csv
+from .scripts.experiment_inputs import resolve_dataset_path, preserve_experiment_input
 from .task import distinguish_threats_and_offers
 from .constants import NON_REASONING_LLMS
 
@@ -101,11 +100,15 @@ def _build_models_with_configs(llm_names, reasoning_args):
     return models
 
 
-def main(tasks, llms, reasoning_args, experiment_path):
+def main(dataset_name, llms, reasoning_args, experiment_path, *, dataset_path=None,
+         generation_settings=None, reuse_existing_input=False):
     """Run the end-to-end evaluation, logging, CSV export and analysis.
 
     Args:
-        tasks: Sequence of ``inspect_ai.Task`` instances to evaluate.
+        dataset_name: Dataset name, or None when dataset_path is supplied.
+        dataset_path: Optional explicit source JSONL path.
+        generation_settings: Known generation settings, or None when unknown.
+        reuse_existing_input: Verify and reuse an existing matching snapshot.
         llms: List of LLM identifier strings (e.g. ``"anthropic/claude-sonnet-4-6"``).
         reasoning_args: Dictionary of reasoning configuration applied to each
             reasoning model: ``effort`` and ``summary`` (OpenAI only).
@@ -115,6 +118,17 @@ def main(tasks, llms, reasoning_args, experiment_path):
     Returns:
         None
     """
+
+    evaluation_settings = {
+        "fail_on_error": 2, "continue_on_fail": False, "max_retries": 2,
+    }
+    source = resolve_dataset_path(dataset_name, dataset_path)
+    snapshot = preserve_experiment_input(
+        source, experiment_path, models=llms, reasoning_args=reasoning_args,
+        evaluation_settings=evaluation_settings, generation_settings=generation_settings,
+        reuse_existing=reuse_existing_input,
+    )
+    tasks = [distinguish_threats_and_offers(dataset_path=str(snapshot))]
 
     log_dir = f"{experiment_path}/run_logs"
 
@@ -128,9 +142,7 @@ def main(tasks, llms, reasoning_args, experiment_path):
         tasks,
         model=models,
         log_dir=log_dir,
-        fail_on_error = 2,
-        continue_on_fail = False,
-        max_retries=2,
+        **evaluation_settings,
     )
 
     for i, log in enumerate(logs):
@@ -148,6 +160,9 @@ def main(tasks, llms, reasoning_args, experiment_path):
     csv_path = export_csv_from_logs(log_paths, experiment_path)
     print(f'Finished creating CSV file at {csv_path}.')
 
+    # Import fitting dependencies only after evaluation and export.
+    from .analysis.analysis import analyse_csv
+
     # Analyse the CSV file
     analyse_csv(csv_path, save_path = experiment_path)
 
@@ -157,7 +172,6 @@ if __name__ == "__main__":
     experiment_path = "scenarios_experiment/experiments/new_experiment"
 
     dataset_name = 'minimal'
-    tasks = [distinguish_threats_and_offers(dataset_name)]
     reasoning_args = {
         "effort": "medium",
         "summary": "auto",
@@ -177,4 +191,4 @@ if __name__ == "__main__":
         "openrouter/google/gemini-3-flash-preview",
         ]
 
-    main(tasks, llms, reasoning_args, experiment_path)
+    main(dataset_name, llms, reasoning_args, experiment_path)
