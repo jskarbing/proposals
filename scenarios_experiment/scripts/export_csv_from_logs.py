@@ -165,13 +165,19 @@ SampleAssistantMessage: list[Column] = [
     SampleColumn("response", path=get_response_str, required=True, full=True)
 ]
 
+def get_metadata_json(sample: EvalSample) -> str:
+    """Preserve full sample metadata values and types alongside flat columns."""
+    return json.dumps(sample.metadata, ensure_ascii=False)
+
+
 CustomColumns: list[Column] = [
-    SampleColumn("metadata_*", path="metadata"),
+    SampleColumn("metadata_*", path="metadata", full=True),
+    SampleColumn("metadata_json", path=get_metadata_json, full=True, required=True),
     SampleColumn("id", path="id", required=True, type=str),
     EvalColumn("llm", path="eval.model"),
     EvalColumn("metadata", path="eval.metadata"),
-    SampleColumn("input", path=sample_input_as_str, required=True),
-    SampleColumn("target", path="target", required=True, value=list_as_str),
+    SampleColumn("input", path=sample_input_as_str, required=True, full=True),
+    SampleColumn("target", path="target", required=True, value=list_as_str, full=True),
     SampleColumn("score_*", path="scores", value=score_values),
 ]
 
@@ -180,12 +186,11 @@ def export_csv_from_logs(log_paths, experiment_path):
     """Create a CSV of evaluation samples from one or more Inspect logs.
 
     Args:
-        log_paths: List of log file paths whose samples should populate the
-            CSV. If not provided, defaults to a list containing only the most
-            recent eval log.
+        log_paths: Log file paths whose samples should populate the CSV.
+        experiment_path: Experiment directory containing run_output_data.
 
     Returns:
-        str: Path to the generated CSV file in the ``outputs/`` directory.
+        str: Path to the generated CSV in the experiment's run_output_data.
     """
 
     # Create dataframe from logs.

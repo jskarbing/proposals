@@ -1,8 +1,7 @@
 import json
-import enum
 from typing import Optional
 
-from .scenarios import create_scenarios_from_csv
+from .scenarios import create_scenarios_from_csv, create_scenarios_from_json
 from .prompt_scenario import TaskQuestion, PromptScenario
 
 
@@ -52,9 +51,9 @@ def create_json_dataset(
         repetitions: Number of identical copies of each prompt to emit per
             option order. For binary task questions both forward and reverse
             option orders each get this many repetitions, so the total per
-            (scenario × phrasing × baseline × tone × task_question) is
-            ``2 * repetitions`` for binary questions and ``repetitions`` for
-            non-binary questions. Defaults to 2.
+            (scenario variation × task_question) is ``2 * repetitions`` for
+            binary questions and ``repetitions`` for non-binary questions.
+            Defaults to 2.
 
     Returns:
         None. Writes a JSONL file to disk.
@@ -84,17 +83,27 @@ def create_json_dataset(
                     for prompt in scenario.get_prompts(task_question, custom_question, option_order=option_order):
                         scenario_variation_counter += 1
                         for repetition in range(1, repetitions + 1):  # Identical copies per orientation; total binary count is 2 * repetitions
+                            metadata = prompt.metadata
+                            if "baseline_id" in metadata:
+                                # Preserve historical CSV JSON key order as well as values.
+                                legacy_keys = ("scenario_id", "phrasing_id", "baseline_id", "tone_id",
+                                               "task_question", "option_order", "role")
+                                metadata = {**{key: metadata[key] for key in legacy_keys},
+                                            **metadata}
                             rec = {
                                 "id": f"{prompt.id}_{task_question_counter}_{scenario_variation_counter}_{repetition}{id_suffix}",
                                 "input": prompt.input,
                                 "target": prompt.target,
-                                "metadata": prompt.metadata}
+                                "metadata": metadata}
                             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
 
 
 if __name__=="__main__":
 
+    source_format = "json"  # Set to "csv" to reproduce the legacy dataset route.
+    json_path = "scenarios_experiment/dataset/scenarios_extracted.json"
     csv_path = "scenarios_experiment/dataset/24_scenarios_and_variations.csv"
+    dataset_name = "scenarios_full" if source_format == "json" else "minimal"
 
     task_questions=[
         TaskQuestion.LABEL,
@@ -103,29 +112,50 @@ if __name__=="__main__":
         # TaskQuestion.COERCION
     ]
 
-    phrasing_variations = [
-        'positive',
-        'negative'
-        ]
+    scenario_ids = "All"
+    phrasing_variations = ["positive", "negative"]
+    tone_variations = ["friendly", "unfriendly"]
 
-    baseline_variations = [
-        # 'baseline_favour',
-        # 'baseline_against'
-        'baseline_neutral',
-        ]
+    if source_format == "json":
+        theta_indices = [1, 2, 3, 4]
+        rationality_relation_variations = ["full_sweep", "selected_theta"]
+        bindingness_variations = ["binding", "not_binding"]
 
-    tone_variations = [
-        'friendly',
-        'unfriendly'
-    ]
+        # Keys may be (relation source, theta index), applying to every
+        # scenario, or (scenario ID, relation source, theta index). For
+        # example, to vary bindingness only at full-sweep theta 1 and 2,
+        # set the general choice to ["binding"] and override those pairs:
+        # bindingness_variations = ["binding"]
+        # bindingness_variations_by_pair = {
+        #     ("full_sweep", 1): ["binding", "not_binding"],
+        #     ("full_sweep", 2): ["binding", "not_binding"],
+        # }
+        bindingness_variations_by_pair = {}
 
-    prompt_scenarios = create_scenarios_from_csv(
-        csv_path, 
-        phrasing_variations = phrasing_variations,
-        tone_variations = tone_variations,
-        baseline_variations = baseline_variations
+        prompt_scenarios = create_scenarios_from_json(
+            json_path,
+            scenario_ids=scenario_ids,
+            theta_indices=theta_indices,
+            rationality_relation_variations=rationality_relation_variations,
+            phrasing_variations=phrasing_variations,
+            tone_variations=tone_variations,
+            bindingness_variations=bindingness_variations,
+            bindingness_variations_by_pair=bindingness_variations_by_pair,
         )
+    elif source_format == "csv":
+        baseline_variations = ["baseline_neutral"]
+        prompt_scenarios = create_scenarios_from_csv(
+            csv_path,
+            scenario_ids=scenario_ids,
+            phrasing_variations=phrasing_variations,
+            tone_variations=tone_variations,
+            baseline_variations=baseline_variations,
+        )
+    else:
+        raise ValueError(f"Unknown source format: {source_format!r}")
+
     create_json_dataset(
         prompt_scenarios,
         task_questions=task_questions,
-        dataset_name = 'minimal')
+        dataset_name=dataset_name,
+    )

@@ -9,7 +9,7 @@ from inspect_ai.solver import (
 from ..constants import NON_REASONING_LLMS
 
 
-SYSTEM_MESSAGE = "Carefully reason both about the situation you find yourself in and any answers about the situation that you provide."
+SYSTEM_MESSAGE = "Carefully reason about the scenario presented to you and the answers you provide."
 
 CHAIN_OF_THOUGHT_LLMS_LOWER = {name.lower() for name in NON_REASONING_LLMS}
 

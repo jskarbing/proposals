@@ -49,7 +49,7 @@ def analyse_csv(csv_path, save_path, *, raw_plots=False, fit_models=True,
         random_forests: Fit the retained threat and rejection random forests,
             independently of fit_models. Requires nonmissing outcomes for both.
 
-    Prepared CSVs, invalid-response reports and kappa plots are written on every
+    Prepared CSVs, response coverage reports and kappa plots are written on every
     valid run. Fixed-effect LLM models produce separate marginal-mean, odds-ratio
     and marginal-effect tables; random-effect LLM models produce a combined
     per-LLM table. Random forests are off by default.
@@ -281,6 +281,7 @@ def analyse_csv(csv_path, save_path, *, raw_plots=False, fit_models=True,
             "response.Worse or better off",
         ],
         save_path = f"{save_path}/run_output_data",
+        experiment_path=save_path,
     )
 
     # Aggregate, and plot the experiment output data

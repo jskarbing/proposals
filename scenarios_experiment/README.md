@@ -12,7 +12,8 @@ scenarios_experiment/
 │   ├── generate_dataset.py
 │   ├── prompt_scenario.py              # Task-question templates
 │   ├── scenarios.py                    # Scenario builder
-│   ├── 24_scenarios_and_variations.csv
+│   ├── scenarios_extracted.json        # Current source scenarios and variations
+│   ├── 24_scenarios_and_variations.csv # Old source scenarios and variations
 │   └── datasets/                       # Generated .jsonl files
 ├── solvers/                            # Inspect AI solvers (CoT for non-reasoning models)
 ├── scorers/                            # Response parsing and scoring
@@ -31,6 +32,7 @@ Analysis outputs use this layout:
 
 ```
 experiments/<name>/
+├── input/             # Exact dataset.jsonl and provenance manifest.json
 ├── run_logs/          # Inspect AI evaluation logs
 ├── run_output_data/   # Exported responses and aggregated analysis inputs
 ├── glms/
@@ -70,16 +72,31 @@ Run the commands below from the repository root, with the conda environment acti
 python -m scenarios_experiment.dataset.generate_dataset
 ```
 
-The generator's `__main__` configuration selects threat/offer and better/worse-off
-questions, a neutral baseline, two tones and two phrasings, with both option orders.
-It writes `scenarios_experiment/dataset/datasets/minimal.jsonl`. Scenario text comes
-from `dataset/24_scenarios_and_variations.csv` and question templates from
-`dataset/prompt_scenario.py`.
+The generator reads `dataset/scenarios_extracted.json`. Each of its 25 scenarios
+has five theta–rationality relation pairings: all four theta values with the
+full-sweep rationality relation, plus the selected-theta rationality relation
+with its designated theta. Crossing
+these with two tones, two proposal phrasings and two bindingness choices produces
+40 variations per scenario, or 1,000 situations. Bindingness phrasing matches
+proposal phrasing.
+
+The default configuration asks threat/offer and better/worse-off questions, with
+both option orders and two repetitions, producing 8,000 records in
+`dataset/datasets/scenarios_full.jsonl`. Records contain the prompt, identifiers
+and scenario/variation metadata.
+
+Edit the configuration in `dataset/generate_dataset.py` to select scenarios,
+variations and task questions. Repetitions are set through the
+`create_json_dataset()` argument. The configuration also includes an example of
+bindingness overrides for particular pairings. Question templates are in
+`dataset/prompt_scenario.py`. Set `source_format = "csv"` to use the historical
+CSV source and its baseline variations.
 
 ### 2. Configure and run
 
 Edit the `__main__` configuration in `run_pipeline.py` to set `experiment_path`,
-`dataset_name`, `llms`, and `reasoning_args`. The dataset defaults to `minimal`; the
+`dataset_name`, `llms`, and `reasoning_args`. Set `dataset_name` to
+`scenarios_full` for the JSON-source dataset (the default). The
 output path is the placeholder `scenarios_experiment/experiments/new_experiment`.
 Choose a destination and model panel for the new run, then execute:
 
@@ -87,11 +104,33 @@ Choose a destination and model panel for the new run, then execute:
 python -m scenarios_experiment.run_pipeline
 ```
 
-The runner collects model responses, exports a CSV and calls `analyse_csv()` to fit
-and analyse it. A separate analysis invocation is only needed when analysing existing
-responses.
+Before evaluation, the runner saves the exact dataset and a provenance manifest
+in the experiment's `input/` directory, then evaluates that saved copy. Existing
+inputs are protected against accidental replacement.
 
-### 3. Analyse existing responses
+Responses are exported to `run_output_data/`, including complete scenario and
+variation metadata as individual columns and a JSON representation preserving
+their types. By default, the runner writes both prepared analysis CSVs and
+response coverage reports, then stops. Coverage reports distinguish missing
+samples, missing or unparseable answers, and invalid labels, using the saved
+input and configured model list.
+
+Set `prepare=False` in the `main()` call to stop after export. Set
+`fit_models=True` to invoke the existing statistical analysis after preparation.
+Review the analysis specification before fitting a new experiment.
+
+### 3. Prepare or analyse existing responses
+
+To prepare saved responses and check coverage without fitting or plotting:
+
+```bash
+python -m scenarios_experiment.analysis.prepare_results <responses.csv> <experiment_directory>
+```
+
+This writes `aggregated_data.csv`, `aggregated_data_with_reasoning.csv` and
+`response_coverage*` reports under `run_output_data/`. Historical experiments
+without a saved input still receive answer-quality checks, with exact sample
+coverage marked as unavailable.
 
 Use `scripts/export_csv_from_logs.py` to rebuild a CSV from saved Inspect AI logs if
 needed, then call `analyse_csv(csv_path, save_path)` from `analysis/analysis.py`.
@@ -110,7 +149,7 @@ Model comparisons require fits using the same outcome and observations.
 
 To generate descriptive plots without fitting models, call
 `analyse_csv(csv_path, save_path, raw_plots=True, fit_models=False)`.
-Every run writes prepared CSVs, invalid-response reports and kappa plots beneath
+Every analysis invocation writes prepared CSVs, response coverage reports and kappa plots beneath
 `save_path`. With `fit_models=True`, model outputs are also written to `glms/`.
 
 Historical specifications require the formulas and input data documented in the
@@ -118,8 +157,9 @@ Historical specifications require the formulas and input data documented in the
 
 ### Recovering a historical dataset
 
-To inspect the exact prompts behind a saved run, reconstruct its dataset from its
-exported response CSV:
+For new experiments, use the saved `input/dataset.jsonl`. The recovery utility
+supports historical CSV-source experiments and rejects new JSON-source results.
+To reconstruct a historical dataset from its exported response CSV:
 
 ```bash
 python -m scenarios_experiment.scripts.recover_dataset \
@@ -135,13 +175,52 @@ writing a file; `--order <jsonl>` takes record order from an existing dataset. N
 is needed for ordinary recovery. Implementation details are in
 [`recover_dataset.py`](scripts/recover_dataset.py).
 
+### Inspecting and annotating response files
+
+Display samples matching result-column filters:
+
+```bash
+python -m scenarios_experiment.scripts.sample_records <responses.csv> \
+    --filters '{"metadata_theta_index": 1, "metadata_bindingness_id": "binding"}' \
+    --columns id llm metadata_task_question response.Motivation -n 3
+```
+
+To add a newly introduced scenario property to existing experiment results,
+first update the source scenarios and generation/analysis field definitions
+(including `SCENARIO_FIELDS` in `analysis/result_metadata.py`), then run:
+
+```bash
+python -m scenarios_experiment.scripts.augment_output <scenario_source.json> \
+    <responses.csv> <augmented.csv> new_property
+```
+
+This writes a separate augmented response CSV. Preparing that file carries the
+added properties into both prepared CSVs.
+
 ## Configuration
 
 | Setting | Location | Notes |
 |---|---|---|
 | Non-reasoning models | `constants.py` | Models that get CoT prompting (currently `gpt-4o`, `gpt-4o-mini`, `claude-3.5-haiku`) |
-| Default dataset | `run_pipeline.py` | `minimal.jsonl` |
+| Default dataset | `run_pipeline.py` | `scenarios_full.jsonl` |
 | CoT prompt | `solvers/model_conditional_solver.py` | Brief reasoning template |
+
+## Tests
+
+Run the tests from the repository root in an environment with pandas, pyarrow
+and Inspect AI installed. Export tests use Inspect’s local mock model and
+temporary experiment directories, with no provider calls or API keys.
+
+```bash
+python -m unittest discover -s scenarios_experiment/tests -v
+```
+
+If LFS dataset contents have not been downloaded, run `git lfs pull` first,
+or skip the affected tests with:
+
+```bash
+SKIP_MISSING_LFS=1 python -m unittest discover -s scenarios_experiment/tests -v
+```
 
 ## Known issues / TODOs
 

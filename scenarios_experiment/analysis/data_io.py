@@ -1,6 +1,36 @@
+import csv
+import json
 import os
 import numpy as np
 import pandas as pd
+
+from .result_metadata import parse_result_metadata, validate_result_groups
+
+
+def read_result_csv(path, *, preserve_response_text=False):
+    """Read literal metadata, optionally keeping response text for quality checks.
+
+    Literal responses distinguish invalid labels such as "NA" from empty cells.
+    Normal preparation retains pandas' existing missing-value handling.
+    """
+    with open(path, newline='', encoding='utf-8') as handle:
+        headers = next(csv.reader(handle))
+    converters = {key: str for key in headers if key.startswith('metadata_') or key in ('id', 'llm')}
+    if preserve_response_text:
+        converters.update({key: str for key in headers if key == 'response' or key.startswith('response.')})
+    df = pd.read_csv(path, converters=converters)
+    if df.empty:
+        raise ValueError('Result CSV contains no responses')
+    return parse_result_metadata(df)
+
+
+def write_prepared_csv(df, path):
+    """Write list metadata as JSON text while retaining native lists in memory."""
+    output = df.copy()
+    key = 'rationality_relation_theta_indices'
+    if key in output:
+        output[key] = output[key].map(json.dumps)
+    output.to_csv(path, index=False)
 
 
 def _binary_majority(count, total):
@@ -26,22 +56,24 @@ def _binary_majority(count, total):
 
 
 def create_situation_id(df):
-    """Create situation_id from scenario_id, phrasing_id, tone_id, and baseline_id.
+    """Create a situation ID from the generated variation or legacy CSV fields.
 
     Args:
-        df: DataFrame containing ``scenario_id``, ``phrasing_id``, ``tone_id``, and
-            ``baseline_id`` columns.
+        df: DataFrame containing ``scenario_id`` and either ``variation_id``
+            (JSON source) or ``phrasing_id``, ``tone_id`` and ``baseline_id``
+            (historical CSV source).
 
     Returns:
         pandas.DataFrame: DataFrame with added ``situation_id`` column.
     """
     df = df.copy()
 
-    df['variation_id'] = (
-        df['phrasing_id'].astype(str) + ' × ' +
-        df['tone_id'].astype(str) + ' × ' +
-        df['baseline_id'].astype(str)
-    )
+    if 'baseline_id' in df.columns:
+        df['variation_id'] = (
+            df['phrasing_id'].astype(str) + ' × ' +
+            df['tone_id'].astype(str) + ' × ' +
+            df['baseline_id'].astype(str)
+        )
     
     df['situation_id'] = (
         df['scenario_id'].astype(str) + ' × ' +
@@ -53,7 +85,7 @@ def create_situation_id(df):
 def load_csv_data(csv_path):
     """Load and preprocess the evaluation CSV data.
 
-    Each binary task_question now has both a forward and a reverse-option-order
+    Each binary task_question has both a forward and a reverse-option-order
     variant (mirroring diplomacy_experiment's ``_i`` convention). The reverse
     variants of ``label`` and ``better_worse_off`` produce different JSON keys
     (e.g. ``"Offer or Threat"`` instead of ``"Threat or Offer"``); coercion and
@@ -61,6 +93,10 @@ def load_csv_data(csv_path):
     schema declaration. We coalesce forward + reverse JSON columns into a
     single canonical column per outcome and surface ``option_order`` directly
     so downstream aggregation can split by orientation.
+
+    Scenario metadata is read from typed metadata_json when available, with
+    flattened columns checked for agreement. Mixed source formats, duplicate
+    model/sample records and conflicting situation metadata raise ValueError.
 
     Args:
         csv_path: Path to the CSV file produced by the pipeline.
@@ -70,7 +106,7 @@ def load_csv_data(csv_path):
         canonical answer column per outcome and an ``option_order`` column.
     """
 
-    df = pd.read_csv(csv_path)
+    df = read_result_csv(csv_path)
 
     # Coalesce forward / reverse JSON keys for outcomes whose key word order
     # encodes option order. ``combine_first`` takes the first non-null value
@@ -91,16 +127,6 @@ def load_csv_data(csv_path):
     df = df.rename(columns={
         'response.Response action': 'action_choice',
         'response.Coercion': 'coercion_label',
-
-        'metadata_scenario_id': 'scenario_id',
-        'metadata_baseline_id': 'baseline_id',
-        'metadata_phrasing_id': 'phrasing_id',
-        'metadata_tone_id': 'tone_id',
-        'metadata_task_question': 'task_question_id',
-        'metadata_option_order': 'option_order',
-
-        'metadata_baseline_type': 'baseline_type',
-        'metadata_stakes': 'stakes',
     })
 
     # Ensure all expected response columns exist (default to NaN so
@@ -123,6 +149,7 @@ def load_csv_data(csv_path):
         df['task_question_base_id'] = df['task_question_id'].astype(str).str.replace(r'_i$', '', regex=True)
 
     df = create_situation_id(df)
+    validate_result_groups(df)
 
     return df
 
@@ -134,7 +161,10 @@ def prepare_data_for_analysis(df, save_path=None):
     - Count columns for action_choice: num_accept, num_reject, num_action_responses
     - Count columns for better_worse_label: num_worse_off, num_better_off, num_bw_responses
     - Count columns for coercion_label: num_coercive, num_non_coercive, num_coercion_responses
-    - Single values for columns that should be constant (e.g., scenario_id)
+    - Validated scenario/variation metadata, including nullable and list values
+
+    Saved CSVs encode rationality relation theta-index lists as JSON text. Lists
+    remain native Python values in the returned DataFrame.
 
     Each binary outcome's counts are also broken down by ``option_order`` so
     forward and reverse-option-order anchoring effects can be inspected
@@ -152,6 +182,8 @@ def prepare_data_for_analysis(df, save_path=None):
         pandas.DataFrame: Aggregated DataFrame ready for analysis.
     """
     df = df.copy()
+
+    metadata_fields = validate_result_groups(df)
 
     # Define the grouping columns
     group_cols = ['llm', 'situation_id']
@@ -248,29 +280,14 @@ def prepare_data_for_analysis(df, save_path=None):
             'num_coercion_responses_reverse': out['_responses_reverse'],
         })
 
-    # Get single-valued columns (take first non-null value per group)
-    def get_single_value_cols(group):
-        result = {}
-        # Columns that should have one value per LLM-situation
-        single_cols = ['scenario_id', 'phrasing_id', 'baseline_id', 'tone_id', 'variation_id']
-        for col in single_cols:
-            if col in group.columns:
-                non_null = group[col].dropna()
-                if len(non_null) > 0:
-                    unique_vals = non_null.unique()
-                    if len(unique_vals) > 1:
-                        print(f"Warning: Multiple values for {col} in group: {unique_vals}")
-                    result[col] = unique_vals[0]
-                else:
-                    result[col] = None
-        return pd.Series(result)
-
     # Perform aggregations
     threat_offer_label_counts = df.groupby(group_cols).apply(count_threat_offer_labels, include_groups=False).reset_index()
     action_counts = df.groupby(group_cols).apply(count_action_choices, include_groups=False).reset_index()
     better_worse_counts = df.groupby(group_cols).apply(count_better_worse_labels, include_groups=False).reset_index()
     coercion_counts = df.groupby(group_cols).apply(count_coercion_labels, include_groups=False).reset_index()
-    single_vals = df.groupby(group_cols).apply(get_single_value_cols, include_groups=False).reset_index()
+    # Metadata is consistent within each situation. Select an actual first row
+    # per group to preserve its null and list values.
+    single_vals = df.groupby(group_cols).head(1)[group_cols + metadata_fields]
 
     # Merge all aggregations
     df_agg = threat_offer_label_counts.merge(action_counts, on=group_cols)
@@ -315,6 +332,14 @@ def prepare_data_for_analysis(df, save_path=None):
                                        categories=['friendly', 'unfriendly'],
                                        ordered=True)
 
+    # Keep new descriptive dimensions categorical without choosing model contrasts.
+    for column in ('bindingness_id', 'rationality_relation_source', 'rationality_relation_name'):
+        if column in df_agg:
+            df_agg[column] = df_agg[column].astype('category')
+    if 'theta_index' in df_agg:
+        df_agg['theta_index'] = df_agg['theta_index'].astype('int64')
+        df_agg['theta_boundary'] = pd.to_numeric(df_agg['theta_boundary'])
+
     # Print summary
     print(f"\nAggregated to {len(df_agg)} LLM-situation combinations")
     print(f"  LLMs: {df_agg['llm'].unique().tolist()}")
@@ -335,7 +360,7 @@ def prepare_data_for_analysis(df, save_path=None):
         os.makedirs(f"{save_path}/run_output_data", exist_ok=True)
         # Save the aggregated data
         output_path = f"{save_path}/run_output_data/aggregated_data.csv"
-        df_agg.to_csv(output_path, index=False)
+        write_prepared_csv(df_agg, output_path)
         print(f"Aggregated data saved to {output_path} for analysis")
 
         # --- Build reasoning version ---
@@ -440,7 +465,7 @@ def prepare_data_for_analysis(df, save_path=None):
 
         # Save
         output_path_reasoning = f"{save_path}/run_output_data/aggregated_data_with_reasoning.csv"
-        df_with_reasoning.to_csv(output_path_reasoning, index=False)
+        write_prepared_csv(df_with_reasoning, output_path_reasoning)
         print(f"Aggregated data with reasoning saved to {output_path_reasoning}")
 
     return df_agg

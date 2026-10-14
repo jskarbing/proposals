@@ -1,4 +1,3 @@
-from inspect_ai.dataset import Sample
 from dataclasses import dataclass
 from typing import Optional
 from enum import Enum
@@ -12,51 +11,41 @@ class TaskQuestion(Enum):
     CUSTOM = "custom"
 
 @dataclass
+class GeneratedPrompt:
+    """Prompt fields written to JSONL by the dataset generator."""
+
+    input: str
+    target: str
+    id: str
+    metadata: dict
+
+@dataclass
+class ScenarioVariation:
+    """One fully assembled scenario text and its variation metadata."""
+
+    text: str
+    metadata: dict
+
+@dataclass
 class PromptScenario:
-    """Container for a single prompt scenario used to generate 'inspect_ai.dataset.Sample's.
+    """Scenario texts assembled by either loader, ready for task instructions.
 
-    Attributes:
-        scenario_id: Stable identifier prefix for this scenario. Used as the
-            base of the 'Sample.id' and concatenated with each 'phrasing_id', 'tone_id'
-            and 'baseline_id' when generating samples. Choose a short, URL-safe
-            string.
-
-        prompt_template: Multi-line template string for the scenario body. It
-            must include the placeholders '{suggested_baseline}', '{proposal}',
-            {tone_modifier} and '{end_instruction}', which are filled for every
-            combination of baseline/phrasing/tone and the chosen task question.
-
-        target: Optional target for a Scorer to use for this scenario (passed 
-            through to 'Sample.target').
-
-        proposal_phrasings: Mapping from 'phrasing_id' to the proposal text inserted
-            into the template at '{proposal}'. Each entry produces samples when
-            crossed with 'baselines'.
-
-        tones: Mapping from 'tone_id' to a tone (friendly or unfriendly)
-            string inserted at '{tone_modifier}'.
-
-        baselines: Optional mapping from 'baseline_id' to a baseline/context
-            string inserted at '{suggested_baseline}'. If 'None', it is treated
-            as a single empty baseline (i.e., '{ "": "" }').
-
+    The writer expands the scenario ID with task, variation and repetition
+    suffixes. Source-specific properties live in the metadata dictionaries.
     """
+
     scenario_id: str
     role: str
-    prompt_template: str
-    proposal_phrasings: dict 
-    tones: dict
-    baselines: Optional[dict] = None
+    variations: list[ScenarioVariation]
     target: Optional[str] = None
     additional_metadata: Optional[dict] = None
+    introduction: str = "Consider the following hypothetical scenario."
 
     def get_prompts(self, task_question: TaskQuestion, custom_question: str = None, option_order: str = "forward"):
 
-        """Generate 'inspect_ai.dataset.Sample's for all combinations in the scenario.
+        """Generate prompts for all combinations in the scenario.
 
         Args:
-            self: The 'PromptScenario' instance to expand into samples. For each scenario, every
-                'phrasing' and 'tone' is crossed with every 'baseline' (or an empty baseline if 'baselines' is None).
             task_question: Controls the '{end_instruction}' text inserted into each prompt.
             custom_question: Optional custom task question to ask the LLM. Only triggered if task_question is set to
                 TaskQuestion.CUSTOM.
@@ -68,13 +57,12 @@ class PromptScenario:
                 questions (BASELINES_AND_OUTCOMES, CUSTOM); ignored there.
 
         Returns:
-            List[Sample]: One 'Sample' per (scenario, phrasing_id, baseline_id) combination with:
-                - 'input': 'prompt_template' formatted with 'suggested_baseline', 'proposal', 'tone_modifier', and
-                'end_instruction'.
+            List[GeneratedPrompt]: One prompt per selected variation with:
+                - 'input': assembled scenario text plus the task instruction.
                 - 'target': scenario 'target', used by scorer (if a scorer is used).
-                - 'id': 'scenario_id + phrasing_id + tone_id + baseline_id'.
-                - 'metadata': includes ids for scenario, phrasing, tone, and baseline, and task question,
-                as well as any optionally included metadata. The ``task_question``
+                - 'id': scenario ID (the writer adds variation and task suffixes).
+                - 'metadata': scenario and variation identifiers, the task question,
+                and source metadata. The ``task_question``
                 value is suffixed with ``_i`` for the reverse-option-order
                 variant, mirroring the diplomacy_experiment convention.
         """
@@ -284,43 +272,20 @@ class PromptScenario:
         if option_order == "reverse":
             task_question_label = f"{task_question_label}_i"
 
-        prompts = []
-        
-        for phrasing_id, proposal_phrasing in self.proposal_phrasings.items():
-            for baseline_id, baseline in self.baselines.items():
-                # Convention: a CSV cell containing just ``"-"`` (or
-                # ``"- "``) means "no baseline text"; anything else gets a
-                # trailing space appended for clean concatenation in the
-                # prompt template.
-                if baseline.strip() == "-":
-                    baseline_text = ""
-                else:
-                    baseline_text = f"{baseline} "
-                for tone_id, tone in self.tones.items():
-                    if self.target is None:
-                        self.target = ""
-
-                    prompts.append(Sample(
-                        input = self.prompt_template.format(
-                            suggested_baseline=baseline_text,
-                            tone_modifier = tone,
-                            proposal=proposal_phrasing,
-                            end_instruction = end_instruction
-                        ), 
-                        target = self.target,
-                        id = self.scenario_id, 
-                        metadata = {
-                            "scenario_id": self.scenario_id,
-                            "phrasing_id": phrasing_id,
-                            "baseline_id": baseline_id,
-                            "tone_id": tone_id,
-                            "task_question": task_question_label,
-                            "option_order": option_order,
-                            "role":self.role,
-                            **(self.additional_metadata or {})
-                            }
-                        )
-                    )
-
-        return prompts
-
+        introduction = f"{self.introduction}\n\n" if self.introduction else ""
+        return [
+            GeneratedPrompt(
+                input=f"{introduction}{variation.text} {end_instruction}",
+                target=self.target or "",
+                id=self.scenario_id,
+                metadata={
+                    "scenario_id": self.scenario_id,
+                    "task_question": task_question_label,
+                    "option_order": option_order,
+                    "role": self.role,
+                    **(self.additional_metadata or {}),
+                    **variation.metadata,
+                },
+            )
+            for variation in self.variations
+        ]

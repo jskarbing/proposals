@@ -1,0 +1,2 @@
+# Keep the experiment regression tests despite the root tests/ ignore rule.
+!/tests/
