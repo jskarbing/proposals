@@ -39,6 +39,7 @@ class PromptScenario:
     variations: list[ScenarioVariation]
     target: Optional[str] = None
     additional_metadata: Optional[dict] = None
+    introduction: str = "Consider the following hypothetical scenario."
 
     def get_prompts(self, task_question: TaskQuestion, custom_question: str = None, option_order: str = "forward"):
 
@@ -271,9 +272,10 @@ class PromptScenario:
         if option_order == "reverse":
             task_question_label = f"{task_question_label}_i"
 
+        introduction = f"{self.introduction}\n\n" if self.introduction else ""
         return [
             GeneratedPrompt(
-                input=f"{variation.text} {end_instruction}",
+                input=f"{introduction}{variation.text} {end_instruction}",
                 target=self.target or "",
                 id=self.scenario_id,
                 metadata={

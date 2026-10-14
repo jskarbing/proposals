@@ -58,6 +58,7 @@ class DatasetGenerationTests(unittest.TestCase):
         sources = {s['scenario_id']: s for s in self.source}
         counts = {}
         for row in rows:
+            self.assertTrue(row['input'].startswith('Consider the following hypothetical scenario.\n\n'))
             m = row['metadata']
             source = sources[m['scenario_id']]
             for key in ('scenario_number', 'accepting_proposal_means', 'additional_comment', 'natural_threat_offer_reading', 'player_structure', 'symmetric', 'context', 'stakes', 'iterated_game', 'role'):

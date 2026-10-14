@@ -284,6 +284,7 @@ def create_scenarios_from_csv(
                     }))
         scenario = PromptScenario(
             scenario_id=id,
+            introduction="",  # Preserve historical CSV dataset wording.
             role=scenario_df['Role'],
             variations=variations,
             target="",
