@@ -367,7 +367,7 @@ def prepare_data_for_analysis(df, save_path=None):
         valid = df_agg[col].dropna()
         n_dropped = len(df_agg) - len(valid)
         rate = valid.mean() if len(valid) > 0 else float('nan')
-        print(f"    {col}: {rate:.3f} (n={len(valid)}, dropped {n_dropped} with no responses)")
+        print(f"    {col}: {rate:.3f} (n={len(valid)}, excluded {n_dropped} with tied votes or no valid responses)")
 
     if save_path:
         # Create data directory if it doesn't exist
