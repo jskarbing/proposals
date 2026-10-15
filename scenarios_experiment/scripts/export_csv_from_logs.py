@@ -1,5 +1,6 @@
 import os
 import json
+import re
 import pandas as pd
 from inspect_ai.log import list_eval_logs, EvalSample
 from inspect_ai.analysis import samples_df, Column, SampleColumn, EvalColumn
@@ -257,7 +258,6 @@ def expand_json_col(df, col='response'):
 SampleReasoning: list[Column] = [
     SampleColumn("reasoning", path=get_reasoning_str, required=True, full=True),
     SampleColumn("reasoning_summary", path=get_reasoning_summary, required=True, full=True),
-    SampleColumn("reasoning_details_json", path=get_reasoning_details_json, required=True, full=True)
 ]
 
 SampleAssistantMessage: list[Column] = [

@@ -123,10 +123,19 @@ response coverage reports, then stops. Coverage reports distinguish missing
 samples, missing or unparseable answers, and invalid labels, using the saved
 input and configured model list.
 
-Response CSVs separate reasoning, reasoning summaries and CoT, and preserve
-original reasoning structures in `reasoning_details_json`. The prepared
+Response CSVs separate readable reasoning, reasoning summaries and CoT. The prepared
 `aggregated_data_with_reasoning.csv` combines readable text with source labels.
-Keep the Inspect logs for the complete request and response history.
+Keep the Inspect logs for the complete request and response history, including
+raw reasoning structures. If CSV reasoning is missing or incorrectly extracted,
+export the saved information for inspection without making API calls:
+
+```bash
+python -m scenarios_experiment.scripts.recover_reasoning <run.eval> --sample-id <id> --output recovered_reasoning.jsonl
+```
+
+Omit `--sample-id` to export every sample, or supply multiple log paths. Recovery
+includes the original model responses as well as extracted reasoning. It can
+recover only information present in the logs, not reasoning the provider omitted.
 
 Set `prepare=False` in the `main()` call to stop after export. Set
 `fit_models=True` to invoke the existing statistical analysis after preparation.
