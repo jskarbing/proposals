@@ -1,6 +1,8 @@
 # Large experiment artefacts (posteriors, eval logs, output data, figures) go
 # through LFS. Directory wildcards rather than per-experiment paths, so a new
 # experiment or a renamed output folder is covered automatically.
+# The generated scenarios dataset uses ordinary Git when explicitly published.
+scenarios_experiment/dataset/datasets/scenarios_full.jsonl -filter diff merge text
 
 # Human-readable text under those trees stays out of LFS so it renders on
 # GitHub and diffs normally: READMEs, detection reports, LaTeX tables.

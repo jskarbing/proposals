@@ -46,3 +46,6 @@ diplomacy_experiment/experiments/analysis/glms_[1-4]/**/*.pkl
 /scenarios_experiment/experiments/5_minimal_20260505/glms_[12]/**/*.nc
 /scenarios_experiment/experiments/5_minimal_20260505/glms_[12]/**/*.pkl
 dcc_paper/
+
+# Regenerated locally during development. Remove this entry to publish the final dataset.
+/scenarios_experiment/dataset/datasets/scenarios_full.jsonl
