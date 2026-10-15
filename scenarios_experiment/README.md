@@ -103,6 +103,9 @@ Edit the `__main__` configuration in `run_pipeline.py` to set `experiment_path`,
 `dataset_name`, `llms`, and `reasoning_args`. Set `dataset_name` to
 `scenarios_full` for the JSON-source dataset (the default). The
 output path is the placeholder `scenarios_experiment/experiments/new_experiment`.
+
+The default model roster is `DEFAULT_LLMS` in `constants.py`.
+
 Choose a destination and model panel for the new run, then execute:
 
 ```bash

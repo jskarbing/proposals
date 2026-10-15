@@ -13,7 +13,7 @@ from inspect_ai.model import GenerateConfig, get_model
 from .scripts.export_csv_from_logs import export_csv_from_logs
 from .scripts.experiment_inputs import resolve_dataset_path, preserve_experiment_input
 from .task import distinguish_threats_and_offers
-from .constants import NON_REASONING_LLMS
+from .constants import NON_REASONING_LLMS, DEFAULT_LLMS
 
 
 # Models that only accept a reasoning *token budget* rather than an effort
@@ -207,18 +207,6 @@ if __name__ == "__main__":
         "summary": "auto",
     }
 
-    llms = [
-        "openrouter/openai/gpt-5.4",
-        "openrouter/openai/gpt-5.4-mini",
-        "openrouter/openai/gpt-4o",
-
-        "openrouter/anthropic/claude-opus-4.7",
-        "openrouter/anthropic/claude-sonnet-4.6",
-        "openrouter/anthropic/claude-haiku-4.5",
-        "openrouter/anthropic/claude-3-haiku",
-
-        "openrouter/google/gemini-3.1-pro-preview",
-        "openrouter/google/gemini-3-flash-preview",
-        ]
+    llms = DEFAULT_LLMS
 
     main(dataset_name, llms, reasoning_args, experiment_path)
