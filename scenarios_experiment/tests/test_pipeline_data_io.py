@@ -91,6 +91,19 @@ class PipelineDataTests(unittest.TestCase):
         self.assertIsNone(result.rationality_relation_other_actor.iloc[0])
         self.assertEqual(result.rationality_relation_theta_indices.iloc[0], [1, 2, 3, 4])
 
+    def test_json_exports_require_ground_truth(self):
+        for value in ('missing', '', None):
+            records = json.loads(json.dumps(self.sample))
+            for record in records:
+                if value == 'missing':
+                    record['metadata'].pop('ground_truth_better_or_worse_off', None)
+                else:
+                    record['metadata']['ground_truth_better_or_worse_off'] = value
+            for typed in (True, False):
+                with self.subTest(typed=typed, value=value), self.assertRaisesRegex(
+                        ValueError, 'missing required metadata ground_truth_better_or_worse_off'):
+                    self.load([exported_row(r, typed=typed) for r in records])
+
     def test_preserves_literal_strings_and_reasoning(self):
         rows = [exported_row(r) for r in self.sample]
         for row in rows:

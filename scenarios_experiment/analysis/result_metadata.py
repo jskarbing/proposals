@@ -21,7 +21,7 @@ JSON_VARIATION_FIELDS = (
     'rationality_relation_proposer_family', 'rationality_relation_proposer_subtype',
     'rationality_relation_recipient_family', 'rationality_relation_recipient_subtype',
     'rationality_relation_other_actor', 'rationality_relation_other_family',
-    'rationality_relation_other_subtype',
+    'rationality_relation_other_subtype', 'ground_truth_better_or_worse_off',
 )
 JSON_FIELDS = COMMON_FIELDS + SCENARIO_FIELDS + JSON_VARIATION_FIELDS
 LEGACY_FIELDS = COMMON_FIELDS + ('baseline_id', 'baseline_type')
