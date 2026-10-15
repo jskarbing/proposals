@@ -12,39 +12,103 @@ from ..constants import NON_REASONING_LLMS
 
 ''' Customise columns to include in dataframe '''
 
-def get_reasoning_str(sample: EvalSample) -> str:
-    """Extract the assistant's reasoning text from a sample, if it exists.
+# These experiment models return summaries even when Inspect calls the text
+# `reasoning`. Keep this list explicit.
+# https://platform.claude.com/docs/en/build-with-claude/extended-thinking
+# https://ai.google.dev/gemini-api/docs/thinking
+# https://developers.openai.com/api/docs/guides/reasoning#reasoning-summaries
+SUMMARY_MODEL_NAMES = {
+    "gpt-6-astra", "gpt-5-4", "gpt-5-4-mini",
+    "claude-haiku-4-5", "claude-sonnet-4-6", "claude-opus-4-7",
+    "claude-fable-5-1", "gemini-3-flash-preview", "gemini-3-1-pro-preview",
+}
 
-    Iterates over the first choice's message content and returns the
-    non-empty `reasoning` field when present; otherwise falls back to the
-    `summary` field. Returns an empty string if no choices are present
-    (e.g. a sample where the model produced no output at all) or if neither
-    reasoning nor summary is available.
 
-    Args:
-        sample: The `EvalSample` containing the LLM output for an Inspect AI run.
-
-    Returns:
-        The reasoning text, a summary fallback, or an empty string if none.
-    """
-
+def _reasoning_blocks(sample):
     if not sample.output.choices:
+        return []
+    content = sample.output.choices[0].message.content
+    return [block for block in content if block.type == "reasoning"] if isinstance(content, list) else []
+
+
+def _is_summary_model(sample):
+    name = sample.output.model.rsplit("/", 1)[-1].lower().replace(".", "-")
+    # Providers may return a dated checkpoint rather than the requested alias.
+    return any(name == model or name.startswith(model + "-") for model in SUMMARY_MODEL_NAMES)
+
+
+def get_reasoning_str(sample: EvalSample) -> str:
+    """Readable reasoning only, excluding encrypted content and known summaries."""
+    if _is_summary_model(sample):
         return ""
-    message_content = sample.output.choices[0].message.content
+    return "\n\n".join(block.reasoning for block in _reasoning_blocks(sample)
+                        if not block.redacted and block.reasoning)
 
-    if isinstance(message_content, list):
-        for content in message_content:
-            if content.type == "reasoning":
-                try:
-                    if content.redacted is True and content.summary is not None:
-                        return content.summary
-                except:
-                    if content.reasoning:
-                        return content.reasoning
-                    elif content.summary is not None:
-                        return content.summary
 
-    return ""
+def get_reasoning_summary(sample: EvalSample) -> str:
+    """Join explicit summaries and readable thinking from known summary models."""
+    texts = []
+    for block in _reasoning_blocks(sample):
+        if block.summary:
+            texts.append(block.summary)
+        elif not block.redacted and _is_summary_model(sample) and block.reasoning:
+            texts.append(block.reasoning)
+    return "\n\n".join(texts)
+
+
+def get_reasoning_details_json(sample: EvalSample) -> str:
+    """Preserve raw reasoning structures and Inspect blocks without flattening.
+
+    Each call retains its event index, model, response ID, provider and original
+    reasoning structures. Raw blocks keep unknown child fields, signatures and
+    encrypted data. False raw_response_available distinguishes an unavailable
+    payload from a response with no reasoning. Logs remain the complete record
+    for replay, including prompts, answers and other response fields.
+    """
+    calls = []
+    for index, event in enumerate(sample.events):
+        if event.event != "model":
+            continue
+        response = event.call.response if event.call else None
+        record = {"event_index": index, "model": event.model,
+                  "raw_response_available": response is not None}
+        if response is not None:
+            record.update({"response_id": response.get("id"),
+                           "returned_model": response.get("model"),
+                           "provider": response.get("provider"),
+                           "usage": response.get("usage")})
+            if "choices" in response:
+                record["format"] = "chat_completions"
+                record["choices"] = [
+                    {"index": choice.get("index"), "message": {
+                        key: value for key, value in choice.get("message", {}).items()
+                        if "reasoning" in key or "thinking" in key}}
+                    for choice in response["choices"]
+                ]
+            elif "output" in response:
+                record["format"] = "responses"
+                record["reasoning"] = response.get("reasoning")
+                record["output"] = [
+                    {"index": i, "item": item}
+                    for i, item in enumerate(response["output"])
+                    if item.get("type") == "reasoning"
+                ]
+            elif "content" in response:
+                record["format"] = "anthropic_messages"
+                record["content"] = [
+                    {"index": i, "item": item}
+                    for i, item in enumerate(response["content"])
+                    if item.get("type") in ("thinking", "redacted_thinking")
+                ]
+            else:
+                record["format"] = "unknown"
+        calls.append(record)
+    return json.dumps({
+        "model": sample.output.model,
+        "inspect_blocks": [block.model_dump(mode="json") for block in _reasoning_blocks(sample)],
+        "calls": calls,
+    }, ensure_ascii=False)
+
 
 def get_response_str(sample: EvalSample) -> str:
     """Extract the assistant's plain text response from a sample.
@@ -158,7 +222,9 @@ def expand_json_col(df, col='response'):
     return pd.concat([df, expanded], axis=1)
 
 SampleReasoning: list[Column] = [
-    SampleColumn("reasoning", path=get_reasoning_str, required=True, full=True)
+    SampleColumn("reasoning", path=get_reasoning_str, required=True, full=True),
+    SampleColumn("reasoning_summary", path=get_reasoning_summary, required=True, full=True),
+    SampleColumn("reasoning_details_json", path=get_reasoning_details_json, required=True, full=True)
 ]
 
 SampleAssistantMessage: list[Column] = [

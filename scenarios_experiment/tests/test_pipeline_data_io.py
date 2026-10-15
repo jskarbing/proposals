@@ -103,8 +103,18 @@ class PipelineDataTests(unittest.TestCase):
         result = self.prepare(self.load(rows), save=True)
         self.assertEqual(result.additional_comment.iloc[0], 'NA')
         saved = pd.read_csv(self.directory / 'run_output_data/aggregated_data_with_reasoning.csv')
-        self.assertEqual(saved['label_1__reasoning'].iloc[0], 'Reasoning example')
+        self.assertEqual(saved['label_1__reasoning'].iloc[0], 'Reasoning/summary (legacy):\nReasoning example')
         self.assertEqual(saved['label_1__motivation'].iloc[0], 'Motivation example')
+
+    def test_prepared_reasoning_labels_summary_and_cot(self):
+        rows = [exported_row(r) for r in self.sample]
+        for row in rows:
+            row.update(reasoning='', reasoning_summary='Summary example', cot='CoT example',
+                       reasoning_details_json='{"encrypted_content": "opaque"}')
+        self.prepare(self.load(rows), save=True)
+        saved = pd.read_csv(self.directory / 'run_output_data/aggregated_data_with_reasoning.csv')
+        self.assertEqual(saved['label_1__reasoning'].iloc[0],
+                         'Summary:\nSummary example\n\nCoT:\nCoT example')
 
     def test_flattened_and_typed_disagreement(self):
         for field, value in [('theta_index', 2), ('additional_comment', 'changed'),

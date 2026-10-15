@@ -33,6 +33,20 @@ def write_prepared_csv(df, path):
     output.to_csv(path, index=False)
 
 
+def combine_readable_reasoning(row, *, legacy_reasoning=False):
+    """Combine readable fields with labels, retaining all non-empty sections."""
+    sections = []
+    for field, label in (
+        ('reasoning', 'Reasoning/summary (legacy)' if legacy_reasoning else 'Reasoning'),
+        ('reasoning_summary', 'Summary'),
+        ('cot', 'CoT'),
+    ):
+        value = row.get(field)
+        if isinstance(value, str) and value.strip():
+            sections.append(f'{label}:\n{value}')
+    return '\n\n'.join(sections) if sections else pd.NA
+
+
 def _binary_majority(count, total):
     """Collapse a (count out of total) pair to a single binary value via strict majority.
 
@@ -366,24 +380,12 @@ def prepare_data_for_analysis(df, save_path=None):
         # --- Build reasoning version ---
         df_reasoning = df.copy()
 
-        # The ``cot`` column is only produced upstream when non-reasoning LLMs
-        # are present (``expand_non_reasoning_cot`` creates it). For all-
-        # reasoning runs it doesn't exist, so backfill with NaN before the
-        # coalesce below.
-        if 'cot' not in df_reasoning.columns:
-            df_reasoning['cot'] = pd.NA
-        if 'reasoning' not in df_reasoning.columns:
-            df_reasoning['reasoning'] = pd.NA
-
-        # Combine reasoning/cot into one column (prefer reasoning over cot)
-        df_reasoning['reasoning_text'] = df_reasoning['reasoning'].where(
-            df_reasoning['reasoning'].notna() & (df_reasoning['reasoning'] != ''),
-            df_reasoning['cot']
-        )
-        # Normalize empty strings to NaN
-        df_reasoning['reasoning_text'] = df_reasoning['reasoning_text'].where(
-            df_reasoning['reasoning_text'].notna() & (df_reasoning['reasoning_text'] != ''),
-            other=pd.NA
+        # Keep one readable field while identifying its source. Historical CSVs
+        # used `reasoning` for both summaries and reasoning, so label that legacy
+        # content explicitly rather than silently assigning it a new meaning.
+        legacy_reasoning = 'reasoning_summary' not in df_reasoning.columns
+        df_reasoning['reasoning_text'] = df_reasoning.apply(
+            lambda row: combine_readable_reasoning(row, legacy_reasoning=legacy_reasoning), axis=1
         )
 
         # Number occurrences of each task_question_id within each group

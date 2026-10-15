@@ -120,6 +120,11 @@ response coverage reports, then stops. Coverage reports distinguish missing
 samples, missing or unparseable answers, and invalid labels, using the saved
 input and configured model list.
 
+Response CSVs separate reasoning, reasoning summaries and CoT, and preserve
+original reasoning structures in `reasoning_details_json`. The prepared
+`aggregated_data_with_reasoning.csv` combines readable text with source labels.
+Keep the Inspect logs for the complete request and response history.
+
 Set `prepare=False` in the `main()` call to stop after export. Set
 `fit_models=True` to invoke the existing statistical analysis after preparation.
 Review the analysis specification before fitting a new experiment.
