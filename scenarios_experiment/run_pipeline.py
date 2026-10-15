@@ -146,6 +146,7 @@ def main(dataset_name, llms, reasoning_args, experiment_path, *, dataset_path=No
     stages = {'evaluate': True, 'export': True, 'prepare': prepare, 'fit_models': fit_models}
     evaluation_settings = {
         "fail_on_error": 2, "continue_on_fail": False, "max_retries": 2,
+        "max_connections": 200,
         **_raw_api_logging_options(eval),
     }
     source = resolve_dataset_path(dataset_name, dataset_path)
