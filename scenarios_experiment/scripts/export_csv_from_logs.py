@@ -150,10 +150,11 @@ def expand_non_reasoning_cot(df, col='response'):
         DataFrame with the original column containing only the JSON string, and a new column for COT.
     """
  
-    # Clean potential fences and inline backticks from response column, to avoid these ending up in the COT string.
-    df[col] = df[col].str.strip("```json").str.strip("```").str.strip("\n")
-    
     non_reasoning_mask = df['llm'].isin(NON_REASONING_LLMS)
+    # Only clean the responses being split into CoT and JSON here.
+    df.loc[non_reasoning_mask, col] = (
+        df.loc[non_reasoning_mask, col].str.strip("```json").str.strip("```").str.strip("\n")
+    )
 
     def separate_cot_from_json(x):
         start = x.find("{")
@@ -168,41 +169,73 @@ def expand_non_reasoning_cot(df, col='response'):
 
     return df
 
-def expand_json_col(df, col='response'):
-    """Expand JSON strings in a column into separate columns.
-    
-    Attempts to parse JSON strings in the specified column and expands nested
-    JSON objects into separate columns. For rows where JSON parsing succeeds,
-    the original column value is cleared. For rows where parsing fails or the
-    value is not JSON, the original column value is preserved.
-    
-    Args:
-        df: DataFrame containing the column to expand.
-        col: Name of the column to expand. Defaults to 'response'.
-    
-    Returns:
-        DataFrame with the original column (values cleared for successfully
-        expanded rows) and new columns prefixed with '{col}.' containing the
-        expanded JSON fields.
-    
-    Example:
-        If the 'response' column contains '{"label": "Threat", "action": "accept"}',
-        the returned DataFrame will have columns 'response.label' and 'response.action'
-        with the original 'response' column cleared for that row.
+def _parse_response_json(text):
+    """Return (object, clear_original), retaining prose-wrapped responses.
+
+    Accept one complete object, optionally fenced or surrounded by prose.
+    Multiple objects and malformed JSON remain unparsed. Use the JSON decoder
+    so braces inside strings and nested objects do not truncate the answer.
     """
+    if not isinstance(text, str):
+        return None, False
+    cleaned = text.strip()
+    fence = re.fullmatch(r"```(?:json)?\s*\n?(.*?)\s*```", cleaned, re.DOTALL)
+    if fence:
+        cleaned = fence.group(1).strip()
+    try:
+        value = json.loads(cleaned)
+    except ValueError:
+        pass
+    else:
+        return (value, True) if isinstance(value, dict) else (None, False)
 
-    # Clean potential fences and inline backticks from response column
-    df[col] = df[col].str.strip("```json").str.strip("```").str.strip("\n")
-
-    # attempt to parse each cell as JSON, falling back to None
-    def parse_json_or_none(x):
+    decoder = json.JSONDecoder()
+    objects = []
+    position = 0
+    while position < len(cleaned):
+        start = cleaned.find("{", position)
+        if start < 0:
+            break
         try:
-            result = json.loads(x)
-            return result if isinstance(result, dict) else None
-        except (json.JSONDecodeError, ValueError, TypeError):
-            return None
+            value, length = decoder.raw_decode(cleaned[start:])
+        except ValueError:
+            return None, False
+        objects.append(value)
+        position = start + length
+    if len(objects) == 1:
+        return objects[0], False
+    return None, False
 
-    parsed = df[col].apply(parse_json_or_none)
+
+def expand_json_col(df, col='response'):
+    """Expand JSON fields, preserving the original when surrounded by prose.
+
+    Extract a single JSON object from each response, including objects wrapped
+    in Markdown fences or explanatory text. Plain or fenced JSON responses are
+    cleared after extraction. Responses with surrounding prose are retained in
+    full. Malformed, ambiguous or non-object responses remain unparsed.
+
+    Args:
+        df: DataFrame containing the source column. Its source column is
+            modified in place to clear plain or fenced JSON responses that
+            were successfully parsed. Extracted columns are added only to
+            the returned DataFrame.
+        col: Name of the source column, defaulting to 'response'. Missing or
+            non-string values are treated as unparseable.
+
+    Returns:
+        A DataFrame retaining the input rows, index and columns, with extracted
+        fields added under names prefixed by '<col>.'. Nested object keys use
+        dotted names, such as 'response.detail.value'. Unparsed rows and absent
+        fields have missing values in the extracted columns. The source column
+        retains the original response except for the cleared cases above.
+
+    Raises:
+        KeyError: If the source column does not exist in df.
+    """
+    results = df[col].apply(_parse_response_json)
+    parsed = results.apply(lambda result: result[0])
+    clear_original = results.apply(lambda result: result[1])
 
     # Only normalize rows that successfully parsed as dicts
     dict_mask = parsed.notna()
@@ -217,7 +250,7 @@ def expand_json_col(df, col='response'):
     expanded.columns = [f"{col}.{c}" for c in expanded.columns]
 
     # Clear the original column for rows where JSON parsing succeeded
-    df[col] = df[col].mask(dict_mask, None)
+    df[col] = df[col].mask(clear_original, None)
 
     return pd.concat([df, expanded], axis=1)
 
