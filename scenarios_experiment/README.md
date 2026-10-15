@@ -94,6 +94,11 @@ CSV source and its baseline variations.
 
 ### 2. Configure and run
 
+OpenRouter Astra (`openrouter/openai/gpt-6-astra`) uses the Responses API to
+request reasoning summaries. Other OpenRouter models use Chat Completions.
+The runner preserves raw API calls in Inspect logs, explicitly enabling full
+API logging on Inspect versions that expose that option.
+
 Edit the `__main__` configuration in `run_pipeline.py` to set `experiment_path`,
 `dataset_name`, `llms`, and `reasoning_args`. Set `dataset_name` to
 `scenarios_full` for the JSON-source dataset (the default). The

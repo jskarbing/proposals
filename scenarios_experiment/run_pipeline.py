@@ -1,4 +1,5 @@
 from dotenv import load_dotenv
+from inspect import signature
 
 # Load API keys from .env before importing/instantiating any provider clients.
 # Inspect AI loads .env inside its eval() entrypoint, but ``get_model()`` is
@@ -48,6 +49,19 @@ EFFORT_TO_REASONING_BUDGET = {
 # budget. Anthropic requires the budget to be strictly below ``max_tokens``.
 BASE_MAX_TOKENS_FOR_BUDGET_BASED_LLMS = 32000
 
+# Responses forwards reasoning_summary for Astra through OpenRouter.
+RESPONSES_API_LLMS = {"openrouter/openai/gpt-6-astra"}
+
+
+def _raw_api_logging_options(evaluate):
+    """Keep every raw call on newer Inspect versions.
+
+    Inspect 0.3.137 saves raw calls automatically and its eval_retry does not
+    accept log_model_api. Newer releases expose the option and may otherwise
+    save only a subset of calls.
+    """
+    return {"log_model_api": True} if "log_model_api" in signature(evaluate).parameters else {}
+
 
 def _normalised_model_name(name: str) -> str:
     """Lowercase and replace dots with dashes so that e.g. the OpenRouter id
@@ -96,7 +110,11 @@ def _build_models_with_configs(llm_names, reasoning_args):
                 reasoning_effort=reasoning_args["effort"],
                 reasoning_summary=reasoning_args["summary"],
             )
-        models.append(get_model(name, config=cfg))
+        model_args = (
+            {"responses_api": True, "responses_store": False}
+            if name in RESPONSES_API_LLMS else {}
+        )
+        models.append(get_model(name, config=cfg, **model_args))
     return models
 
 
@@ -128,6 +146,7 @@ def main(dataset_name, llms, reasoning_args, experiment_path, *, dataset_path=No
     stages = {'evaluate': True, 'export': True, 'prepare': prepare, 'fit_models': fit_models}
     evaluation_settings = {
         "fail_on_error": 2, "continue_on_fail": False, "max_retries": 2,
+        **_raw_api_logging_options(eval),
     }
     source = resolve_dataset_path(dataset_name, dataset_path)
     snapshot = preserve_experiment_input(
@@ -154,7 +173,9 @@ def main(dataset_name, llms, reasoning_args, experiment_path, *, dataset_path=No
 
     for i, log in enumerate(logs):
         if log.status != "success":
-            logs[i] = eval_retry(log, log_dir=log_dir)[0]
+            logs[i] = eval_retry(
+                log, log_dir=log_dir, **_raw_api_logging_options(eval_retry)
+            )[0]
             if logs[i].status != "success":
                 raise RuntimeError(
                     f"Evaluation failed after retry."
