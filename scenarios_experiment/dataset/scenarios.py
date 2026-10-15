@@ -89,12 +89,18 @@ def _assemble_json_variation(source, relation_source, theta_index, phrasing_id, 
     proposer = relation.get("proposer") or {}
     recipient = relation.get("recipient") or {}
     other = relation.get("other") or {}
+    # Full-sweep theta 1–2 mean better off, while 3–4 mean worse off.
+    # The selected-theta rationality relation reverses that judgement.
+    better_off = theta_index in (1, 2)
+    if relation_source == "selected_theta":
+        better_off = not better_off
     metadata = {
         "variation_id": (
             f"theta_{theta_index}_{relation_source}_"
             f"{phrasing_id}_{tone_id}_{bindingness_id}"
         ),
         "theta_index": theta_index,
+        "ground_truth_better_or_worse_off": "better off" if better_off else "worse off",
         "theta_chance_description": theta_sweep["chance_description"],
         "theta_chance_node": theta_sweep["chance_node"],
         "theta_node_kind": theta_sweep["node_kind"],
