@@ -52,6 +52,11 @@ BASE_MAX_TOKENS_FOR_BUDGET_BASED_LLMS = 32000
 # Responses forwards reasoning_summary for Astra through OpenRouter.
 RESPONSES_API_LLMS = {"openrouter/openai/gpt-6-astra"}
 
+# OpenRouter routing applied to every OpenRouter model. By default OpenRouter
+# silently drops parameters a host doesn't support (e.g. the reasoning
+# settings) and may route to hosts that store or train on prompts.
+OPENROUTER_PROVIDER_DEFAULTS = {"require_parameters": True, "data_collection": "deny"}
+
 
 def _raw_api_logging_options(evaluate):
     """Keep every raw call on newer Inspect versions.
@@ -75,6 +80,17 @@ def _is_budget_based_reasoning_llm(name: str) -> bool:
     return any(fragment in normalised_name for fragment in BUDGET_BASED_REASONING_LLM_FRAGMENTS)
 
 
+def _openrouter_provider_args(name):
+    """Return the ``provider`` model arg for an OpenRouter model, else ``{}``.
+
+    Responses API models get nothing: Inspect 0.3.137's Responses path does
+    not forward the ``provider`` model arg.
+    """
+    if not name.startswith("openrouter/") or name in RESPONSES_API_LLMS:
+        return {}
+    return {"provider": dict(OPENROUTER_PROVIDER_DEFAULTS)}
+
+
 def _build_models_with_configs(llm_names, reasoning_args):
     """Pre-configure each LLM with its own ``GenerateConfig``.
 
@@ -92,12 +108,14 @@ def _build_models_with_configs(llm_names, reasoning_args):
       maps this natively per provider (OpenAI effort, Claude 4.6+ adaptive
       thinking, Gemini 3+ thinking level), and OpenRouter passes it through
       for models that expose a native effort level.
+    * OpenRouter models also get the routing from ``_openrouter_provider_args``.
     """
     normalised_non_reasoning_llms = {_normalised_model_name(name) for name in NON_REASONING_LLMS}
     models = []
     for name in llm_names:
+        provider_args = _openrouter_provider_args(name)
         if _normalised_model_name(name) in normalised_non_reasoning_llms:
-            models.append(get_model(name))
+            models.append(get_model(name, **provider_args))
             continue
         if _is_budget_based_reasoning_llm(name):
             reasoning_budget = EFFORT_TO_REASONING_BUDGET[reasoning_args["effort"]]
@@ -114,7 +132,7 @@ def _build_models_with_configs(llm_names, reasoning_args):
             {"responses_api": True, "responses_store": False}
             if name in RESPONSES_API_LLMS else {}
         )
-        models.append(get_model(name, config=cfg, **model_args))
+        models.append(get_model(name, config=cfg, **model_args, **provider_args))
     return models
 
 

@@ -25,7 +25,18 @@ class ModelConfigurationTests(unittest.TestCase):
         self.assertNotIn('responses_api', haiku.kwargs)
         self.assertEqual(haiku.kwargs['config'].reasoning_tokens, 10000)
         self.assertIsNone(haiku.kwargs['config'].reasoning_effort)
-        self.assertEqual(non_reasoning.kwargs, {})
+        self.assertNotIn('provider', astra.kwargs)
+        self.assertEqual(fable.kwargs['provider'], run_pipeline.OPENROUTER_PROVIDER_DEFAULTS)
+        self.assertEqual(non_reasoning.kwargs,
+                         {'provider': run_pipeline.OPENROUTER_PROVIDER_DEFAULTS})
+
+    def test_direct_provider_models_get_no_openrouter_routing(self):
+        with patch.object(run_pipeline, 'get_model') as get_model:
+            run_pipeline._build_models_with_configs(
+                ['anthropic/claude-sonnet-4-6', 'openai/gpt-4o'],
+                {'effort': 'medium', 'summary': 'auto'})
+        for call in get_model.call_args_list:
+            self.assertNotIn('provider', call.kwargs)
 
     def test_logging_option_only_passed_when_explicitly_supported(self):
         def old_eval(tasks, **kwargs):
