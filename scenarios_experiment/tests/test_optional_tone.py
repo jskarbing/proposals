@@ -24,7 +24,7 @@ class OptionalToneTests(unittest.TestCase):
 
     def source_without_tone(self, kind):
         if kind == 'json':
-            source = json.loads((DATA / 'scenarios_extracted.json').read_text())[:1]
+            source = json.loads((Path(__file__).resolve().parent / 'fixtures/legacy_scenarios_extracted.json').read_text())[:1]
             source[0]['scenario_template_text'] = source[0]['scenario_template_text'].replace('{tone_modifier}', '')
             for tone in ('friendly', 'unfriendly'):
                 del source[0]['tone_modifier_' + tone]
@@ -78,7 +78,7 @@ class OptionalToneTests(unittest.TestCase):
                             self.assertNotIn('tone_id', next(csv.reader(handle)))
 
     def test_incomplete_tone_definition_is_rejected(self):
-        source = json.loads((DATA / 'scenarios_extracted.json').read_text())[:1]
+        source = json.loads((Path(__file__).resolve().parent / 'fixtures/legacy_scenarios_extracted.json').read_text())[:1]
         for change in ('missing_field', 'missing_placeholder', 'blank_field'):
             item = dict(source[0])
             if change == 'missing_field':

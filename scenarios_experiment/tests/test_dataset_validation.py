@@ -7,7 +7,7 @@ import unittest
 
 from scenarios_experiment.dataset.scenarios import create_scenarios_from_json
 
-SOURCE = Path(__file__).resolve().parents[1] / 'dataset/scenarios_extracted.json'
+SOURCE = Path(__file__).resolve().parent / 'fixtures/legacy_scenarios_extracted.json'
 
 
 class DatasetValidationTests(unittest.TestCase):
