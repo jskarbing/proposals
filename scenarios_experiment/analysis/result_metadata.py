@@ -74,6 +74,7 @@ def _flat_matches(text, value):
 def parse_result_metadata(df):
     """Validate exported metadata and return a frame with canonical typed fields.
 
+    Tone is optional and retained when supplied.
     Metadata cells must retain their literal CSV strings, including empty cells.
     The caller owns file reading and response-column parsing.
     """
@@ -100,6 +101,9 @@ def parse_result_metadata(df):
                     raise ValueError(f'{label}: metadata_json disagrees with flattened {key}')
         else:
             metadata = {key: row['metadata_' + key] for key in flat_keys}
+            # Flat union columns represent an absent optional field as an empty cell.
+            if metadata.get('tone_id') == '':
+                metadata.pop('tone_id')
 
         has_baseline = _present(metadata.get('baseline_id'))
         has_json = any(_present(metadata.get(key)) for key in JSON_VARIATION_FIELDS)
@@ -112,7 +116,7 @@ def parse_result_metadata(df):
         if len(formats) > 1:
             raise ValueError('Mixed CSV and JSON scenario formats cannot be analysed together')
         required = JSON_FIELDS if format_name == 'json' else ('scenario_id', 'phrasing_id', 'tone_id', 'baseline_id')
-        for key in required + ('task_question',):
+        for key in tuple(key for key in required if key != 'tone_id') + ('task_question',):
             if key not in metadata:
                 raise ValueError(f'{label}: missing required metadata {key}')
             if not typed:
@@ -132,6 +136,8 @@ def parse_result_metadata(df):
             boundary = metadata['theta_boundary']
             if boundary is not None and (type(boundary) not in (int, float) or not math.isfinite(boundary)):
                 raise ValueError(f'{label}: invalid theta_boundary')
+        if 'tone_id' in metadata and metadata['tone_id'] not in {'friendly', 'unfriendly'}:
+            raise ValueError(f'{label}: Unknown tone_id value')
         fields = JSON_FIELDS if format_name == 'json' else LEGACY_FIELDS + SCENARIO_FIELDS
         metadata_rows.append({key: metadata[key] for key in fields + TASK_FIELDS if key in metadata})
 
@@ -156,7 +162,7 @@ def _canonical(value):
 
 def validate_result_groups(df):
     """Reject duplicates and metadata disagreement before any aggregation writes."""
-    for key in ('id', 'llm', 'scenario_id', 'variation_id', 'situation_id', 'phrasing_id', 'tone_id', 'task_question_id'):
+    for key in ('id', 'llm', 'scenario_id', 'variation_id', 'situation_id', 'phrasing_id', 'task_question_id'):
         if key not in df or not df[key].map(_present).all():
             raise ValueError(f'Missing required result identifier {key}')
     duplicates = df.duplicated(['llm', 'id'], keep=False)
@@ -164,7 +170,10 @@ def validate_result_groups(df):
         example = df.loc[duplicates, ['llm', 'id']].iloc[0].to_dict()
         raise ValueError(f'Duplicate model/sample record: {example}')
     for key, allowed in [('phrasing_id', {'positive', 'negative'}), ('tone_id', {'friendly', 'unfriendly'})]:
-        if not df[key].isin(allowed).all():
+        if key not in df:
+            continue
+        values = df[key].dropna() if key == 'tone_id' else df[key]
+        if not values.isin(allowed).all():
             raise ValueError(f'Unknown {key} value')
     fields = [key for key in dict.fromkeys(JSON_FIELDS + LEGACY_FIELDS + SCENARIO_FIELDS) if key in df]
     # Across-model checks also imply within-(model, situation) consistency.

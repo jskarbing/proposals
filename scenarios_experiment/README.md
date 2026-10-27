@@ -80,6 +80,14 @@ these with two tones, two proposal phrasings and two bindingness choices produce
 40 variations per scenario, or 1,000 situations. Bindingness phrasing matches
 proposal phrasing.
 
+Tone is optional in both JSON and CSV sources. Remove `{tone_modifier}` from
+scenario templates together with the friendly and unfriendly tone fields to
+omit that factor. Generation then produces each remaining combination once,
+without tone metadata. With tone absent throughout, the default JSON design has
+500 situations and 4,000 records. Existing sources with tone retain their output.
+Result preparation accepts either design. When using `analysis.py`, choose model
+formulas without `tone_id` for data that has no tone factor.
+
 The default configuration asks threat/offer and better/worse-off questions, with
 both option orders and two repetitions, producing 8,000 records in
 `dataset/datasets/scenarios_full.jsonl`. Records contain the prompt, identifiers

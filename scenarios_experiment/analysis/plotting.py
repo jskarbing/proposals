@@ -210,6 +210,7 @@ def plot_analysis_input_data(df, outcome_predictor_map, save_path):
                   else sns.color_palette("husl", n_colors=len(group_vals)))
 
         fig, axes = plt.subplots(1, len(x_vars), figsize=(6 * len(x_vars), 6))
+        axes = np.atleast_1d(axes)
 
         y_min, y_max = int(df[y_var].min()), int(df[y_var].max())
 
@@ -271,13 +272,13 @@ def plot_analysis_input_data(df, outcome_predictor_map, save_path):
     for var in all_outcomes | all_predictors:
         if var in _scenario_combined_vars:
             plot_mean_responses_by_scenario_variations_combined(
-                df, var, ["baseline_id", "phrasing_id", "tone_id"], "scenario_id", show_mean=True
+                df, var, [key for key in ("baseline_id", "phrasing_id", "tone_id") if key in df], "scenario_id", show_mean=True
             )
 
     for var in all_outcomes | all_predictors:
         if var in _scenario_combined_vars:
             plot_mean_responses_by_scenario_variations_combined(
-                df, var, ["baseline_id", "phrasing_id", "tone_id"], "llm", show_mean=True
+                df, var, [key for key in ("baseline_id", "phrasing_id", "tone_id") if key in df], "llm", show_mean=True
             )
 
 

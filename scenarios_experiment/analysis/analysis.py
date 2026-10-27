@@ -33,6 +33,7 @@ from .plotting import (
 from .check_invalid_responses import check_invalid_responses
 
 RECIPIENT_LABEL_BASIS_FORMULAS = {
+    # For data without tone, remove tone_id from the fixed and random terms.
     "label_full" : "is_threat ~ is_worse_off + tone_id + phrasing_id + (1 + is_worse_off + tone_id + phrasing_id | llm)",
 }
 
@@ -112,24 +113,24 @@ def analyse_csv(csv_path, save_path, *, raw_plots=False, fit_models=True,
     def fit_random_forests():
         fit_random_forest(
             data,
-            cat_predictors=[
+            cat_predictors=[key for key in [
                 "llm",
                 "baseline_id",
                 "tone_id",
                 "phrasing_id"
-            ],
+            ] if key in data],
             num_predictors=['is_worse_off'],
             outcome='is_threat',
             save_path=save_path)
 
         fit_random_forest(
             data,
-            cat_predictors=[
+            cat_predictors=[key for key in [
                 "llm",
                 "baseline_id",
                 "tone_id",
                 "phrasing_id"
-            ],
+            ] if key in data],
             num_predictors=['is_threat', 'is_worse_off'],
             outcome='is_reject',
             save_path=save_path)
@@ -261,7 +262,7 @@ def analyse_csv(csv_path, save_path, *, raw_plots=False, fit_models=True,
     # Check forest inputs before any output is written.
     if random_forests:
         preview = prepare_data_for_analysis(df)
-        required = ["llm", "baseline_id", "tone_id", "phrasing_id",
+        required = ["llm", "baseline_id", "phrasing_id",
                     "is_worse_off", "is_threat", "is_reject"]
         missing = [column for column in required if column not in preview]
         if missing:

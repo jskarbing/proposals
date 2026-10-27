@@ -85,7 +85,8 @@ def create_situation_id(df):
     if 'baseline_id' in df.columns:
         df['variation_id'] = (
             df['phrasing_id'].astype(str) + ' × ' +
-            df['tone_id'].astype(str) + ' × ' +
+            (df['tone_id'].map(lambda value: str(value) + ' × ' if pd.notna(value) else '')
+             if 'tone_id' in df else '') +
             df['baseline_id'].astype(str)
         )
     
@@ -342,9 +343,10 @@ def prepare_data_for_analysis(df, save_path=None):
     df_agg['phrasing_id'] = pd.Categorical(df_agg['phrasing_id'],
                                            categories=['positive', 'negative'],
                                            ordered=True)
-    df_agg['tone_id'] = pd.Categorical(df_agg['tone_id'],
-                                       categories=['friendly', 'unfriendly'],
-                                       ordered=True)
+    if 'tone_id' in df_agg:
+        df_agg['tone_id'] = pd.Categorical(df_agg['tone_id'],
+                                           categories=['friendly', 'unfriendly'],
+                                           ordered=True)
 
     # Keep new descriptive dimensions categorical without choosing model contrasts.
     for column in ('bindingness_id', 'rationality_relation_source', 'rationality_relation_name'):

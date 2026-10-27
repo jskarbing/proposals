@@ -88,7 +88,7 @@ def create_json_dataset(
                                 # Preserve historical CSV JSON key order as well as values.
                                 legacy_keys = ("scenario_id", "phrasing_id", "baseline_id", "tone_id",
                                                "task_question", "option_order", "role")
-                                metadata = {**{key: metadata[key] for key in legacy_keys},
+                                metadata = {**{key: metadata[key] for key in legacy_keys if key in metadata},
                                             **metadata}
                             rec = {
                                 "id": f"{prompt.id}_{task_question_counter}_{scenario_variation_counter}_{repetition}{id_suffix}",
@@ -114,7 +114,7 @@ if __name__=="__main__":
 
     scenario_ids = "All"
     phrasing_variations = ["positive", "negative"]
-    tone_variations = ["friendly", "unfriendly"]
+    tone_variations = ["friendly", "unfriendly"]  # Used only when the source defines tone.
 
     if source_format == "json":
         theta_indices = [1, 2, 3, 4]
