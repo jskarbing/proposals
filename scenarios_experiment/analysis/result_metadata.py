@@ -8,6 +8,10 @@ import json
 import math
 
 import pandas as pd
+from ..dataset.export_schema import (
+    ALL_FIELDS as EXPORT_FIELDS, THETA_FIELDS as EXPORT_THETA_FIELDS,
+    NULLABLE_FIELDS as EXPORT_NULLABLE_FIELDS, validate_metadata,
+)
 
 COMMON_FIELDS = ('scenario_id', 'phrasing_id', 'tone_id', 'role', 'stakes')
 SCENARIO_FIELDS = ('scenario_number', 'accepting_proposal_means', 'additional_comment',
@@ -105,6 +109,46 @@ def parse_result_metadata(df):
             if metadata.get('tone_id') == '':
                 metadata.pop('tone_id')
 
+        if 'dataset_schema_version' in metadata:
+            if not typed:
+                # Flat union columns cannot encode absence. Reconstruct the
+                # schema's conditional fields before validating this row.
+                if metadata.get('scenario_family') == 'stripped':
+                    for key in EXPORT_THETA_FIELDS:
+                        if metadata.get(key) == '':
+                            metadata.pop(key)
+                for key in ('assumption', 'assumption_version'):
+                    if metadata.get(key) == '':
+                        metadata.pop(key)
+                try:
+                    for key in ('dataset_schema_version', 'theta_index'):
+                        if key in metadata:
+                            metadata[key] = json.loads(metadata[key])
+                    for key in EXPORT_NULLABLE_FIELDS:
+                        if metadata.get(key) == '':
+                            metadata[key] = None
+                    if 'theta_boundary' in metadata and metadata['theta_boundary'] is not None:
+                        metadata['theta_boundary'] = float(metadata['theta_boundary'])
+                    if 'rationality_relation_theta_indices' in metadata:
+                        metadata['rationality_relation_theta_indices'] = json.loads(metadata['rationality_relation_theta_indices'])
+                except (ValueError, TypeError) as error:
+                    raise ValueError(f'{label}: invalid schema-2 metadata: {error}') from error
+            supplier = {key: value for key, value in metadata.items() if key not in TASK_FIELDS}
+            validate_metadata(supplier)
+            task = metadata.get('task_question')
+            order = metadata.get('option_order')
+            if not isinstance(task, str) or not task or order not in ('forward', 'reverse'):
+                raise ValueError(f'{label}: missing or invalid task metadata')
+            if (task.endswith('_i')) != (order == 'reverse'):
+                raise ValueError(f'{label}: task question and option order disagree')
+            if metadata['dataset_id'] == 'dto4_scripted_reduced_nonbinding' and task not in ('label', 'label_i'):
+                raise ValueError(f'{label}: DTO4 permits only the label task')
+            formats.add('export_v2')
+            if len(formats) > 1:
+                raise ValueError('Mixed legacy and schema-2 formats cannot be analysed together')
+            metadata_rows.append(metadata)
+            continue
+
         has_baseline = _present(metadata.get('baseline_id'))
         has_json = any(_present(metadata.get(key)) for key in JSON_VARIATION_FIELDS)
         if has_baseline and has_json:
@@ -143,13 +187,17 @@ def parse_result_metadata(df):
 
     # Use canonical names for analysis, with the established task-question alias.
     df = df.drop(columns=[key for key in df if key.startswith('metadata_') and key != 'metadata_json'])
+    if formats == {'export_v2'} and not typed:
+        # Reconstitute the schema-defined types and conditional absence for
+        # flat-only exports so aggregation also retains a typed metadata copy.
+        df['metadata_json'] = [json.dumps(metadata, ensure_ascii=False) for metadata in metadata_rows]
     for key in dict.fromkeys(key for metadata in metadata_rows for key in metadata):
         name = 'task_question_id' if key == 'task_question' else key
         if name in df:
             raise ValueError(f'Ambiguous result column {name!r} already exists beside sample metadata')
         df[name] = pd.Series([metadata.get(key) for metadata in metadata_rows], index=df.index, dtype=object)
-    if formats == {'json'}:
-        df['theta_index'] = df['theta_index'].astype('int64')
+    if 'theta_index' in df:
+        df['theta_index'] = df['theta_index'].astype('Int64' if formats == {'export_v2'} else 'int64')
         df['theta_boundary'] = pd.to_numeric(df['theta_boundary'])
     return df
 
@@ -175,7 +223,7 @@ def validate_result_groups(df):
         values = df[key].dropna() if key == 'tone_id' else df[key]
         if not values.isin(allowed).all():
             raise ValueError(f'Unknown {key} value')
-    fields = [key for key in dict.fromkeys(JSON_FIELDS + LEGACY_FIELDS + SCENARIO_FIELDS) if key in df]
+    fields = [key for key in dict.fromkeys(JSON_FIELDS + LEGACY_FIELDS + SCENARIO_FIELDS + EXPORT_FIELDS) if key in df]
     # Across-model checks also imply within-(model, situation) consistency.
     for grouping, columns in [('situation_id', fields),
                               ('id', fields + ['task_question_id', 'option_order', 'input', 'target'])]:

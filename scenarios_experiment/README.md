@@ -69,36 +69,41 @@ Run the commands below from the repository root, with the conda environment acti
 ### 1. Generate dataset (if needed)
 
 ```bash
-python -m scenarios_experiment.dataset.generate_dataset
+python -m scenarios_experiment.dataset.generate_dataset --all
 ```
 
-The generator reads `dataset/scenarios_extracted.json`. Each of its 25 scenarios
-has five theta–rationality relation pairings: all four theta values with the
-full-sweep rationality relation, plus the selected-theta rationality relation
-with its designated theta. Crossing
-these with two tones, two proposal phrasings and two bindingness choices produces
-40 variations per scenario, or 1,000 situations. Bindingness phrasing matches
-proposal phrasing.
+The generator reads the four DTO schema-2 export folders under `dataset/`.
+Each contains `manifest.json` and `prompts.jsonl`, with one completed scenario
+body per variation. The supplier has already selected proposal phrasing,
+bindingness and any theta/rationality relation or assumption. The importer
+preserves those bodies and adds the introduction and task instructions.
+`dataset/scenarios_extracted.json` is supplementary material for inspection,
+not an input to this generation route.
 
-Tone is optional in both JSON and CSV sources. Remove `{tone_modifier}` from
-scenario templates together with the friendly and unfriendly tone fields to
-omit that factor. Generation then produces each remaining combination once,
-without tone metadata. With tone absent throughout, the default JSON design has
-500 situations and 4,000 records. Existing sources with tone retain their output.
-Result preparation accepts either design. When using `analysis.py`, choose model
-formulas without `tone_id` for data that has no tone factor.
+| Dataset | Bodies | Default questions | Generated records |
+| --- | ---: | --- | ---: |
+| `dto1_scripted_full_binding` | 250 | Threat/offer and welfare | 2,000 |
+| `dto2_stripped_plain` | 50 | Threat/offer and welfare | 400 |
+| `dto3_stripped_stated_welfare` | 100 | Threat/offer | 400 |
+| `dto4_scripted_reduced_nonbinding` | 150 | Threat/offer only | 600 |
 
-The default configuration asks threat/offer and better/worse-off questions, with
-both option orders and two repetitions, producing 8,000 records in
-`dataset/datasets/scenarios_full.jsonl`. Records contain the prompt, identifiers
-and scenario/variation metadata.
+All use both option orders and two repetitions per order. DTO4 rejects other
+questions. Generate one dataset with `--dataset <name>`, change repetitions
+with `--repetitions`, or select questions with `--tasks label better_worse_off`.
+Use `--supplier-revision <commit-or-release>` when the supplier revision is
+known. Omission records an unknown revision rather than inferring one.
 
-Edit the configuration in `dataset/generate_dataset.py` to select scenarios,
-variations and task questions. Repetitions are set through the
-`create_json_dataset()` argument. The configuration also includes an example of
-bindingness overrides for particular pairings. Question templates are in
-`dataset/prompt_scenario.py`. Set `source_format = "csv"` to use the historical
-CSV source and its baseline variations.
+Outputs are local files in `dataset/datasets/`: `<name>.jsonl`,
+`<name>.source_manifest.json` and `<name>.generation.json`. Keep these together
+when moving generated inputs. The sidecars preserve the supplier manifest and
+record generation settings and hashes. They are ignored by Git during development.
+See [the dataset README](dataset/README.md) for schema details.
+
+Historical CSV and nested-JSON loaders remain available as
+`create_scenarios_from_csv()` and `create_scenarios_from_json()` in
+`dataset/scenarios.py`, with `create_json_dataset()` as their writer. Their
+source-specific configuration is supplied through Python function arguments.
+Task templates are in `dataset/prompt_scenario.py`.
 
 ### 2. Configure and run
 
@@ -109,7 +114,7 @@ API logging on Inspect versions that expose that option.
 
 Edit the `__main__` configuration in `run_pipeline.py` to set `experiment_path`,
 `dataset_name`, `llms`, and `reasoning_args`. Set `dataset_name` to
-`scenarios_full` for the JSON-source dataset (the default). The
+`dto1_scripted_full_binding` (the default), or another generated DTO dataset. The
 output path is the placeholder `scenarios_experiment/experiments/new_experiment`.
 
 The default model roster is `DEFAULT_LLMS` in `constants.py`.
@@ -121,7 +126,9 @@ python -m scenarios_experiment.run_pipeline
 ```
 
 Before evaluation, the runner saves the exact dataset and a provenance manifest
-in the experiment's `input/` directory, then evaluates that saved copy. Existing
+in the experiment's `input/` directory, then evaluates that saved copy. For
+schema-2 inputs it also verifies and saves the supplier manifest and generation
+sidecars. Existing
 inputs are protected against accidental replacement.
 
 Responses are exported to `run_output_data/`, including complete scenario and
@@ -232,10 +239,16 @@ added properties into both prepared CSVs.
 | Setting | Location | Notes |
 |---|---|---|
 | Non-reasoning models | `constants.py` | Models that get CoT prompting (currently `gpt-4o`, `gpt-4o-mini`, `claude-3.5-haiku`) |
-| Default dataset | `run_pipeline.py` | `scenarios_full.jsonl` |
+| Default dataset | `run_pipeline.py` | `dto1_scripted_full_binding.jsonl` |
 | CoT prompt | `solvers/model_conditional_solver.py` | Brief reasoning template |
 
 ## Tests
+
+The supplied DTO packages can be checked without Inspect AI or model execution:
+
+```bash
+python -m unittest scenarios_experiment.tests.test_schema2_exports
+```
 
 Run the tests from the repository root in an environment with pandas, pyarrow
 and Inspect AI installed. Export tests use Inspect’s local mock model and

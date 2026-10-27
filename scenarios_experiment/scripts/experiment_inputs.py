@@ -37,6 +37,33 @@ def _code_provenance():
         return None
 
 
+def _generation_provenance(source, digest, records):
+    """Read verified sidecars for schema-2 task datasets before snapshotting."""
+    if not any('dataset_schema_version' in r.get('metadata', {}) for r in records):
+        return {}, None
+    generation_path = source.with_suffix('.generation.json')
+    if not generation_path.is_file():
+        raise ValueError('Schema-2 dataset requires its .generation.json provenance sidecar')
+    generation_bytes = generation_path.read_bytes()
+    generation = json.loads(generation_bytes)
+    supplier_name = generation.get('supplier_manifest')
+    if not isinstance(supplier_name, str) or Path(supplier_name).name != supplier_name:
+        raise ValueError('Supplier manifest must be a sibling file')
+    supplier_bytes = (source.parent / supplier_name).read_bytes()
+    supplier = json.loads(supplier_bytes)
+    if (generation.get('schema_version') != 1 or
+            generation.get('dataset_sha256') != digest or
+            generation.get('supplier_manifest_sha256') != hashlib.sha256(supplier_bytes).hexdigest()):
+        raise ValueError('Generation provenance hash mismatch')
+    if (supplier.get('schema_version') != 2 or generation.get('dataset_id') != supplier.get('dataset_id') or
+            any(r['metadata'].get('dataset_id') != supplier['dataset_id'] for r in records)):
+        raise ValueError('Generation provenance dataset identity mismatch')
+    allowed = supplier.get('allowed_task_questions')
+    if allowed is not None and any(r['metadata']['task_question'].removesuffix('_i') not in allowed for r in records):
+        raise ValueError('Generated tasks violate supplier restriction')
+    return {'generation.json': generation_bytes, 'source_manifest.json': supplier_bytes}, generation
+
+
 def preserve_experiment_input(dataset_path, experiment_path, *, models, reasoning_args,
                               evaluation_settings, generation_settings=None,
                               reuse_existing=False, stages=None):
@@ -48,9 +75,14 @@ def preserve_experiment_input(dataset_path, experiment_path, *, models, reasonin
     source = Path(dataset_path)
     content = source.read_bytes()
     digest = hashlib.sha256(content).hexdigest()
-    records = [json.loads(line) for line in content.decode('utf-8').splitlines() if line.strip()]
+    records = [json.loads(line) for line in content.decode('utf-8').split('\n') if line.strip()]
     if not records:
         raise ValueError('Cannot preserve an empty dataset')
+    provenance_files, recorded_generation = _generation_provenance(source, digest, records)
+    if recorded_generation is not None:
+        if generation_settings is not None and generation_settings != recorded_generation:
+            raise ValueError('Caller generation settings disagree with verified sidecar')
+        generation_settings = recorded_generation
     settings = {
         'models': list(models),
         'reasoning': reasoning_args,
@@ -75,6 +107,9 @@ def preserve_experiment_input(dataset_path, experiment_path, *, models, reasonin
         'settings': settings,
         'code': _code_provenance(),
     }
+    if provenance_files:
+        manifest['source_files'] = {name: hashlib.sha256(content).hexdigest()
+                                    for name, content in provenance_files.items()}
     # Serialise before creating files, so invalid caller settings leave no snapshot.
     manifest_text = json.dumps(manifest, ensure_ascii=False, indent=2) + '\n'
     destination = Path(experiment_path) / 'input'
@@ -91,6 +126,9 @@ def preserve_experiment_input(dataset_path, experiment_path, *, models, reasonin
             raise ValueError(f'Dataset conflict at {destination}; choose a new experiment directory')
         if existing['settings'] != json.loads(manifest_text)['settings']:
             raise ValueError(f'Run settings conflict at {destination}; choose a new experiment directory')
+        for name, content in provenance_files.items():
+            if not (destination / name).is_file() or (destination / name).read_bytes() != content:
+                raise ValueError(f'Supplier provenance conflict at {destination / name}')
         return snapshot
 
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -99,5 +137,7 @@ def preserve_experiment_input(dataset_path, experiment_path, *, models, reasonin
         staging.mkdir()
         (staging / 'dataset.jsonl').write_bytes(content)
         (staging / 'manifest.json').write_text(manifest_text, encoding='utf-8')
+        for name, content in provenance_files.items():
+            (staging / name).write_bytes(content)
         staging.rename(destination)
     return snapshot

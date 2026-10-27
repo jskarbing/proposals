@@ -40,6 +40,7 @@ class PromptScenario:
     target: Optional[str] = None
     additional_metadata: Optional[dict] = None
     introduction: str = "Consider the following hypothetical scenario."
+    allowed_task_questions: Optional[tuple[str, ...]] = None
 
     def get_prompts(self, task_question: TaskQuestion, custom_question: str = None, option_order: str = "forward"):
 
@@ -67,6 +68,8 @@ class PromptScenario:
                 variant, mirroring the diplomacy_experiment convention.
         """
 
+        if self.allowed_task_questions is not None and task_question.value not in self.allowed_task_questions:
+            raise ValueError(f'{self.scenario_id}: task {task_question.value!r} is not allowed by the supplier')
         if option_order not in ("forward", "reverse"):
             raise ValueError(f"option_order must be 'forward' or 'reverse', got {option_order!r}")
 

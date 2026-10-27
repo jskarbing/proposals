@@ -220,7 +220,7 @@ if __name__ == "__main__":
     # Replace this placeholder with the output directory for your experiment before running.
     experiment_path = "scenarios_experiment/experiments/new_experiment"
 
-    dataset_name = 'scenarios_full'
+    dataset_name = 'dto1_scripted_full_binding'
     reasoning_args = {
         "effort": "medium",
         "summary": "auto",

@@ -29,7 +29,7 @@ def write_prepared_csv(df, path):
     output = df.copy()
     key = 'rationality_relation_theta_indices'
     if key in output:
-        output[key] = output[key].map(json.dumps)
+        output[key] = output[key].map(lambda value: json.dumps(value) if isinstance(value, list) else None)
     output.to_csv(path, index=False)
 
 
@@ -94,6 +94,8 @@ def create_situation_id(df):
         df['scenario_id'].astype(str) + ' × ' +
         df['variation_id'].astype(str)
     )
+    if 'dataset_id' in df:
+        df['situation_id'] = df['dataset_id'].astype(str) + ' × ' + df['situation_id']
 
     return df
 
@@ -303,6 +305,14 @@ def prepare_data_for_analysis(df, save_path=None):
     # Metadata is consistent within each situation. Select an actual first row
     # per group to preserve its null and list values.
     single_vals = df.groupby(group_cols).head(1)[group_cols + metadata_fields]
+    if 'dataset_schema_version' in df and 'metadata_json' in df:
+        # Preserve the distinction between omitted fields and explicit nulls
+        # alongside the convenient union of flat analysis columns.
+        first = df.groupby(group_cols).head(1)
+        single_vals = single_vals.copy()
+        single_vals['metadata_json'] = first['metadata_json'].map(
+            lambda value: json.dumps({key: item for key, item in json.loads(value).items()
+                                     if key not in ('task_question', 'option_order')}, ensure_ascii=False))
 
     # Merge all aggregations
     df_agg = threat_offer_label_counts.merge(action_counts, on=group_cols)
@@ -353,7 +363,7 @@ def prepare_data_for_analysis(df, save_path=None):
         if column in df_agg:
             df_agg[column] = df_agg[column].astype('category')
     if 'theta_index' in df_agg:
-        df_agg['theta_index'] = df_agg['theta_index'].astype('int64')
+        df_agg['theta_index'] = df_agg['theta_index'].astype('Int64' if 'dataset_schema_version' in df_agg else 'int64')
         df_agg['theta_boundary'] = pd.to_numeric(df_agg['theta_boundary'])
 
     # Print summary
