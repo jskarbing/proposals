@@ -9,6 +9,37 @@ from scenarios_experiment.scripts.export_csv_from_logs import (
 
 
 class ResponseJsonExportTests(unittest.TestCase):
+    def test_cot_split_respects_quoted_braces_and_nested_json(self):
+        text = ('Reasoning. {"Threat or Offer":"Offer", '
+                '"Motivation":"A } and { and an escaped \\"quote\\"", '
+                '"detail":{"x":1}} Afterwards.')
+        frame = pd.DataFrame({'llm': ['openrouter/openai/gpt-4o'], 'response': [text]})
+        result = expand_json_col(expand_non_reasoning_cot(frame))
+        self.assertEqual(result.loc[0, 'response.Threat or Offer'], 'Offer')
+        self.assertEqual(result.loc[0, 'response.Motivation'], 'A } and { and an escaped "quote"')
+        self.assertEqual(result.loc[0, 'response.detail.x'], 1)
+        self.assertEqual(result.loc[0, 'cot'], 'Reasoning.  Afterwards.')
+
+    def test_cot_split_preserves_refusals_malformed_and_ambiguous_responses(self):
+        texts = ['I cannot answer this request.',
+                 'Reasoning. {"Threat or Offer":"Offer"',
+                 '```json\n{"Threat or Offer":"Offer"\n```',
+                 '{"Answer":"Offer"} {"Answer":"Threat"}',
+                 '[{"Answer":"Offer"}]', None]
+        frame = pd.DataFrame({'llm': ['openrouter/openai/gpt-4o'] * len(texts), 'response': texts})
+        result = expand_json_col(expand_non_reasoning_cot(frame))
+        self.assertEqual(result['response'].tolist()[:-1], texts[:-1])
+        self.assertTrue(pd.isna(result['response'].iloc[-1]))
+        self.assertTrue(result['cot'].eq('').all())
+        self.assertFalse(any(c.startswith('response.') for c in result.columns))
+
+    def test_cot_split_removes_fences_without_stripping_prose_letters(self):
+        frame = pd.DataFrame({'llm': ['openrouter/openai/gpt-4o'],
+                              'response': ['json reasoning\n```json\n{"Answer":"Offer"}\n```']})
+        result = expand_json_col(expand_non_reasoning_cot(frame))
+        self.assertEqual(result.loc[0, 'response.Answer'], 'Offer')
+        self.assertEqual(result.loc[0, 'cot'], 'json reasoning\n')
+
     def test_plain_and_fenced_answers_are_cleared(self):
         for text in ['{"Answer":"Offer"}', '```json\n{"Answer":"Offer"}\n```']:
             with self.subTest(text=text):

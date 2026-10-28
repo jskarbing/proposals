@@ -141,7 +141,10 @@ def get_response_str(sample: EvalSample) -> str:
     return ""
 
 def expand_non_reasoning_cot(df, col='response'):
-    """Expands the COT from the JSON string in the response column for non-reasoning LLMs.
+    """Separate prose from one complete JSON object for non-reasoning LLMs.
+
+    Decode the object to locate its end, respecting nested objects and quoted
+    braces. Unparseable or ambiguous responses are retained unchanged.
 
     Args:
         df: DataFrame containing the column to expand.
@@ -152,16 +155,19 @@ def expand_non_reasoning_cot(df, col='response'):
     """
  
     non_reasoning_mask = df['llm'].isin(NON_REASONING_LLMS)
-    # Only clean the responses being split into CoT and JSON here.
-    df.loc[non_reasoning_mask, col] = (
-        df.loc[non_reasoning_mask, col].str.strip("```json").str.strip("```").str.strip("\n")
-    )
-
     def separate_cot_from_json(x):
+        parsed, _ = _parse_response_json(x)
+        if parsed is None:
+            return "", x
         start = x.find("{")
-        end = x.find("}")
-        cot_str = x[:start] + x[end+1:]
-        json_str = x[start:end+1]
+        _, length = json.JSONDecoder().raw_decode(x[start:])
+        end = start + length
+        # Remove only fence markers immediately surrounding the parsed object.
+        # str.strip("```json") would also remove ordinary letters from prose.
+        before = re.sub(r"```(?:json)?\s*$", "", x[:start])
+        after = re.sub(r"^\s*```", "", x[end:])
+        cot_str = before + after
+        json_str = x[start:end]
         return cot_str, json_str
 
     cots_json_strs = df[non_reasoning_mask][col].apply(separate_cot_from_json)
