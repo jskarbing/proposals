@@ -51,4 +51,5 @@ dcc_paper/
 /scenarios_experiment/dataset/datasets/scenarios_full.jsonl
 # Generated task datasets and their provenance sidecars.
 /scenarios_experiment/dataset/generated/
-
+# Local DTO experiment outputs.
+/scenarios_experiment/experiments/dto_runs/
