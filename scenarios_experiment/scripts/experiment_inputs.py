@@ -7,10 +7,15 @@ import json
 from pathlib import Path
 import subprocess
 import tempfile
+from ..dataset.paths import DATASET_ROOT, generated_dataset_path
 
 
 def resolve_dataset_path(dataset_name=None, dataset_path=None):
-    """Resolve an explicit path or the historical dataset-name lookup."""
+    """Resolve an explicit path, or prefer generated/<name>/dataset.jsonl.
+
+    Fall back to the historical flat datasets directory for older inputs.
+    Explicit paths remain authoritative, including saved experiment snapshots.
+    """
     if (dataset_name is None) == (dataset_path is None):
         raise ValueError('Specify exactly one of dataset_name and dataset_path')
     if dataset_path is not None:
@@ -18,8 +23,9 @@ def resolve_dataset_path(dataset_name=None, dataset_path=None):
         if not path.is_file():
             raise FileNotFoundError(path)
         return path
-    candidates = [Path('dataset/datasets') / f'{dataset_name}.jsonl',
-                  Path(__file__).resolve().parents[1] / 'dataset/datasets' / f'{dataset_name}.jsonl']
+    candidates = [generated_dataset_path(dataset_name),
+                  Path('dataset/datasets') / f'{dataset_name}.jsonl',
+                  DATASET_ROOT / 'datasets' / f'{dataset_name}.jsonl']
     for path in candidates:
         if path.is_file():
             return path

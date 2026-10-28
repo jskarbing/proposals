@@ -24,7 +24,7 @@ from scenarios_experiment.analysis.check_invalid_responses import response_cover
 from scenarios_experiment.scripts.experiment_inputs import preserve_experiment_input
 from scenarios_experiment.tests.test_pipeline_data_io import exported_row
 
-DATA = Path(__file__).resolve().parents[1] / 'dataset'
+DATA = Path(__file__).resolve().parents[1] / 'dataset/sources'
 
 
 class Schema2ExportTests(unittest.TestCase):

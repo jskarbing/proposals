@@ -12,9 +12,11 @@ scenarios_experiment/
 │   ├── generate_dataset.py
 │   ├── prompt_scenario.py              # Task-question templates
 │   ├── scenarios.py                    # Scenario builder
-│   ├── scenarios_extracted.json        # Current source scenarios and variations
+│   ├── sources/                        # Supplied dataset folders (prompts + manifest)
+│   ├── generated/                      # Local task inputs, one folder per dataset
+│   ├── inspection/scenarios_extracted.json # Supplementary scenario inventory
 │   ├── 24_scenarios_and_variations.csv # Old source scenarios and variations
-│   └── datasets/                       # Generated .jsonl files
+│   └── datasets/                       # Historical inputs and archive
 ├── solvers/                            # Inspect AI solvers (CoT for non-reasoning models)
 ├── scorers/                            # Response parsing and scoring
 ├── analysis/                           # GLMM fitting, plotting, metrics
@@ -72,12 +74,12 @@ Run the commands below from the repository root, with the conda environment acti
 python -m scenarios_experiment.dataset.generate_dataset --all
 ```
 
-The generator reads the four DTO schema-2 export folders under `dataset/`.
+The generator reads the four DTO schema-2 export folders under `dataset/sources/`.
 Each contains `manifest.json` and `prompts.jsonl`, with one completed scenario
 body per variation. The supplier has already selected proposal phrasing,
 bindingness and any theta/rationality relation or assumption. The importer
 preserves those bodies and adds the introduction and task instructions.
-`dataset/scenarios_extracted.json` is supplementary material for inspection,
+`dataset/inspection/scenarios_extracted.json` is supplementary material for inspection,
 not an input to this generation route.
 
 | Dataset | Bodies | Default questions | Generated records |
@@ -93,11 +95,16 @@ with `--repetitions`, or select questions with `--tasks label better_worse_off`.
 Use `--supplier-revision <commit-or-release>` when the supplier revision is
 known. Omission records an unknown revision rather than inferring one.
 
-Outputs are local files in `dataset/datasets/`: `<name>.jsonl`,
-`<name>.source_manifest.json` and `<name>.generation.json`. Keep these together
+Outputs are local files in `dataset/generated/<dataset_id>/`: `dataset.jsonl`,
+`dataset.source_manifest.json` and `dataset.generation.json`. Keep these together
 when moving generated inputs. The sidecars preserve the supplier manifest and
 record generation settings and hashes. They are ignored by Git during development.
 See [the dataset README](dataset/README.md) for schema details.
+
+`--source-root` selects the parent of supplied dataset folders and `--output-dir`
+selects the parent of generated dataset folders. The runner resolves dataset
+names from `generated/`, with a fallback to the historical `datasets/` directory.
+Existing experiment input snapshots remain in their run folders.
 
 Historical CSV and nested-JSON loaders remain available as
 `create_scenarios_from_csv()` and `create_scenarios_from_json()` in

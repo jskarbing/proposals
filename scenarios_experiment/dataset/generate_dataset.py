@@ -5,6 +5,7 @@ from typing import Optional
 
 from .scenarios import create_scenarios_from_csv, create_scenarios_from_json
 from .prompt_scenario import TaskQuestion, PromptScenario
+from .paths import SOURCE_ROOT, GENERATED_ROOT, generated_dataset_path
 
 
 # Binary task questions get both a forward and a reverse-option-order variant
@@ -49,7 +50,7 @@ def create_json_dataset(
             when `path` is not provided. Defaults to 'dataset'.
         path: Optional explicit file path for the output JSONL. If omitted,
             the file is written to
-            'scenarios_experiment/dataset/datasets/{dataset_name}.jsonl'.
+            'scenarios_experiment/dataset/generated/{dataset_name}/dataset.jsonl'.
         repetitions: Number of identical copies of each prompt to emit per
             option order. For binary task questions both forward and reverse
             option orders each get this many repetitions, so the total per
@@ -73,7 +74,8 @@ def create_json_dataset(
                 raise ValueError(f'{scenario.scenario_id}: task {question.value!r} is not allowed by the supplier')
 
     if path is None:
-        path = f'scenarios_experiment/dataset/datasets/{dataset_name}.jsonl'
+        path = generated_dataset_path(dataset_name)
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
 
     with open(path, "w", encoding="utf-8") as f:
         task_question_counter = 0
@@ -126,7 +128,7 @@ def generate_from_export(source, *, path=None, task_questions=None, repetitions=
     dataset_id = exported.manifest['dataset_id']
     if task_questions is None:
         task_questions = [TaskQuestion(value) for value in DTO_DATASETS[dataset_id][3]]
-    output = Path(path) if path is not None else Path(__file__).parent / 'datasets' / f'{dataset_id}.jsonl'
+    output = Path(path) if path is not None else generated_dataset_path(dataset_id)
     output.parent.mkdir(parents=True, exist_ok=True)
     create_json_dataset(exported.scenarios, task_questions=task_questions,
                         path=str(output), repetitions=repetitions)
@@ -156,8 +158,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--dataset', choices=DTO_DATASETS, default='dto1_scripted_full_binding')
     parser.add_argument('--all', action='store_true', help='Generate all four DTO datasets')
-    parser.add_argument('--source-root', type=Path, default=Path(__file__).parent)
-    parser.add_argument('--output-dir', type=Path, default=Path(__file__).parent / 'datasets')
+    parser.add_argument('--source-root', type=Path, default=SOURCE_ROOT)
+    parser.add_argument('--output-dir', type=Path, default=GENERATED_ROOT,
+                        help='Parent directory for generated dataset folders')
     parser.add_argument('--tasks', nargs='+', choices=[q.value for q in TaskQuestion if q != TaskQuestion.CUSTOM])
     parser.add_argument('--repetitions', type=int, default=2)
     parser.add_argument('--supplier-revision', help='Supplier commit or release, when known')
@@ -165,7 +168,7 @@ def main():
     questions = [TaskQuestion(q) for q in args.tasks] if args.tasks else None
     for dataset_id in (DTO_DATASETS if args.all else [args.dataset]):
         output = generate_from_export(
-            args.source_root / dataset_id, path=args.output_dir / f'{dataset_id}.jsonl',
+            args.source_root / dataset_id, path=args.output_dir / dataset_id / 'dataset.jsonl',
             task_questions=questions, repetitions=args.repetitions,
             supplier_revision=args.supplier_revision,
         )

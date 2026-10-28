@@ -1,11 +1,17 @@
 # Scenario dataset inputs
 
-The four supplied DTO dataset folders contain `prompts.jsonl` and `manifest.json`.
+The four supplied DTO dataset folders under `sources/` contain `prompts.jsonl`
+and `manifest.json`.
 One JSONL record is one completed scenario body, with exactly `text` and
 `metadata` at the top level. The receiver adds introduction, task question,
 role-dependent question wording, option order and repetitions. It does not
-recombine supplier alternatives. The supplementary `scenarios_extracted.json`
+recombine supplier alternatives. The supplementary `inspection/scenarios_extracted.json`
 is for inspection only.
+
+Generated task inputs live under `generated/<dataset_id>/`, with `dataset.jsonl`,
+`dataset.source_manifest.json` and `dataset.generation.json` together. This
+directory stays local and can be regenerated. The historical `datasets/`
+directory and legacy CSV remain available for older workflows and saved runs.
 
 ## Datasets and run defaults
 
@@ -133,6 +139,7 @@ Run from the repository root in the experiment environment:
 
 ```bash
 python -m unittest scenarios_experiment.tests.test_schema2_exports
+python -m unittest scenarios_experiment.tests.test_dataset_paths
 python -m unittest scenarios_experiment.tests.test_dataset_compatibility
 ```
 

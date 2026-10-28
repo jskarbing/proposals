@@ -49,7 +49,6 @@ dcc_paper/
 
 # Regenerated locally during development. Remove this entry to publish the final dataset.
 /scenarios_experiment/dataset/datasets/scenarios_full.jsonl
-# Generated DTO task datasets and their provenance sidecars.
-/scenarios_experiment/dataset/datasets/dto*.jsonl
-/scenarios_experiment/dataset/datasets/dto*.generation.json
-/scenarios_experiment/dataset/datasets/dto*.source_manifest.json
+# Generated task datasets and their provenance sidecars.
+/scenarios_experiment/dataset/generated/
+
