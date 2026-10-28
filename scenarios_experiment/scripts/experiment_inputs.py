@@ -72,12 +72,16 @@ def _generation_provenance(source, digest, records):
 
 def preserve_experiment_input(dataset_path, experiment_path, *, models, reasoning_args,
                               evaluation_settings, generation_settings=None,
-                              reuse_existing=False, stages=None):
+                              reuse_existing=False, stages=None, append_models=False, dry_run=False):
     """Save exact JSONL bytes and a manifest, refusing conflicting existing input.
 
     Reuse requires an explicit flag, matching bytes and matching run settings.
+    append_models permits extending only the model list and records each batch.
+    dry_run validates without writing. All other settings and bytes must match.
     Generation settings are caller-supplied provenance, or null when unknown.
     """
+    if append_models:
+        reuse_existing = True
     source = Path(dataset_path)
     content = source.read_bytes()
     digest = hashlib.sha256(content).hexdigest()
@@ -130,13 +134,50 @@ def preserve_experiment_input(dataset_path, experiment_path, *, models, reasonin
         saved_digest = hashlib.sha256(snapshot.read_bytes()).hexdigest()
         if saved_digest != digest or existing['dataset']['sha256'] != digest:
             raise ValueError(f'Dataset conflict at {destination}; choose a new experiment directory')
-        if existing['settings'] != json.loads(manifest_text)['settings']:
+        old_settings = existing['settings']
+        comparable_old = {k: v for k, v in old_settings.items() if k != 'models'}
+        comparable_new = {k: v for k, v in settings.items() if k != 'models'}
+        # Throughput/retry adjustments do not change experimental prompts or
+        # model reasoning. Preserve their history when extending/resuming a run.
+        if append_models:
+            comparable_old = {**comparable_old, 'evaluation': {
+                k: v for k, v in comparable_old['evaluation'].items()
+                if k not in ('max_connections', 'max_retries')}}
+            comparable_new = {**comparable_new, 'evaluation': {
+                k: v for k, v in comparable_new['evaluation'].items()
+                if k not in ('max_connections', 'max_retries')}}
+        if (comparable_old != comparable_new or
+                (not append_models and old_settings['models'] != settings['models'])):
             raise ValueError(f'Run settings conflict at {destination}; choose a new experiment directory')
         for name, content in provenance_files.items():
             if not (destination / name).is_file() or (destination / name).read_bytes() != content:
                 raise ValueError(f'Supplier provenance conflict at {destination / name}')
+        if append_models:
+            added = [m for m in models if m not in old_settings['models']]
+            operational_change = old_settings['evaluation'] != settings['evaluation']
+            if (added or operational_change) and not dry_run:
+                existing.setdefault('model_batches', [{
+                    'models': list(old_settings['models']), 'created_at': existing['created_at'],
+                    'code': existing.get('code'),
+                }]).append({'models': added, 'created_at': manifest['created_at'], 'code': manifest['code']})
+                if operational_change:
+                    existing.setdefault('evaluation_settings_history', []).append({
+                        'previous': old_settings['evaluation'], 'updated': settings['evaluation'],
+                        'changed_at': manifest['created_at'], 'code': manifest['code'],
+                    })
+                existing['settings']['evaluation'] = settings['evaluation']
+                existing['settings']['models'] = old_settings['models'] + added
+                with tempfile.NamedTemporaryFile(mode='w', dir=destination, delete=False) as handle:
+                    json.dump(existing, handle, ensure_ascii=False, indent=2)
+                    handle.write('\n')
+                    temporary_manifest = Path(handle.name)
+                temporary_manifest.replace(manifest_path)
         return snapshot
 
+    if append_models:
+        raise ValueError('Appending models requires an existing experiment snapshot')
+    if dry_run:
+        return snapshot
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='.input-', dir=destination.parent) as temporary:
         staging = Path(temporary) / 'input'
