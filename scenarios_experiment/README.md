@@ -119,14 +119,29 @@ request reasoning summaries. Other OpenRouter models use Chat Completions.
 The runner preserves raw API calls in Inspect logs, explicitly enabling full
 API logging on Inspect versions that expose that option.
 
-Edit the `__main__` configuration in `run_pipeline.py` to set `experiment_path`,
-`dataset_name`, `llms`, and `reasoning_args`. Set `dataset_name` to
-`dto1_scripted_full_binding` (the default), or another generated DTO dataset. The
-output path is the placeholder `scenarios_experiment/experiments/new_experiment`.
+Edit the `__main__` configuration in `run_pipeline.py` to set `mode`,
+`experiment_root`, `dataset_names`, `llms` and `reasoning_args`. Execution is
+disabled by default (`mode = None`). The model roster is `DEFAULT_LLMS` in
+`constants.py`, and `llms` can select all or part of that roster.
 
-The default model roster is `DEFAULT_LLMS` in `constants.py`.
+Use `mode = "new"` for new dataset runs. Each dataset gets a directory under
+the experiment root, and existing dataset directories are refused. A single
+entry in `dataset_names` runs just that dataset. All selected inputs and
+destinations are checked before evaluations start.
 
-Choose a destination and model panel for the new run, then execute:
+Use `mode = "append"` with the same root and dataset to add models or resume
+interrupted evaluations. Specify the models you want to run in this batch.
+Completed model runs are skipped, while interrupted runs reuse their saved
+successful samples. Dataset contents and experimental settings must match.
+Concurrency is 100 and requests allow six retries, including during resumption.
+
+Models for the same dataset share `run_logs/`. The combined CSV includes all
+completed models, and older exports move into `run_output_data/archive/` after
+preparation succeeds. Original logs are retained. Response validation remains
+separate: a completed call with a refusal or invalid answer is not automatically
+repeated by append mode.
+
+After configuring the run, execute:
 
 ```bash
 python -m scenarios_experiment.run_pipeline
@@ -246,7 +261,7 @@ added properties into both prepared CSVs.
 | Setting | Location | Notes |
 |---|---|---|
 | Non-reasoning models | `constants.py` | Models that get CoT prompting (currently `gpt-4o`, `gpt-4o-mini`, `claude-3.5-haiku`) |
-| Default dataset | `run_pipeline.py` | `dto1_scripted_full_binding.jsonl` |
+| Run datasets and models | `run_pipeline.py` | Explicit dataset/model selection and new/append mode, disabled by default |
 | CoT prompt | `solvers/model_conditional_solver.py` | Brief reasoning template |
 
 ## Tests
@@ -255,6 +270,7 @@ The supplied DTO packages can be checked without Inspect AI or model execution:
 
 ```bash
 python -m unittest scenarios_experiment.tests.test_schema2_exports
+python -m unittest scenarios_experiment.tests.test_append_models scenarios_experiment.tests.test_run_configuration
 ```
 
 Run the tests from the repository root in an environment with pandas, pyarrow

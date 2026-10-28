@@ -1,3 +1,7 @@
+from pathlib import Path
+import json
+from .scripts.completed_logs import completed_model_logs
+
 from dotenv import load_dotenv
 from inspect import signature
 
@@ -8,6 +12,7 @@ from inspect import signature
 load_dotenv()
 
 from inspect_ai import eval, eval_retry
+from inspect_ai.log import read_eval_log
 from inspect_ai.model import GenerateConfig, get_model
 
 from .scripts.export_csv_from_logs import export_csv_from_logs
@@ -138,7 +143,7 @@ def _build_models_with_configs(llm_names, reasoning_args):
 
 def main(dataset_name, llms, reasoning_args, experiment_path, *, dataset_path=None,
          generation_settings=None, reuse_existing_input=False,
-         prepare=True, fit_models=False):
+         prepare=True, fit_models=False, append_models=False, preflight=False):
     """Evaluate and export responses, optionally prepare results and fit models.
 
     Args:
@@ -148,6 +153,8 @@ def main(dataset_name, llms, reasoning_args, experiment_path, *, dataset_path=No
         prepare: Write prepared data and response coverage reports (default True).
         fit_models: Explicitly invoke existing statistical analysis after preparation.
             Requires prepare=True. Existing formulas are used unchanged.
+        append_models: Add models to matching inputs and export all completed models.
+        preflight: Validate inputs and existing logs without writes or model calls.
         reuse_existing_input: Verify and reuse an existing matching snapshot.
         llms: List of LLM identifier strings (e.g. ``"anthropic/claude-sonnet-4-6"``).
         reasoning_args: Dictionary of reasoning configuration applied to each
@@ -163,8 +170,8 @@ def main(dataset_name, llms, reasoning_args, experiment_path, *, dataset_path=No
         raise ValueError('fit_models=True requires prepare=True')
     stages = {'evaluate': True, 'export': True, 'prepare': prepare, 'fit_models': fit_models}
     evaluation_settings = {
-        "fail_on_error": 2, "continue_on_fail": False, "max_retries": 2,
-        "max_connections": 200,
+        "fail_on_error": 2, "continue_on_fail": False, "max_retries": 6,
+        "max_connections": 100,
         **_raw_api_logging_options(eval),
     }
     source = resolve_dataset_path(dataset_name, dataset_path)
@@ -172,29 +179,62 @@ def main(dataset_name, llms, reasoning_args, experiment_path, *, dataset_path=No
         source, experiment_path, models=llms, reasoning_args=reasoning_args,
         evaluation_settings=evaluation_settings, generation_settings=generation_settings,
         reuse_existing=reuse_existing_input, stages=stages,
+        append_models=append_models, dry_run=preflight,
     )
-    tasks = [distinguish_threats_and_offers(dataset_path=str(snapshot))]
+    previous = completed_model_logs(experiment_path) if append_models else {}
+    if preflight:
+        return snapshot
+    pending = [name for name in llms if name not in previous]
+    if not pending:
+        print('Requested models already completed. Refreshing the combined export.')
+    tasks = [distinguish_threats_and_offers(dataset_path=str(snapshot.resolve()))]
 
-    log_dir = f"{experiment_path}/run_logs"
+    log_dir = str((Path(experiment_path) / 'run_logs').resolve())
+
+    def retry_saved(log):
+        # Older logs stored a repository-relative task path. Inspect changes
+        # working directory while loading the task on retry.
+        log.eval.task_args['dataset_path'] = str(snapshot.resolve())
+        if log.eval.task_args_passed is not None:
+            log.eval.task_args_passed['dataset_path'] = str(snapshot.resolve())
+        return eval_retry(log, log_dir=log_dir, max_connections=100,
+                          max_retries=6, **_raw_api_logging_options(eval_retry))[0]
+
+    resumed = []
+    if append_models:
+        import zipfile
+        failed = {}
+        for path in sorted(Path(log_dir).glob('*.eval')):
+            with zipfile.ZipFile(path) as archive:
+                header = json.loads(archive.read('header.json'))
+            model = header['eval']['model']
+            if model in pending and header['status'] in ('error', 'cancelled'):
+                failed[model] = path
+        for model, path in failed.items():
+            print(f'Resuming saved samples for {model} from {path.name}')
+            log = retry_saved(read_eval_log(str(path)))
+            if log.status != 'success':
+                raise RuntimeError(f'Resumed evaluation incomplete: {log.location}')
+            resumed.append(log)
+            pending.remove(model)
 
     # Pre-configure each LLM with the appropriate per-model reasoning config.
     # Building ``Model`` objects upfront lets us give budget-based models an
     # explicit token budget while effort-based models get an effort level,
     # which Inspect AI's eval-level reasoning kwargs can't express per model.
-    models = _build_models_with_configs(llms, reasoning_args)
+    models = _build_models_with_configs(pending, reasoning_args)
 
     logs = eval(
         tasks,
         model=models,
         log_dir=log_dir,
         **evaluation_settings,
-    )
+    ) if pending else []
 
+    logs = resumed + logs
     for i, log in enumerate(logs):
         if log.status != "success":
-            logs[i] = eval_retry(
-                log, log_dir=log_dir, **_raw_api_logging_options(eval_retry)
-            )[0]
+            logs[i] = retry_saved(log)
             if logs[i].status != "success":
                 raise RuntimeError(
                     f"Evaluation failed after retry."
@@ -202,7 +242,12 @@ def main(dataset_name, llms, reasoning_args, experiment_path, *, dataset_path=No
                     f"Log: {logs[i].location}"
                 )
 
-    log_paths = [log.location for log in logs]
+    log_paths = list(previous.values()) + [log.location for log in logs]
+    if append_models:
+        configured = json.loads((Path(experiment_path) / 'input/manifest.json').read_text())['settings']['models']
+        completed = set(previous) | {log.eval.model for log in logs}
+        if set(configured) != completed:
+            raise RuntimeError(f'Not all configured models have completed: {set(configured) - completed}')
     print(f"Created log paths: {log_paths}. Combining the responses from these into one CSV file.")
     csv_path = export_csv_from_logs(log_paths, experiment_path)
     print(f'Finished creating CSV file at {csv_path}.')
@@ -210,22 +255,63 @@ def main(dataset_name, llms, reasoning_args, experiment_path, *, dataset_path=No
     if prepare:
         from .analysis.prepare_results import prepare_results
         prepare_results(csv_path, experiment_path)
+    if append_models:
+        # Keep one current combined CSV for downstream summaries, retaining older
+        # exports in an archive. Only archive after preparation succeeds.
+        output_dir = Path(experiment_path) / 'run_output_data'
+        for old in output_dir.glob('*inspect-ai_outputs.csv'):
+            if old.resolve() != Path(csv_path).resolve():
+                archive = output_dir / 'archive'
+                archive.mkdir(exist_ok=True)
+                if (archive / old.name).exists():
+                    raise FileExistsError(archive / old.name)
+                old.rename(archive / old.name)
     if fit_models:
         from .analysis.analysis import analyse_csv
         analyse_csv(csv_path, save_path=experiment_path, fit_models=True)
     return csv_path
 
 
+def run_configured_experiments(*, mode, experiment_root, dataset_names, llms, reasoning_args):
+    """Run an explicitly configured panel, checking all destinations first.
+
+    None disables execution. New runs refuse existing dataset directories.
+    Append mode verifies saved inputs and resumes/adds the requested models.
+    """
+    if mode is None:
+        print('No experiments started. Fill in the run configuration and set mode to "new" or "append".')
+        return
+    if mode not in {'new', 'append'}:
+        raise ValueError('mode must be None, "new" or "append"')
+    if not experiment_root or not dataset_names or not llms:
+        raise ValueError('Set experiment_root, dataset_names and llms before running')
+    if len(set(dataset_names)) != len(dataset_names) or len(set(llms)) != len(llms):
+        raise ValueError('Dataset and model lists must not contain duplicates')
+    paths = [Path(experiment_root) / name for name in dataset_names]
+    if any(Path(name).name != name or name in {'.', '..'} for name in dataset_names):
+        raise ValueError('Dataset names must be simple names, not paths')
+    for path in paths:
+        if mode == 'new' and path.exists():
+            raise FileExistsError(f'{path} already exists. Choose a new destination or explicitly use append mode.')
+        if mode == 'append' and not (path / 'input/manifest.json').is_file():
+            raise FileNotFoundError(f'Append mode requires an existing experiment: {path}')
+    # Verify all inputs and settings before starting any paid evaluations.
+    for name, path in zip(dataset_names, paths):
+        main(name, llms, reasoning_args, str(path), append_models=mode == 'append', preflight=True)
+    for name, path in zip(dataset_names, paths):
+        print(f'Running {name} with {len(llms)} requested models into {path}')
+        main(name, llms, reasoning_args, str(path), append_models=mode == 'append')
+
+
 if __name__ == "__main__":
-    # Replace this placeholder with the output directory for your experiment before running.
-    experiment_path = "scenarios_experiment/experiments/new_experiment"
-
-    dataset_name = 'dto1_scripted_full_binding'
-    reasoning_args = {
-        "effort": "medium",
-        "summary": "auto",
-    }
-
-    llms = DEFAULT_LLMS
-
-    main(dataset_name, llms, reasoning_args, experiment_path)
+    # Explicitly configure each run here. The checked-in defaults do no work.
+    # "new": fresh dataset directories. "append": add/resume models in a saved run.
+    mode = None
+    experiment_root = None
+    dataset_names = []  # e.g. ["dto2_stripped_plain"]
+    llms = []  # Full identifiers, listed in constants.DEFAULT_LLMS.
+    reasoning_args = {"effort": "medium", "summary": "auto"}
+    run_configured_experiments(
+        mode=mode, experiment_root=experiment_root, dataset_names=dataset_names,
+        llms=llms, reasoning_args=reasoning_args,
+    )
