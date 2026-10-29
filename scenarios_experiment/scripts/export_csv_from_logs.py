@@ -352,6 +352,14 @@ def apply_answer_overrides(df, overrides_path):
     return result
 
 
+def response_frame_from_logs(log_paths):
+    """Extract original response fields without manual or recovery overlays."""
+    df = samples_df(logs=log_paths, columns=CustomColumns + SampleAssistantMessage + SampleReasoning)
+    if any(df['llm'].isin(NON_REASONING_LLMS)):
+        df = expand_non_reasoning_cot(df, 'response')
+    return expand_json_col(df, 'response')
+
+
 def export_csv_from_logs(log_paths, experiment_path):
 
     """Create a CSV, applying run_output_data/answer_overrides.json if present.
@@ -364,17 +372,11 @@ def export_csv_from_logs(log_paths, experiment_path):
         str: Path to the generated CSV in the experiment's run_output_data.
     """
 
-    # Create dataframe from logs.
-    df = samples_df(logs=log_paths, columns= CustomColumns + SampleAssistantMessage + SampleReasoning)
-
-    # If df contains responses from non-reasoning LLMs, separate out the COT for these records. 
-    if any(df['llm'].isin(NON_REASONING_LLMS)):
-        df = expand_non_reasoning_cot(df, 'response')
-    
-    # Then expand the JSON for all records, and clear the response column for records where JSON parsing succeeded.
-    df = expand_json_col(df, 'response')
+    df = response_frame_from_logs(log_paths)
     df = apply_answer_overrides(
         df, Path(experiment_path) / 'run_output_data' / 'answer_overrides.json')
+    from .recovery import apply_recovery
+    df = apply_recovery(df, experiment_path, response_frame_from_logs)
 
 
     os.makedirs(f"{experiment_path}/run_output_data/", exist_ok=True)
