@@ -5,7 +5,8 @@ import json
 from pathlib import Path
 import zipfile
 
-from .recovery import load_plan, prepare_plan, round_directory
+from .recovery import (load_plan, prepare_plan, round_directory,
+                       prepare_from_logs, remaining_from_logs)
 
 
 def run_recovery(root, plan):
@@ -70,14 +71,54 @@ def refresh_export(root, plan):
     print(f'Updated {csv_path}')
 
 
+def run_automatic(root, start_round, max_rounds=30, read_frame=None):
+    """Resume a fixed inclusive range, exporting once after normal completion.
+
+    Reusing the same start and limit never extends the authorised range. Each
+    round's immutable manifest and logs are the checkpoint. Technical failures
+    raise before another round or export, leaving all completed calls on disk.
+    Provider-level transport retries retain run_recovery's existing policy.
+    """
+    if start_round < 2 or max_rounds < 1:
+        raise ValueError('Use a start round >= 2 and a positive maximum round count')
+    if read_frame is None:
+        from .export_csv_from_logs import response_frame_from_logs
+        read_frame = response_frame_from_logs
+    last_round = start_round + max_rounds - 1
+    print(f'{root.name}: recovery rounds {start_round}–{last_round} (including saved rounds)', flush=True)
+    for number in range(start_round, last_round + 1):
+        plan = prepare_from_logs(root, number, read_frame)
+        if not plan['entries']:
+            print('All targeted responses recovered.', flush=True)
+            break
+        run_recovery(root, plan)
+        remaining = remaining_from_logs(root, plan, read_frame)
+        print(f'Round {number}: {len(plan["entries"]) - len(remaining)} recovered, '
+              f'{len(remaining)} remaining', flush=True)
+        if not remaining:
+            break
+    refresh_export(root, plan)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=['prepare', 'run', 'export'])
+    parser.add_argument('action', choices=['prepare', 'run', 'export', 'auto'])
     parser.add_argument('experiments', nargs='+', type=Path,
                         help='Experiment directories containing input/ and run_logs/')
     parser.add_argument('--round', type=int, default=1, dest='round_number',
                         help='Recovery round (1 is the second model attempt)')
+    parser.add_argument('--max-rounds', type=int, default=30,
+                        help='Maximum rounds for auto, counting from --round (default: 30)')
     args = parser.parse_args()
+    if args.action == 'auto':
+        if args.round_number < 2 or args.max_rounds < 1:
+            parser.error('auto requires --round >= 2 and --max-rounds >= 1')
+        # Check every starting checkpoint before launching any paid calls.
+        for root in args.experiments:
+            load_plan(root, args.round_number - 1)
+        for root in args.experiments:
+            run_automatic(root, args.round_number, args.max_rounds)
+        return
     # Validate every plan before any paid calls. No implicit plan creation on run.
     plans = [(root, prepare_plan(root, args.round_number) if args.action == 'prepare' else load_plan(root, args.round_number))
              for root in args.experiments]

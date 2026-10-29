@@ -189,5 +189,71 @@ class RecoveryTests(unittest.TestCase):
         self.assertTrue(kwargs['model'][1]['provider']['require_parameters'])
 
 
+class AutomaticRecoveryTests(RecoveryTests):
+    def make_log(self, number, error=None):
+        from scenarios_experiment.scripts.recovery import round_directory
+        directory = round_directory(self.root, number) / 'run_logs/group'
+        directory.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(directory / 'attempt.eval', 'w') as archive:
+            archive.writestr('header.json', json.dumps({'status': 'success', 'eval': {'model': 'model'}}))
+            archive.writestr('samples/s.json', json.dumps({
+                'id': 's', 'input': 'prompt', 'metadata': {'x': None}, 'error': error}))
+
+    def test_loop_shrinks_resumes_and_exports_once(self):
+        from scenarios_experiment.scripts.recover_responses import run_automatic
+        (self.root / 'input/dataset.jsonl').write_text(json.dumps(
+            {'id': 's', 'input': 'prompt', 'metadata': {'x': None}}) + '\n')
+        self.plan['dataset_sha256'] = sha256(self.root / 'input/dataset.jsonl')
+        self.write_plan()
+        self.make_log(1)
+        def read(paths):
+            recovered = any('round_3' in str(p) for p in paths)
+            return pd.DataFrame([{**self.row, 'response.Threat or Offer': 'Threat' if recovered else '',
+                                  'response.Motivation': 'Explanation' if recovered else ''}])
+        module = 'scenarios_experiment.scripts.recover_responses'
+        with patch(module + '.run_recovery', side_effect=lambda root, plan: self.make_log(plan['round'])) as run, \
+             patch(module + '.refresh_export') as export:
+            run_automatic(self.root, 2, 30, read)
+            self.assertEqual([c.args[1]['round'] for c in run.call_args_list], [2, 3])
+            export.assert_called_once()
+        # Existing rounds are re-inspected, with the same finite endpoint.
+        with patch(module + '.run_recovery') as run, patch(module + '.refresh_export') as export:
+            run_automatic(self.root, 2, 2, read)
+            self.assertEqual([c.args[1]['round'] for c in run.call_args_list], [2, 3])
+            export.assert_called_once()
+        from scenarios_experiment.scripts.recovery import prepare_from_logs
+        self.assertEqual(prepare_from_logs(self.root, 4, read)['entries'], [])
+
+    def test_log_gate_rejects_errors_and_requires_motivation(self):
+        from scenarios_experiment.scripts.recovery import remaining_from_logs
+        (self.root / 'input/dataset.jsonl').write_text(json.dumps(
+            {'id': 's', 'input': 'prompt', 'metadata': {'x': None}}))
+        self.make_log(1)
+        read = lambda paths: pd.DataFrame([{**self.row, 'response.Threat or Offer': 'Threat'}])
+        self.assertEqual(len(remaining_from_logs(self.root, self.plan, read)), 1)
+        self.make_log(1, {'message': 'credit limit'})
+        with self.assertRaisesRegex(ValueError, 'sample error'):
+            remaining_from_logs(self.root, self.plan, read)
+
+    def test_default_limit_is_thirty_and_failure_stops(self):
+        from scenarios_experiment.scripts.recover_responses import run_automatic
+        module = 'scenarios_experiment.scripts.recover_responses'
+        with patch(module + '.prepare_from_logs', return_value=self.plan), \
+             patch(module + '.run_recovery') as run, \
+             patch(module + '.remaining_from_logs', return_value=self.plan['entries']), \
+             patch(module + '.refresh_export') as export:
+            run_automatic(self.root, 5, read_frame=lambda paths: None)
+            self.assertEqual(run.call_count, 30)
+            export.assert_called_once()
+        with patch(module + '.prepare_from_logs', return_value=self.plan), \
+             patch(module + '.run_recovery') as run, \
+             patch(module + '.remaining_from_logs', side_effect=ValueError('sample error')), \
+             patch(module + '.refresh_export') as export:
+            with self.assertRaisesRegex(ValueError, 'sample error'):
+                run_automatic(self.root, 5, read_frame=lambda paths: None)
+            run.assert_called_once()
+            export.assert_not_called()
+
+
 if __name__ == '__main__':
     unittest.main()

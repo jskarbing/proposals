@@ -200,6 +200,71 @@ def prepare_later_round(root, round_number):
     return plan
 
 
+def remaining_from_logs(root, plan, read_frame):
+    """Use the exporter's extraction rules, requiring complete, error-free logs.
+
+    Technical failures pause automation for inspection. Refusals and incomplete
+    answers remain eligible. No original logs or combined CSVs are read here.
+    """
+    expected = {(e['llm'], e['sample_id']): e for e in plan['entries']
+                if e['action'] == 'retry'}
+    if not expected:
+        return []
+    inputs = {str(s['id']): s for s in (json.loads(line) for line in
+              (root / 'input/dataset.jsonl').read_text().splitlines() if line.strip())}
+    logs = sorted((round_directory(root, plan.get('round', 1)) / 'run_logs').glob('*/*.eval'))
+    seen = set()
+    for log in logs:
+        with zipfile.ZipFile(log) as archive:
+            header = json.loads(archive.read('header.json'))
+            if header['status'] != 'success' or header.get('error'):
+                raise ValueError(f'Automation paused: unfinished or failed log {log}')
+            for name in archive.namelist():
+                if not name.startswith('samples/') or not name.endswith('.json'):
+                    continue
+                sample = json.loads(archive.read(name))
+                identity = (header['eval']['model'], str(sample['id']))
+                if identity not in expected or identity in seen:
+                    raise ValueError(f'Unexpected or duplicate recovery sample: {identity}')
+                seen.add(identity)
+                if sample.get('error'):
+                    raise ValueError(f'Automation paused: sample error for {identity}. Inspect {log}')
+                source = inputs[identity[1]]
+                if sample['input'] != source['input'] or sample.get('metadata', {}) != source.get('metadata', {}):
+                    raise ValueError(f'Recovery input or metadata differs: {identity}')
+    if seen != set(expected):
+        raise ValueError('Automation paused: missing recovery samples')
+    frame = read_frame([str(p) for p in logs])
+    rows = {(r.llm, str(r.id)): r for _, r in frame.iterrows()}
+    if len(rows) != len(frame) or set(rows) != set(expected):
+        raise ValueError('Extracted recovery identities differ from plan')
+    return [entry for identity, entry in expected.items() if not complete(rows[identity])]
+
+
+def prepare_from_logs(root, round_number, read_frame):
+    """Freeze the next round without refreshing the full experiment CSV."""
+    if round_number < 2:
+        raise ValueError('Automatic recovery requires a preceding completed recovery round')
+    previous = load_plan(root, round_number - 1)
+    entries = remaining_from_logs(root, previous, read_frame)
+    destination = round_directory(root, round_number) / 'manifest.json'
+    if destination.exists():
+        existing = load_plan(root, round_number)
+        if existing['entries'] != entries:
+            raise ValueError('Existing plan differs from unresolved preceding attempts')
+        return existing
+    files = list(previous.get('prior_recovery_files', []))
+    directory = round_directory(root, round_number - 1)
+    for path in [directory / 'manifest.json', *sorted((directory / 'run_logs').glob('*/*.eval'))]:
+        files.append({'path': str(path.relative_to(root)), 'sha256': sha256(path)})
+    plan = dict(previous, round=round_number, entries=entries, prior_recovery_files=files)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with destination.open('x') as stream:
+        json.dump(plan, stream, indent=2)
+        stream.write('\n')
+    return plan
+
+
 def apply_recovery(frame, root, read_frame):
     """Select the first complete response in chronological recovery-round order."""
     root = Path(root)
