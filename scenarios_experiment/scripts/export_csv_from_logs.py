@@ -1,6 +1,7 @@
 import os
 import json
 import re
+from pathlib import Path
 import pandas as pd
 from inspect_ai.log import list_eval_logs, EvalSample
 from inspect_ai.analysis import samples_df, Column, SampleColumn, EvalColumn
@@ -286,9 +287,74 @@ CustomColumns: list[Column] = [
     SampleColumn("score_*", path="scores", value=score_values),
 ]
 
+def apply_answer_overrides(df, overrides_path):
+    """Apply reviewed labels from a JSON list without changing response text.
+
+    Each entry requires llm, sample_id (the exported id, not positional
+    sample_id), field, value, justification and the exact expected_response.
+    Only the answer field matching the row's task may be filled. Entries for
+    models absent from this export are skipped. Missing/ambiguous sample IDs,
+    changed text and existing answers fail explicitly. Reapplying the same
+    already-marked override is harmless. The caller's frame is not mutated.
+    """
+    path = Path(overrides_path)
+    if not path.exists():
+        return df
+    entries = json.loads(path.read_text(encoding='utf-8'))
+    required = {'llm', 'sample_id', 'field', 'value', 'justification', 'expected_response'}
+    tasks = {
+        'label': ('response.Threat or Offer', {'Threat', 'Offer'}),
+        'label_i': ('response.Offer or Threat', {'Threat', 'Offer'}),
+        'better_worse_off': ('response.Better or worse off', {'Better off', 'Worse off'}),
+        'better_worse_off_i': ('response.Worse or better off', {'Better off', 'Worse off'}),
+    }
+    if not isinstance(entries, list):
+        raise ValueError('Answer overrides must be a JSON list')
+    result = df.copy()
+    seen = set()
+    for entry in entries:
+        if (not isinstance(entry, dict) or set(entry) != required or
+                any(not isinstance(v, str) or not v.strip() for v in entry.values())):
+            raise ValueError('Invalid answer override: all six documented string fields are required')
+        identity = (entry['llm'], entry['sample_id'])
+        if identity in seen:
+            raise ValueError(f'Duplicate answer override: {identity}')
+        seen.add(identity)
+        if not any(entry['field'] == field and entry['value'] in labels
+                   for field, labels in tasks.values()):
+            raise ValueError(f'Invalid override field or label: {identity}')
+        model_rows = result['llm'].eq(entry['llm'])
+        if not model_rows.any():
+            continue
+        match = model_rows & result['id'].eq(entry['sample_id'])
+        if match.sum() != 1:
+            raise ValueError(f'Override must match exactly one sample: {identity}')
+        row = result.loc[match].iloc[0]
+        expected_field, _ = tasks.get(row['metadata_task_question'], (None, None))
+        if entry['field'] != expected_field:
+            raise ValueError(f'Override field does not match task: {identity}')
+        if row.get('response') != entry['expected_response']:
+            raise ValueError(f'Override response text has changed: {identity}')
+        existing = row.get(entry['field'])
+        if pd.notna(existing) and existing != '':
+            if (existing == entry['value'] and row.get('manual_answer_override') == True
+                    and row.get('manual_answer_justification') == entry['justification']):
+                continue
+            raise ValueError(f'Override would replace an existing answer: {identity}')
+        if 'manual_answer_override' not in result:
+            result['manual_answer_override'] = False
+            result['manual_answer_justification'] = ''
+        if entry['field'] not in result:
+            result[entry['field']] = None
+        result.loc[match, entry['field']] = entry['value']
+        result.loc[match, 'manual_answer_override'] = True
+        result.loc[match, 'manual_answer_justification'] = entry['justification']
+    return result
+
+
 def export_csv_from_logs(log_paths, experiment_path):
 
-    """Create a CSV of evaluation samples from one or more Inspect logs.
+    """Create a CSV, applying run_output_data/answer_overrides.json if present.
 
     Args:
         log_paths: Log file paths whose samples should populate the CSV.
@@ -307,6 +373,8 @@ def export_csv_from_logs(log_paths, experiment_path):
     
     # Then expand the JSON for all records, and clear the response column for records where JSON parsing succeeded.
     df = expand_json_col(df, 'response')
+    df = apply_answer_overrides(
+        df, Path(experiment_path) / 'run_output_data' / 'answer_overrides.json')
 
 
     os.makedirs(f"{experiment_path}/run_output_data/", exist_ok=True)
