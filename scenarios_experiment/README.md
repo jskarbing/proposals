@@ -64,6 +64,39 @@ export OPENAI_API_KEY="..."
 export GOOGLE_API_KEY="..."
 ```
 
+## Recovering incomplete responses
+
+Use `python -m scenarios_experiment.scripts.recover_responses prepare EXPERIMENT_DIR [EXPERIMENT_DIR ...]`
+to create a reviewable `recovery/manifest.json` from each experiment's current CSV and saved logs.
+Then use the same command with `run` in place of `prepare` to make one additional
+attempt for each listed model/sample and refresh the results. `export` refreshes
+results without making model calls. Saved recovery logs are reused on subsequent
+invocations, so a repeated refusal does not trigger another attempt.
+
+To explicitly try remaining incomplete responses again, add `--round 2` to
+`prepare` and then to `run`. Later rounds use `recovery/round_2/` (and so on),
+preserve earlier manifests and logs, and select only unresolved targets from
+the preceding round's export. Exports always apply all rounds in order and
+retain the first complete answer. A successful second recovery round is marked
+`response_attempt = 3`.
+
+For a bounded sequence of further attempts, use
+`python -m scenarios_experiment.scripts.recover_responses auto --round N EXPERIMENT_DIR`,
+where N follows the last completed recovery round. This tries up to 30 rounds
+(change with `--max-rounds`), removing complete responses after each round and
+stopping early if none remain. It reads the small recovery logs between rounds
+and refreshes the combined CSV and prepared results once at the end. Reuse the
+same command to resume within the same round limit. Original logs remain intact.
+Technical errors or incomplete logs stop automation for inspection. The round
+limit caps model attempts, not spending or provider-level transport retries.
+
+Complete recovery responses replace incomplete originals in exports. Both attempts
+remain in separate logs. The CSV records `response_attempt`, `first_attempt_status`,
+`first_attempt_refusal` and `recovery_status`, while the manifest retains original
+refusal counts and rates. A narrowly validated missing closing brace can be repaired
+without a model call, retaining the original text. Existing manual answer overrides
+continue to apply. Prepared analyses use the selected answers as usual.
+
 ## Running the pipeline
 
 Run the commands below from the repository root, with the conda environment activated.
