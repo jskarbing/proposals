@@ -33,8 +33,7 @@ from .plotting import (
 from .check_invalid_responses import check_invalid_responses
 
 RECIPIENT_LABEL_BASIS_FORMULAS = {
-    # For data without tone, remove tone_id from the fixed and random terms.
-    "label_full" : "is_threat ~ is_worse_off + tone_id + phrasing_id + (1 + is_worse_off + tone_id + phrasing_id | llm)",
+    "label_full" : "is_threat ~ is_worse_off + phrasing_id + (1 + is_worse_off + phrasing_id | llm)",
 }
 
 def analyse_csv(csv_path, save_path, *, raw_plots=False, fit_models=True,
