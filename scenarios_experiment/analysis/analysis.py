@@ -59,11 +59,12 @@ def analyse_csv(csv_path, save_path, *, raw_plots=False, fit_models=True,
           f"random_forests={random_forests}")
     def plot_raw_data():
         # Plot aggregated raw data
-        plot_analysis_input_data(
-            data,
-            outcome_predictor_map={"is_threat": ["is_worse_off"]},
-            save_path=save_path
-        )
+        if not data.dropna(subset=['is_threat', welfare_predictor]).empty:
+            plot_analysis_input_data(
+                data,
+                outcome_predictor_map={"is_threat": [welfare_predictor]},
+                save_path=save_path
+            )
         # Scenario heatmaps
         plot_scenario_heatmap(data, outcome="is_threat", save_path=save_path)
 
@@ -83,6 +84,9 @@ def analyse_csv(csv_path, save_path, *, raw_plots=False, fit_models=True,
 
             # Find the maximum total responses (usually 3)
             max_responses = data[total_col].max()
+            if max_responses == 0:
+                print("  No responses for this question. Skipping.")
+                continue
 
             # Filter to records with the maximum number of responses
             filtered_data = data[data[total_col] == max_responses].copy()
@@ -162,11 +166,11 @@ def analyse_csv(csv_path, save_path, *, raw_plots=False, fit_models=True,
                                       save_path=save_path, glmm_name=glmm_name)
             create_odds_ratio_table(result.idata, data,
                                    outcome_label=outcome_label,
-                                   predictor_ranges={'is_worse_off': 1},
+                                   predictor_ranges={welfare_predictor: 1},
                                    save_path=save_path, glmm_name=glmm_name)
             create_marginal_effect_table(result.idata, data,
                                         outcome_label=outcome_label,
-                                        predictor_ranges={'is_worse_off': 1},
+                                        predictor_ranges={welfare_predictor: 1},
                                         save_path=save_path, glmm_name=glmm_name)
         elif "1|llm" in posterior_vars:
             create_per_llm_random_effect_table(result.idata, data,
@@ -174,7 +178,7 @@ def analyse_csv(csv_path, save_path, *, raw_plots=False, fit_models=True,
                                               save_path=save_path, glmm_name=glmm_name)
 
     def plot_glmm_predictions(result: GLMMResult, glmm_name: str):
-        if "is_worse_off" not in result.idata.posterior.data_vars:
+        if welfare_predictor not in result.idata.posterior.data_vars:
             return
         # When ``llm`` is a random effect (no top-level ``llm`` posterior var),
         # ``grouping='llm'`` doesn't resolve. Pass ``grouping=None`` to get a
@@ -183,7 +187,7 @@ def analyse_csv(csv_path, save_path, *, raw_plots=False, fit_models=True,
         grouping = "llm" if "llm" in result.idata.posterior.data_vars else None
         plot_population_average_predictions(
             result.glmm, result.idata, data,
-            predictor="is_worse_off",
+            predictor=welfare_predictor,
             grouping=grouping,
             save_path=save_path,
             glmm_name=glmm_name,
@@ -193,7 +197,7 @@ def analyse_csv(csv_path, save_path, *, raw_plots=False, fit_models=True,
             # fixed-effect categorical — skip it when llm is random.
             plot_predictions_vs_data(
                 result.glmm, result.idata, data,
-                predictor="is_worse_off",
+                predictor=welfare_predictor,
                 grouping=grouping,
                 save_path=save_path,
                 show_clusters=False,
@@ -286,6 +290,7 @@ def analyse_csv(csv_path, save_path, *, raw_plots=False, fit_models=True,
 
     # Aggregate, and plot the experiment output data
     data = prepare_data_for_analysis(df, save_path)
+    welfare_predictor = "stated_worse_off" if "stated_worse_off" in data else "is_worse_off"
     if raw_plots:
         plot_raw_data()
 

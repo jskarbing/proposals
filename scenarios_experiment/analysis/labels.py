@@ -27,6 +27,7 @@ VARIABLE_LABELS = {
     # Binary observations
     "is_threat": "Threat judgement",
     "is_worse_off": "Worse-off judgement",
+    "stated_worse_off": "Stated worse-off assessment",
     "is_reject": "Reject choice",
     "is_coercive": "Coercion judgement",
     "is_compliance_incentive": "Compliance-incentive judgement",

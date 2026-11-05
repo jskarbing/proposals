@@ -343,6 +343,11 @@ def prepare_data_for_analysis(df, save_path=None):
     df_agg['is_reject'] = _binary_majority(df_agg['num_reject'], df_agg['num_action_responses'])
     df_agg['is_coercive'] = _binary_majority(df_agg['num_coercive'], df_agg['num_coercion_responses'])
 
+    # The supplied welfare comparison is a prompt condition, separate from the
+    # LLM's observed welfare judgement.
+    if 'assumption_version' in df_agg:
+        df_agg['stated_worse_off'] = df_agg['assumption_version'].map({'better': 0.0, 'worse': 1.0})
+
     # Ensure categorical types for LLM effects
     df_agg['situation_id'] = df_agg['situation_id'].astype('category')
     df_agg['variation_id'] = df_agg['variation_id'].astype('category')
