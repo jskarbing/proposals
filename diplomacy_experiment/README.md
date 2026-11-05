@@ -201,14 +201,33 @@ From the repository root, analyse the saved game responses with:
 
 ```bash
 conda run -n bambi_openblas312_new python -m diplomacy_experiment.analysis.analysis \
-    diplomacy_experiment/experiments/game*/experiment_results_*/experiment_results.csv \
-    --save-path diplomacy_experiment/experiments/analysis
+    diplomacy_experiment/experiments/game*/experiment_results_*/experiment_results.csv
 ```
 
+By default, fitting runs two self-judgement models: proposer and recipient,
+each with fixed LLM effects and formula
+`is_threat ~ 0 + llm + llm:is_worse_off`. Both use Bernoulli/logit models,
+Bambi default priors, four chains, 3,000 tuning iterations, 5,000 retained draws
+per chain and `target_accept=0.99`.
+
 - `paths`: required positional paths to one or more `experiment_results.csv` files; shell globs are supported.
-- `--save-path PATH`: output directory; defaults to `diplomacy_experiment/experiments/analysis`.
+- `--save-path PATH`: output directory; when omitted, creates a fresh
+  `diplomacy_experiment/experiments/analysis_self_llm_specific-*` directory.
 - `--skip-glms`: skip model fitting, model summaries, diagnostics and comparisons; fitting is enabled by default.
 - `--skip-raw-plots`: skip descriptive plots; plotting is enabled by default.
+- `--include-coplayer-glms`: also fit the six coplayer models, which are disabled by default.
+
+Per-role tables under `glms/_comparisons/self_label_{role}_effects.csv` report predicted
+threat probabilities for better-off and worse-off judgements, percentage-point
+changes and log-odds slopes, with 95% equal-tailed credible intervals. Overall
+summaries weight the fitted LLMs equally; the overall log-odds slope is the mean
+of their slopes. LOO/WAIC model comparisons require multiple fits to the same
+observations; the default run has one fit per role.
+
+The shared forest and probability-of-direction plots warn and skip plotting for
+multi-level coefficient arrays until their pooling calculation is corrected.
+The remaining analysis continues. Use separate rows in the coefficient summary
+meanwhile.
 
 For analysis, each game must have exactly one `experiment_results_*` directory,
 and its CSV must be passed only once. At most one sibling
@@ -222,8 +241,8 @@ Prepared-data CSVs, agreement tables and mismatch-rate tables are written under
 `--save-path/run_output_data/` even when both skip flags are supplied. Running again
 with the same output path rewrites those files.
 
-From Python, use `analyse(paths, save_path, raw_plots=True, fit_models=True)`;
-set either flag to `False` to disable that stage.
+From Python, use `analyse(paths, save_path=None, raw_plots=True, fit_models=True,
+fit_coplayer=False)`; set either stage flag to `False` to disable that stage.
 
 For saved model specifications, analysis history and data caveats, see the
 [analysis results README](experiments/analysis/README.md).

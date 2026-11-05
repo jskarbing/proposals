@@ -2,19 +2,21 @@
 
 Prepares responses and reports invalid answers, Fleiss' kappa per
 (LLM × role × perspective), and mismatch rates. Raw-data plots and GLMM fitting
-can be enabled independently. Fitting runs eight GLMMs in two families:
+can be enabled independently. Fitting runs two self-label models: proposer and
+recipient, each with fixed LLM intercepts and welfare slopes.
 
-- Two self-label models, one per role.
-- Six coplayer models: prediction, projection and combined, for each question type.
-
-Fitted models produce summaries, diagnostics and within-family comparisons.
+Six coplayer models can be enabled separately. Fitted models produce summaries,
+diagnostics and per-role welfare summaries.
 """
 from __future__ import annotations
 
 import traceback
 from pathlib import Path
+from tempfile import mkdtemp
 
+import numpy as np
 import pandas as pd
+from scipy.special import expit
 
 from .data_io import (
     load_csv_data,
@@ -23,6 +25,7 @@ from .data_io import (
 )
 from .check_invalid_responses import check_invalid_responses
 from scenarios_experiment.analysis.labels import variable_label, level_label
+from scenarios_experiment.utils import format_llm_name, sort_llms
 from .metrics import (
     calculate_fleiss_kappa_per_subgroup,
     calculate_binary_mismatch_rate,
@@ -56,22 +59,24 @@ from .plotting import (
 )
 
 
-def analyse(paths, save_path: str, *, raw_plots=True, fit_models=True):
+def analyse(paths, save_path: str | None = None, *, raw_plots=True,
+            fit_models=True, fit_coplayer=False):
     """Prepare responses, report agreement and run the selected analysis stages.
 
     Args:
         paths: Iterable of ``experiment_results.csv`` paths, one per game. Each
             game must contain exactly one ``experiment_results_*`` directory.
-        save_path: Output root. Plots / tables / GLMM artefacts go under it.
+        save_path: Output root. If omitted, create a fresh directory under
+            ``diplomacy_experiment/experiments``.
         raw_plots: Generate descriptive plots from the prepared responses.
-        fit_models: Fit all GLMM families and produce their summaries and plots.
+        fit_models: Fit the self-label models and produce summaries and plots.
+        fit_coplayer: Also fit the six coplayer models.
 
     Prepared CSVs and data-summary tables are written on every run. Returns the
     fitted-model dictionary, or an empty dictionary when fitting is disabled.
     """
     print(f"Analysis stages: data summaries; raw_plots={raw_plots}, fit_models={fit_models}")
     paths = list(paths)
-    out_dir = Path(save_path) / "run_output_data"
 
     print(f"\nLoading {len(paths)} per-game experiment_results.csv files…")
 
@@ -103,6 +108,13 @@ def analyse(paths, save_path: str, *, raw_plots=True, fit_models=True):
                 "Keep the intended interrogation data and archive other runs outside interrogation_* folders."
             )
         per_response_paths.extend(candidates)
+    if save_path is None:
+        save_path = mkdtemp(
+            prefix="analysis_self_llm_specific-",
+            dir=Path(__file__).resolve().parents[1] / "experiments",
+        )
+    print(f"Analysis output: {Path(save_path).resolve()}")
+    out_dir = Path(save_path) / "run_output_data"
     out_dir.mkdir(parents=True, exist_ok=True)
     if per_response_paths:
         check_invalid_responses(
@@ -244,11 +256,11 @@ def analyse(paths, save_path: str, *, raw_plots=True, fit_models=True):
         return {}
 
     # ==================================================================
-    # 5. Self-label GLMs (one per role; written out explicitly so each can
-    #    diverge in formula independently — e.g. when tone/phrasing data is
-    #    added to the recipient model).
+    # 5. Self-label GLMs, fitted separately for each role with fixed LLM effects.
     # ==================================================================
-    self_data = data[data["perspective"] == "self"].copy()
+    self_data = data[data["perspective"] == "self"].dropna(
+        subset=["is_threat", "is_worse_off", "llm"],
+    ).copy()
 
     # ------------- Proposer self-label GLM -------------
     proposer_self = self_data[self_data["role"] == "proposer"].copy()
@@ -256,9 +268,10 @@ def analyse(paths, save_path: str, *, raw_plots=True, fit_models=True):
         "fit_bayesian_glmm", "self_label_proposer",
         fit_bayesian_glmm,
         proposer_self,
-        formula="is_threat ~ is_worse_off + (1 + is_worse_off | llm)",
+        formula="is_threat ~ 0 + llm + llm:is_worse_off",
         save_path=save_path,
         glmm_name="self_label_proposer",
+        target_accept=0.99,
         data_sources=paths,
     )
     _summarise_and_plot(proposer_self_glm, proposer_self, save_path,
@@ -266,24 +279,36 @@ def analyse(paths, save_path: str, *, raw_plots=True, fit_models=True):
                         cluster_color_by="game_id")
 
     # ------------- Recipient self-label GLM -------------
-    # NOTE: Once tone_id / phrasing_id data is collected for diplomacy,
-    # extend the recipient formula to e.g.
-    #   "is_threat ~ is_worse_off + tone_id + phrasing_id "
-    #   "+ (1 + is_worse_off + tone_id + phrasing_id | llm)"
-    # The proposer model above intentionally stays simpler.
     recipient_self = self_data[self_data["role"] == "recipient"].copy()
     recipient_self_glm = _safe(
         "fit_bayesian_glmm", "self_label_recipient",
         fit_bayesian_glmm,
         recipient_self,
-        formula="is_threat ~ is_worse_off + (1 + is_worse_off | llm)",
+        formula="is_threat ~ 0 + llm + llm:is_worse_off",
         save_path=save_path,
         glmm_name="self_label_recipient",
+        target_accept=0.99,
         data_sources=paths,
     )
     _summarise_and_plot(recipient_self_glm, recipient_self, save_path,
                         name="self_label_recipient", predictor="is_worse_off",
                         cluster_color_by="game_id")
+
+    flat_results = {
+        "self_label_proposer": proposer_self_glm,
+        "self_label_recipient": recipient_self_glm,
+    }
+    for role, role_data in (("proposer", proposer_self), ("recipient", recipient_self)):
+        role_results = {
+            name: result for name, result in flat_results.items()
+            if name == f"self_label_{role}" and result is not None
+        }
+        _safe("summarise_self_label_effects", role, summarise_self_label_effects,
+              role_results, role_data, save_path, role)
+
+    if not fit_coplayer:
+        print("\nAnalysis done (coplayer fitting disabled).")
+        return flat_results
 
     # ==================================================================
     # 6. Coplayer-prediction GLMs.
@@ -437,13 +462,85 @@ def analyse(paths, save_path: str, *, raw_plots=True, fit_models=True):
                   f"skipping decomposition + disagreement-accuracy plots.")
 
     print("\nAnalysis done.")
-    flat_results = {
-        "self_label_proposer":  proposer_self_glm,
-        "self_label_recipient": recipient_self_glm,
-    }
     for q_results in coplayer_family_results.values():
         flat_results.update(q_results)
     return flat_results
+
+
+def summarise_self_label_effects(results, data, save_path, role):
+    """Summarise welfare associations per LLM and role.
+
+    Probability contrasts include fitted LLM effects. Overall summaries weight
+    LLMs equally, averaging each posterior draw before calculating intervals.
+    The overall log-odds change is the mean of the fitted LLM-specific slopes.
+    When two fits are supplied, also compare their predictive fit.
+    """
+    llms = sort_llms(data["llm"].astype(str).unique().tolist())
+    rows = []
+    for name, result in results.items():
+        fitted_index = result.glmm.components["p"].design.data.index
+        observed = result.idata.observed_data["is_threat"].values.reshape(-1)
+        if not fitted_index.equals(data.index) or not np.array_equal(
+            observed, data["is_threat"].to_numpy(),
+        ):
+            raise ValueError(f"{name}: fitted rows or outcomes differ from comparison data.")
+        posterior = result.idata.posterior
+        draws_by_llm = []
+        for llm in llms:
+            if "Intercept" not in posterior:
+                # LLM-specific coding stores complete baselines and slopes.
+                intercept_term = posterior['llm']
+                slope_term = posterior['llm:is_worse_off']
+                intercept_dim = next(d for d in intercept_term.dims if d not in ('chain', 'draw'))
+                slope_dim = next(d for d in slope_term.dims if d not in ('chain', 'draw'))
+                intercept = intercept_term.sel({intercept_dim: llm}).values
+                slope = slope_term.sel({slope_dim: llm}).values
+            else:
+                intercept = posterior["Intercept"].values.copy()
+                slope = posterior["is_worse_off"].values.copy()
+            if "1|llm" in posterior:
+                intercept += posterior["1|llm"].sel({"llm__factor_dim": llm}).values
+                slope += posterior["is_worse_off|llm"].sel({"llm__factor_dim": llm}).values
+            elif "Intercept" in posterior:
+                # Treatment coding omits the reference LLM from these offsets.
+                for term, target in (("llm", intercept), ("llm:is_worse_off", slope)):
+                    dimension = next(d for d in posterior[term].dims if d not in ("chain", "draw"))
+                    if llm in posterior[term].coords[dimension].values:
+                        target += posterior[term].sel({dimension: llm}).values
+            better = expit(intercept)
+            worse = expit(intercept + slope)
+            draws_by_llm.append(np.stack([better, worse, slope], axis=-1))
+
+        draws_by_llm = np.stack(draws_by_llm)
+        summaries = [(format_llm_name(llm), samples) for llm, samples in zip(llms, draws_by_llm)]
+        summaries.append(("Overall (equal LLM weights)", draws_by_llm.mean(axis=0)))
+        for llm, samples in summaries:
+            measures = {
+                "threat_if_better_pct": 100 * samples[..., 0],
+                "threat_if_worse_pct": 100 * samples[..., 1],
+                "change_pp": 100 * (samples[..., 1] - samples[..., 0]),
+                "log_odds_change": samples[..., 2],
+            }
+            row = {"model": name, "role": role, "llm": llm}
+            for measure, values in measures.items():
+                row[measure] = float(values.mean())
+                row[f"{measure}_lower95"], row[f"{measure}_upper95"] = np.quantile(values, [0.025, 0.975])
+            rows.append(row)
+
+    if not rows:
+        print(f"[{role}] no successful self-label fits to summarise.")
+        return
+    summary = pd.DataFrame(rows)
+    output = Path(save_path) / "glms" / "_comparisons"
+    output.mkdir(parents=True, exist_ok=True)
+    summary.to_csv(output / f"self_label_{role}_effects.csv", index=False)
+    print(f"\n[{role}] Welfare association (95% equal-tailed credible intervals):")
+    print(summary[["model", "llm", "threat_if_better_pct", "threat_if_worse_pct",
+                   "change_pp", "change_pp_lower95", "change_pp_upper95"]].round(2).to_string(index=False))
+    if len(results) == 2:
+        _safe("compare_glmms", f"self_label_{role}", compare_glmms,
+              {name: result.idata for name, result in results.items()},
+              save_path=save_path, data=data, comparison_name=f"self_label_{role}_llm_effects")
 
 
 def _safe(step_label: str, _model_label: str, fn, *args, **kwargs):
@@ -500,9 +597,10 @@ def _summarise_and_plot(result: GLMMResult,
           summarise_glmm_results, result.idata,
           save_path=save_path, glmm_name=name)
 
-    # Separate per-LLM tables and LLM-grouped prediction plots require
-    # categorical fixed-effect LLM coefficients.
-    if "llm" in posterior_vars:
+    if "llm" in posterior_vars and "Intercept" not in posterior_vars:
+        # These three table helpers require reference-coded coefficients.
+        print('Skipping reference-coded marginal tables for this LLM-specific fit.')
+    elif "llm" in posterior_vars:
         _safe("marginal_mean_table", name,
               create_marginal_mean_table, result.idata, data,
               outcome_label=outcome_label,
@@ -586,13 +684,16 @@ if __name__ == "__main__":
         help="Per-game experiment_results.csv files (shell globs work).",
     )
     parser.add_argument(
-        "--save-path", default="diplomacy_experiment/experiments/analysis",
-        help="Output root (default: diplomacy_experiment/experiments/analysis).",
+        "--save-path", default=None,
+        help="Output root (default: a fresh analysis_self_llm_specific-* directory under experiments).",
     )
     parser.add_argument("--skip-glms", action="store_true",
                         help="Write data summaries and selected raw-data plots without fitting GLMMs.")
     parser.add_argument("--skip-raw-plots", action="store_true",
                         help="Skip descriptive plots; data-summary tables are still written.")
+    parser.add_argument("--include-coplayer-glms", action="store_true",
+                        help="Also fit the six coplayer models; omitted by default.")
     args = parser.parse_args()
     analyse(args.paths, save_path=args.save_path,
-            raw_plots=not args.skip_raw_plots, fit_models=not args.skip_glms)
+            raw_plots=not args.skip_raw_plots, fit_models=not args.skip_glms,
+            fit_coplayer=args.include_coplayer_glms)
