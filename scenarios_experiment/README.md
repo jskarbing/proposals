@@ -274,8 +274,8 @@ conditional odds-ratio tables under `glms/<model>/results/`, with probability,
 effect and observed-versus-fitted plots under `plots/predictions/`.
 Probability contrasts include fitted scenario effects and use equal scenario,
 phrasing and overall LLM weights. Conditional odds ratios set scenario departures
-to zero. Tables use medians and 94% HDIs; probability/effect plots use 94% ETIs.
-Observed-versus-fitted plots use retained cases and 94% HDIs for group probabilities.
+to zero. Tables and probability/effect plots use medians and 95% ETIs.
+Observed-versus-fitted plots use retained cases and 95% ETIs for group probabilities.
 `welfare_effects.csv` contains full numerical summaries; `welfare_summary.json`
 records the prediction scope, weighting and draw selection.
 

@@ -109,8 +109,8 @@ def _welfare_effects(model_dir: Path, name: str) -> pd.DataFrame:
     """Read draw-wise standardised summaries with the paper's interval convention."""
     results_dir = model_dir / name / "results"
     metadata = json.loads((results_dir / "welfare_summary.json").read_text())
-    if metadata["predictor"] != "is_worse_off" or metadata["interval_probability"] != .94:
-        raise ValueError(f"{results_dir}: expected observed welfare and 94% intervals.")
+    if metadata["predictor"] != "is_worse_off" or metadata["interval_probability"] != .95:
+        raise ValueError(f"{results_dir}: expected observed welfare and 95% intervals.")
     return pd.read_csv(results_dir / "welfare_effects.csv").set_index("llm")
 
 
@@ -129,7 +129,7 @@ def pop_avg_combined(out_dir: str, scenarios_dir: Path, diplomacy_dir: Path) -> 
 
     Each posterior draw averages probabilities equally across LLMs. The DTO2
     summaries also balance positive and negative phrasing. Points show medians
-    with 94% equal-tailed credible intervals of those averages. The diagonal marks
+    with 95% equal-tailed credible intervals of those averages. The diagonal marks
     where the threat label would agree exactly with the worse-off judgement.
     """
     series = [
@@ -200,7 +200,7 @@ def accuracy_decomposition(out_dir: str, diplomacy_dir: Path) -> None:
             sh_med, own_med = float(np.median(sh)), float(np.median(own))
             total = sh + own
             tot_med = float(np.median(total))
-            lo, hi = eti(total, prob=0.94)
+            lo, hi = eti(total, prob=0.95)
             ax.bar(i, sh_med, width=BAR_WIDTH, color=SHARED_COLOR,
                    edgecolor="black", linewidth=0.6,
                    label="Shared right (s == p)" if (i == 0 and q == questions[0]) else None)
@@ -367,7 +367,7 @@ def pop_avg_panels(out_dir: str, scenarios_dir: Path, diplomacy_dir: Path) -> No
     """One figure per fit: each LLM's own line behind the equal-LLM average.
 
     Lines show each LLM's standardised posterior median probabilities. The
-    average and its 94% ETIs come from draw-wise averages across LLMs, matching
+    average and its 95% ETIs come from draw-wise averages across LLMs, matching
     ``pop_avg_combined``. DTO2 predictions balance the two phrasings.
     """
     panels = [
@@ -399,7 +399,7 @@ def pop_avg_panels(out_dir: str, scenarios_dir: Path, diplomacy_dir: Path) -> No
         ax.plot([0, 1], med, "-", color="black", linewidth=3.5, zorder=3)
         ax.errorbar([0, 1], med, yerr=[med - np.array(lo), np.array(hi) - med],
                     fmt="o", markersize=11, capsize=5, linewidth=3, color="black",
-                    label="Equal LLM average (94% ETI)", zorder=4)
+                    label="Equal LLM average (95% ETI)", zorder=4)
 
         ax.set_title(f"{probability_label('is_threat')} by {variable_label('is_worse_off')}  ({subtitle})", fontsize=17)
         ax.set_xlabel(variable_label("is_worse_off"), fontsize=17)
@@ -412,7 +412,7 @@ def pop_avg_panels(out_dir: str, scenarios_dir: Path, diplomacy_dir: Path) -> No
         handles, labels = ax.get_legend_handles_labels()
         rank = {lab: i for i, lab in enumerate(
             ["Perfect association"] + order
-            + ["Equal LLM average (94% ETI)"])}
+            + ["Equal LLM average (95% ETI)"])}
         pairs = sorted(zip(labels, handles), key=lambda p: rank.get(p[0], 99))
         placement = (dict(loc="lower right", framealpha=0.95) if legend_inside
                      else dict(loc="center left", bbox_to_anchor=(1.02, 0.5),

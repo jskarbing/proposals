@@ -448,8 +448,8 @@ def predict_per_row_p_y1(model, idata, data):
     return out
 
 
-def eti(samples, prob=0.94):
-    """Equal-tailed credible interval (3rd / 97th percentile by default)."""
+def eti(samples, prob=0.95):
+    """Equal-tailed credible interval (2.5th / 97.5th percentiles by default)."""
     lo, hi = np.percentile(samples, [(1 - prob) / 2 * 100,
                                      (1 + prob) / 2 * 100])
     return float(lo), float(hi)
@@ -543,7 +543,7 @@ def plot_accuracy_decomposition(model, idata, data, question, save_path,
         own_med = float(np.median(own))
         total = shared + own
         total_med = float(np.median(total))
-        lo, hi = eti(total, prob=0.94)
+        lo, hi = eti(total, prob=0.95)
 
         ax.bar(i, shared_med, color=SHARED_COLOR, edgecolor="black",
                linewidth=0.6,
@@ -626,7 +626,7 @@ def plot_disagreement_accuracy(model, idata, data, question, save_path,
         # Per-draw mean accuracy on the deviation subset
         acc_per_draw = p_a_eq_p[slice_mask, :].mean(axis=0)
         med = float(np.median(acc_per_draw))
-        lo, hi = eti(acc_per_draw, prob=0.94)
+        lo, hi = eti(acc_per_draw, prob=0.95)
         bar_data.append({
             "role": r, "med": med, "lo": lo, "hi": hi,
             "n_dev": n_dev, "n_total": n_total,

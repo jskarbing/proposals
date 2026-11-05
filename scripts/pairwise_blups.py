@@ -5,8 +5,8 @@ file in the Bambi environment. Analysis folders are relative to each experiment
 package's ``experiments/`` directory. Results are printed and the complete pairwise
 table is written to the output CSV (replacing that CSV on reruns). Coefficients
 and differences are on the log-odds scale. Pairwise differences use matched
-posterior draws and a 94% HDI.
-The CSV records A minus B at full numeric precision, with the source fit and HDI
+posterior draws and a 95% ETI.
+The CSV records A minus B at full numeric precision, with the source fit and ETI
 probability for each row. Its default location is paper_assets/tables/pairwise_blups.csv.
 
 The research questions concern variation across LLMs in baseline threat labelling
@@ -14,7 +14,7 @@ and in the worse-off/threat association. We therefore report every LLM pair for
 each configured term, without selecting pairs by their observed estimates or
 intervals. The comparisons use the joint hierarchical posterior, with its partial
 pooling. See Gelman, Hill and Yajima (2012), doi:10.1080/19345747.2011.618213.
-These are exploratory summaries; individual 94% HDIs are not simultaneous
+These are exploratory summaries; individual 95% ETIs are not simultaneous
 intervals or a guarantee against selective reporting. Report the complete set.
 
 Intercept contrasts describe baseline log odds at reference predictor values;
@@ -36,7 +36,7 @@ REPO_ROOT = next(
     and (parent / "diplomacy_experiment").is_dir()
 )
 TERMS = ("1|llm", "is_worse_off|llm")
-HDI_PROB = 0.94
+ETI_PROB = 0.95
 
 
 def llm_draws(idata, term):
@@ -78,20 +78,21 @@ def pairwise_summary(idata, term, pairs=None):
         if a == b:
             raise ValueError(f"Both names resolve to the same LLM: {a}")
         diff = (arr.sel(llm__factor_dim=a) - arr.sel(llm__factor_dim=b)).values.ravel()
-        lo, hi = az.hdi(diff, hdi_prob=HDI_PROB)
+        tail = (1 - ETI_PROB) / 2
+        lo, hi = np.quantile(diff, [tail, 1 - tail])
         rows.append({
             "a": str(a), "b": str(b), "median": float(np.median(diff)),
-            "hdi_low": float(lo), "hdi_high": float(hi),
+            "eti_low": float(lo), "eti_high": float(hi),
         })
     return rows
 
 
 def print_pairwise(rows, term, label):
     print(f"\n{label} — {term} differences (log odds); {len(rows)} pairs")
-    print(f"{'Comparison (A − B)':<85} {'median':>7} {f'{HDI_PROB:.0%} HDI':>20}  interval")
+    print(f"{'Comparison (A − B)':<85} {'median':>7} {f'{ETI_PROB:.0%} ETI':>20}  interval")
     for row in rows:
-        lo, hi = row["hdi_low"], row["hdi_high"]
-        verdict = "HDI excludes 0" if lo > 0 or hi < 0 else "HDI includes 0"
+        lo, hi = row["eti_low"], row["eti_high"]
+        verdict = "ETI excludes 0" if lo > 0 or hi < 0 else "ETI includes 0"
         comparison = f"{row['a']} − {row['b']}"
         print(f"{comparison:<85} {row['median']:>+7.2f}  [{lo:>+5.2f}, {hi:>+5.2f}]  {verdict}")
 
@@ -102,8 +103,8 @@ def write_pairwise_csv(rows, path):
     with path.open("w", newline="", encoding="utf-8") as handle:
         writer = csv.DictWriter(handle, fieldnames=[
             "analysis", "source_fit", "term", "llm_a", "llm_b", "scale",
-            "median_difference", "hdi_low", "hdi_high", "hdi_probability",
-            "hdi_excludes_zero",
+            "median_difference", "eti_low", "eti_high", "eti_probability",
+            "eti_excludes_zero",
         ])
         writer.writeheader()
         writer.writerows(rows)
@@ -129,7 +130,13 @@ def main(scenarios_analysis, diplomacy_analysis, output_csv):
         try:
             for term in TERMS:
                 arr = llm_draws(idata, term)
-                summary = az.summary(arr, hdi_prob=HDI_PROB, kind="stats")
+                tail = (1 - ETI_PROB) / 2
+                summary = az.summary(arr, kind="stats", extend=False, stat_funcs={
+                    'mean': np.mean,
+                    'sd': lambda values: np.std(values, ddof=1),
+                    'eti_lower': lambda values: np.quantile(values, tail),
+                    'eti_upper': lambda values: np.quantile(values, 1 - tail),
+                })
                 print(f"\n{label} — {term}: per-LLM random-effect deviations (log odds)")
                 print(summary.drop(columns="sd").sort_values("mean").to_string())
                 rows = pairwise_summary(idata, term)
@@ -139,9 +146,9 @@ def main(scenarios_analysis, diplomacy_analysis, output_csv):
                         "analysis": label, "source_fit": str(path.relative_to(REPO_ROOT)),
                         "term": term, "llm_a": row["a"], "llm_b": row["b"],
                         "scale": "log_odds", "median_difference": row["median"],
-                        "hdi_low": row["hdi_low"], "hdi_high": row["hdi_high"],
-                        "hdi_probability": HDI_PROB,
-                        "hdi_excludes_zero": row["hdi_low"] > 0 or row["hdi_high"] < 0,
+                        "eti_low": row["eti_low"], "eti_high": row["eti_high"],
+                        "eti_probability": ETI_PROB,
+                        "eti_excludes_zero": row["eti_low"] > 0 or row["eti_high"] < 0,
                     })
         finally:
             idata.close()

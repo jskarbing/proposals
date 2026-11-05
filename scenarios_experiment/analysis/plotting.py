@@ -305,7 +305,7 @@ def plot_welfare_fit(summary, *, save_path, glmm_name):
     """Plot the output of ``glmm.summarise_welfare_fit`` for binary welfare models.
 
     Standardised probabilities and percentage-point contrasts use medians and
-    equal-tailed intervals. Retained-case fitted rates use medians and HDIs.
+    equal-tailed intervals. Retained-case fitted rates use medians and ETIs.
     """
     effects, observed = summary['effects'], summary['observed']
     predictor = summary['predictor']
@@ -361,7 +361,7 @@ def plot_welfare_fit(summary, *, save_path, glmm_name):
                 continue
             row = rows.loc[value]
             labels.append(f'{label}\nn={int(row["n"])}')
-            ax.vlines(value + .04, row['hdi_lower'], row['hdi_upper'], color='#2878a5', linewidth=2)
+            ax.vlines(value + .04, row['eti_lower'], row['eti_upper'], color='#2878a5', linewidth=2)
             ax.scatter(value + .04, row['median'], color='#2878a5', marker='s')
             ax.scatter(value - .04, row['observed_pct'], color='black', marker='x')
         ax.set_xticks([0, 1], labels)
@@ -371,7 +371,7 @@ def plot_welfare_fit(summary, *, save_path, glmm_name):
         ax.grid(axis='y', alpha=.2)
     for ax in list(axes.flat)[len(panels):]:
         ax.set_visible(False)
-    fig.legend(handles=[Line2D([], [], marker='s', color='#2878a5', linestyle='none', label=f'Fitted median and {interval} HDI'),
+    fig.legend(handles=[Line2D([], [], marker='s', color='#2878a5', linestyle='none', label=f'Fitted median and {interval} ETI'),
                         Line2D([], [], marker='x', color='black', linestyle='none', label='Observed majority rate')],
                loc='upper center', bbox_to_anchor=(.5, .95), ncol=2, frameon=False)
     fig.supylabel('Threat judgements / fitted probability (%)')
@@ -619,8 +619,8 @@ def plot_population_average_predictions(glmm, idata, data, predictor, grouping=N
     def summarize(samples):
         return {
             "mean": np.mean(samples),
-            "hdi_low": np.percentile(samples, 3),
-            "hdi_high": np.percentile(samples, 97)
+            "eti_low": np.percentile(samples, 2.5),
+            "eti_high": np.percentile(samples, 97.5)
         }
 
     # Compute predictions for each combination
@@ -738,8 +738,8 @@ def plot_population_average_predictions(glmm, idata, data, predictor, grouping=N
 
     for i, g_level in enumerate(grouping_levels):
         means = [results[(p_level, g_level)]["mean"] for p_level in predictor_levels]
-        lows = [results[(p_level, g_level)]["hdi_low"] for p_level in predictor_levels]
-        highs = [results[(p_level, g_level)]["hdi_high"] for p_level in predictor_levels]
+        lows = [results[(p_level, g_level)]["eti_low"] for p_level in predictor_levels]
+        highs = [results[(p_level, g_level)]["eti_high"] for p_level in predictor_levels]
 
         if grouping:
             offset = (i - (len(grouping_levels) - 1) / 2) * 0.15
@@ -896,16 +896,15 @@ def plot_predictions_vs_data(glmm, idata, data, predictor, grouping=None, save_p
     else:
         pred_counts = pred_probs
 
-    # Compute mean and HDI for each observation
+    # Compute mean and ETI for each observation
     pred_mean = pred_counts.mean(dim=["chain", "draw"]).values
-    hdi_result = az.hdi(pred_counts, hdi_prob=0.94)
-    pred_hdi = list(hdi_result.data_vars.values())[0].values
+    pred_eti = pred_counts.quantile([.025, .975], dim=["chain", "draw"]).transpose(..., "quantile").values
 
     # Add predictions to data
     data = data.copy()
     data["pred_mean"] = pred_mean
-    data["pred_hdi_low"] = pred_hdi[:, 0]
-    data["pred_hdi_high"] = pred_hdi[:, 1]
+    data["pred_eti_low"] = pred_eti[:, 0]
+    data["pred_eti_high"] = pred_eti[:, 1]
 
     # Determine groupby columns
     groupby_cols = [predictor, grouping] if grouping else [predictor]
@@ -915,8 +914,8 @@ def plot_predictions_vs_data(glmm, idata, data, predictor, grouping=None, save_p
         obs_mean=(success_col, "mean"),
         obs_se=(success_col, "sem"),
         pred_mean=("pred_mean", "mean"),
-        pred_low=("pred_hdi_low", "mean"),
-        pred_high=("pred_hdi_high", "mean"),
+        pred_low=("pred_eti_low", "mean"),
+        pred_high=("pred_eti_high", "mean"),
         n=(success_col, "count")
     ).reset_index()
 
@@ -1131,7 +1130,7 @@ def plot_fleiss_kappa(kappas, save_path=None, variable=None):
 def plot_forest(idata, var_names=None, rope=None, save_path=None, glmm_name=None):
     """Forest plot of GLMM fixed effects with ETI.
 
-    Shows regression coefficients on log-odds scale with 94% equal-tailed credible intervals.
+    Shows regression coefficients on log-odds scale with 95% equal-tailed credible intervals.
 
     Args:
         idata: ArviZ InferenceData from GLMM fitting.
@@ -1181,8 +1180,8 @@ def plot_forest(idata, var_names=None, rope=None, save_path=None, glmm_name=None
     for i, var in enumerate(var_names):
         samples = idata.posterior[var].values.flatten()
         means.append(np.mean(samples))
-        eti_lows.append(np.percentile(samples, 3))
-        eti_highs.append(np.percentile(samples, 97))
+        eti_lows.append(np.percentile(samples, 2.5))
+        eti_highs.append(np.percentile(samples, 97.5))
         y_positions.append(i)
 
     # Sort by effect magnitude for readability
@@ -1210,7 +1209,7 @@ def plot_forest(idata, var_names=None, rope=None, save_path=None, glmm_name=None
     ax.set_yticks(range(len(var_names)))
     ax.set_yticklabels([term_label(v) for v in var_names])
     ax.set_xlabel("Coefficient (log-odds)")
-    ax.set_title("Forest Plot: Fixed Effects with 94% ETI")
+    ax.set_title("Forest Plot: Fixed Effects with 95% ETI")
 
     # Add legend for coloring
     legend_elements = [
@@ -1230,7 +1229,7 @@ def plot_forest(idata, var_names=None, rope=None, save_path=None, glmm_name=None
 
 
 def plot_caterpillar(idata, cluster_var="scenario_id", save_path=None, glmm_name=None):
-    """Caterpillar plots of random effects with 94% HDIs.
+    """Caterpillar plots of random effects with 95% ETIs.
 
     LLMs use the shared palette and standard LLM order, top to bottom. Other
     clusters are ordered by effect magnitude and coloured by whether their
@@ -1285,7 +1284,7 @@ def _plot_one_caterpillar(idata, random_term_var, cluster_var, save_path=None,
         raise ValueError(f"Cannot identify the cluster dimension for '{random_term_var}': {extra_dims}")
 
     # A categorical slope has a coefficient-level axis as well as a cluster
-    # axis. Select each coefficient before ordering clusters or computing HDIs.
+    # axis. Select each coefficient before ordering clusters or computing ETIs.
     for dim in extra_dims:
         if dim == cluster_dim:
             continue
@@ -1301,8 +1300,7 @@ def _plot_one_caterpillar(idata, random_term_var, cluster_var, save_path=None,
     cluster_names = random_effects.coords[cluster_dim].values
 
     means = random_effects.mean(dim=["chain", "draw"]).transpose(cluster_dim).values
-    hdi_result = az.hdi(random_effects, hdi_prob=0.94)
-    hdi_values = hdi_result[random_term_var].transpose(cluster_dim, 'hdi').values
+    eti_values = random_effects.quantile([.025, .975], dim=['chain', 'draw']).transpose(cluster_dim, 'quantile').values
 
     is_llm = cluster_var.lower() == "llm"
     if is_llm:
@@ -1312,8 +1310,8 @@ def _plot_one_caterpillar(idata, random_term_var, cluster_var, save_path=None,
         sorted_indices = np.argsort(means)
     cluster_names = [cluster_names[i] for i in sorted_indices]
     means = means[sorted_indices]
-    hdi_lows = hdi_values[sorted_indices, 0]
-    hdi_highs = hdi_values[sorted_indices, 1]
+    eti_lows = eti_values[sorted_indices, 0]
+    eti_highs = eti_values[sorted_indices, 1]
 
     n_clusters = len(cluster_names)
     fig, ax = plt.subplots(figsize=(8, max(6, n_clusters * 0.3)))
@@ -1323,9 +1321,9 @@ def _plot_one_caterpillar(idata, random_term_var, cluster_var, save_path=None,
         palette = llm_palette(cluster_names)
         colors = [palette[name] for name in cluster_names]
     else:
-        colors = ['#d62728' if hdi_low > 0 or hdi_high < 0 else '#2ca02c'
-                  for hdi_low, hdi_high in zip(hdi_lows, hdi_highs)]
-    for i, (mean, low, high, color) in enumerate(zip(means, hdi_lows, hdi_highs, colors)):
+        colors = ['#d62728' if eti_low > 0 or eti_high < 0 else '#2ca02c'
+                  for eti_low, eti_high in zip(eti_lows, eti_highs)]
+    for i, (mean, low, high, color) in enumerate(zip(means, eti_lows, eti_highs, colors)):
         ax.plot([low, high], [i, i], color=color, linewidth=1.5, solid_capstyle='round')
         ax.scatter([mean], [i], color=color, s=30, zorder=3)
 
@@ -1354,8 +1352,8 @@ def _plot_one_caterpillar(idata, random_term_var, cluster_var, save_path=None,
 
     if not is_llm:
         legend_elements = [
-            Line2D([0], [0], color='#d62728', linewidth=2, label='HDI excludes 0'),
-            Line2D([0], [0], color='#2ca02c', linewidth=2, label='HDI includes 0'),
+            Line2D([0], [0], color='#d62728', linewidth=2, label='ETI excludes 0'),
+            Line2D([0], [0], color='#2ca02c', linewidth=2, label='ETI includes 0'),
         ]
         ax.legend(handles=legend_elements, loc='lower right')
 
@@ -1594,8 +1592,8 @@ def plot_posterior_predictive_check(glmm, idata, data, save_path=None, glmm_name
                 pp_counts[i] = draw_counts / draw_counts.sum()
 
             pp_mean = pp_counts.mean(axis=0)
-            pp_lower = np.percentile(pp_counts, 3, axis=0)
-            pp_upper = np.percentile(pp_counts, 97, axis=0)
+            pp_lower = np.percentile(pp_counts, 2.5, axis=0)
+            pp_upper = np.percentile(pp_counts, 97.5, axis=0)
 
             x_vals = np.arange(len(obs_counts))
             width = 0.35

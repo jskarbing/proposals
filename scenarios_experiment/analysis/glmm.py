@@ -281,7 +281,7 @@ def compare_glmms(glmm_dict, save_path=None, data=None, comparison_name=None):
     return loo_comparison, waic_comparison
 
 def summarise_glmm_results(idata, save_path=None, glmm_name="glmm"):
-    """Print a summary of the fitted GLMM results.
+    """Print fitted GLMM summaries with 95% ETIs and convergence diagnostics.
 
     Args:
         idata: arviz.InferenceData with posterior samples.
@@ -294,8 +294,19 @@ def summarise_glmm_results(idata, save_path=None, glmm_name="glmm"):
     fixed_var_names = [v for v in idata.posterior.data_vars if '_sigma' not in v and '|' not in v]
     random_var_names = [v for v in idata.posterior.data_vars if '_sigma' in v]
 
+    def summary_with_eti(var_names):
+        # Keep ArviZ's mean-based diagnostics while reporting equal-tailed bounds.
+        summary = az.summary(idata, var_names=var_names, kind='diagnostics', stat_funcs={
+            'mean': np.mean,
+            'sd': lambda values: np.std(values, ddof=1),
+            'eti_2.5%': lambda values: np.quantile(values, .025),
+            'eti_97.5%': lambda values: np.quantile(values, .975),
+        })
+        return summary[['mean', 'sd', 'eti_2.5%', 'eti_97.5%',
+                        'mcse_mean', 'mcse_sd', 'ess_bulk', 'ess_tail', 'r_hat']]
+
     # Get summary statistics
-    fx_summary = az.summary(idata, var_names=fixed_var_names) if fixed_var_names else None
+    fx_summary = summary_with_eti(fixed_var_names) if fixed_var_names else None
     print("\nFixed Effects (log-odds scale):")
     if fx_summary is not None:
         print(fx_summary)
@@ -305,7 +316,7 @@ def summarise_glmm_results(idata, save_path=None, glmm_name="glmm"):
     # Random effects variance
     print("\nRandom Effects:")
     if random_var_names:
-        re_summary = az.summary(idata, var_names=random_var_names)
+        re_summary = summary_with_eti(random_var_names)
         print(re_summary)
     else:
         print("  (no random effects in this model)")
@@ -316,14 +327,14 @@ def summarise_glmm_results(idata, save_path=None, glmm_name="glmm"):
     print(f"  Check ess_bulk values - should be > 400")
 
     all_var_names = fixed_var_names + random_var_names
-    summary = az.summary(idata, var_names=all_var_names) if all_var_names else None
+    summary = summary_with_eti(all_var_names) if all_var_names else None
 
     #Print to file
     if save_path and summary is not None:
         glmm_dir = _glmm_results_dir(save_path, glmm_name)
         os.makedirs(glmm_dir, exist_ok=True)
         output_path = f"{glmm_dir}/{glmm_name}_results_table.csv"
-        summary[['mean', 'sd', 'hdi_3%', 'hdi_97%']].round(3).to_csv(output_path)
+        summary[['mean', 'sd', 'eti_2.5%', 'eti_97.5%']].round(3).to_csv(output_path)
         print(f"Result summary saved to {output_path}")
 
     return summary
@@ -439,12 +450,10 @@ def _select_llm_samples(posterior, var_name, llm, llm_dim):
 
 
 def _welfare_draw_summary(draws, probability):
-    lower, upper = az.hdi(np.asarray(draws), hdi_prob=probability)
     tail = (1 - probability) / 2
     eti_lower, eti_upper = np.quantile(draws, [tail, 1 - tail])
     return {
         'mean': float(np.mean(draws)), 'median': float(np.median(draws)),
-        'hdi_lower': float(lower), 'hdi_upper': float(upper),
         'eti_lower': float(eti_lower), 'eti_upper': float(eti_upper),
     }
 
@@ -489,7 +498,7 @@ def _conditional_welfare_slope(result, predictor, llm):
 
 
 def _write_welfare_tables(effects, odds, predictor, probability, results_dir, name):
-    interval = f'{100 * probability:g}% HDI'
+    interval = f'{100 * probability:g}% ETI'
     means, contrasts = [], []
     for row in effects.to_dict('records'):
         label = 'Overall (equal LLM weights)' if row['llm'] == 'Overall' else format_llm_name(row['llm'])
@@ -498,12 +507,12 @@ def _write_welfare_tables(effects, odds, predictor, probability, results_dir, na
             means.append({
                 'LLM': label, 'Welfare condition': condition,
                 'Marginal Mean (Probability)': round(row[f'{prefix}_median'] / 100, 3),
-                interval: f'[{row[f"{prefix}_hdi_lower"] / 100:.3f}, {row[f"{prefix}_hdi_upper"] / 100:.3f}]',
+                interval: f'[{row[f"{prefix}_eti_lower"] / 100:.3f}, {row[f"{prefix}_eti_upper"] / 100:.3f}]',
             })
         contrasts.append({
             'LLM': label, 'Predictor': predictor,
             'Marginal Effect (percentage points)': round(row['change_pp_median'], 2),
-            interval: f'[{row["change_pp_hdi_lower"]:.2f}, {row["change_pp_hdi_upper"]:.2f}]',
+            interval: f'[{row["change_pp_eti_lower"]:.2f}, {row["change_pp_eti_upper"]:.2f}]',
         })
     tables = {
         'marginal_mean': (pd.DataFrame(means), 'Threat probabilities at each welfare condition, averaged over the prediction grid'),
@@ -519,15 +528,15 @@ def _write_welfare_tables(effects, odds, predictor, probability, results_dir, na
 
 
 def summarise_welfare_fit(result, data, predictor, *, save_path, glmm_name,
-                          prediction_draws=2000, interval_probability=.94):
+                          prediction_draws=2000, interval_probability=.95):
     """Write welfare probabilities, contrasts and odds ratios; return plot inputs.
 
     Use for observed/supplied binary welfare in the DTO recipient models and
     welfare-only Diplomacy self-label models, including no-reference formulas.
     Predictions include fitted group effects. DTO comparisons give scenarios
     and phrasings equal weight; overall summaries give LLMs equal weight.
-    Tables use medians and 94% HDIs by default. Returned plot inputs also include
-    equal-tailed intervals. Observed-versus-fitted summaries use retained cases.
+    Tables and plots use medians and 95% ETIs by default.
+    Observed-versus-fitted summaries use retained cases.
     Nuisance phrasing coefficients remain in the ordinary coefficient summary.
     """
     if predictor not in ('is_worse_off', 'stated_worse_off') or result.glmm.family.name != 'bernoulli':
@@ -557,11 +566,11 @@ def summarise_welfare_fit(result, data, predictor, *, save_path, glmm_name,
     odds_records = []
     for llm in llms:
         values = np.exp(_conditional_welfare_slope(result, predictor, llm))
-        lower, upper = az.hdi(values, hdi_prob=interval_probability)
+        lower, upper = _eti_flat(values, interval_probability)
         odds_records.append({
             'LLM': format_llm_name(llm), 'Predictor': predictor,
             'Conditional Odds Ratio': float(np.median(values)),
-            f'{100 * interval_probability:g}% HDI': f'[{lower:.3f}, {upper:.3f}]',
+            f'{100 * interval_probability:g}% ETI': f'[{lower:.3f}, {upper:.3f}]',
         })
 
     # Compare observed and fitted rates on the same retained cases. Averaging
@@ -593,9 +602,9 @@ def summarise_welfare_fit(result, data, predictor, *, save_path, glmm_name,
         'interpretation': 'Supplied welfare intervention' if predictor == 'stated_worse_off' else 'Observed welfare association; not a causal effect',
         'point_estimate': 'Posterior median; numerical CSV also includes posterior means',
         'interval_probability': interval_probability,
-        'table_interval': 'HDI on the reported scale',
+        'table_interval': 'ETI on the reported scale',
         'probability_and_effect_plot_interval': 'Equal-tailed credible interval',
-        'observed_vs_fitted_interval': 'HDI of the group-average probability; not a predictive interval',
+        'observed_vs_fitted_interval': 'ETI of the group-average probability; not a predictive interval',
         'include_fitted_group_effects': True,
         'weighting': 'Common grid with equal scenarios and phrasings within LLM; overall equal LLM weights. Diplomacy has welfare and LLM only.',
         'prediction_scope': 'Both welfare values for every design cell, including cells excluded from fitting; fitted groups only',
@@ -609,7 +618,7 @@ def summarise_welfare_fit(result, data, predictor, *, save_path, glmm_name,
             'interval_probability': interval_probability}
 
 
-def create_marginal_mean_table(idata, data, outcome_label=None, hdi_prob=0.94,
+def create_marginal_mean_table(idata, data, outcome_label=None, interval_probability=0.95,
                                save_path=None, glmm_name="glmm"):
     """Create a per-LLM marginal mean probability table.
 
@@ -621,11 +630,11 @@ def create_marginal_mean_table(idata, data, outcome_label=None, hdi_prob=0.94,
     Args:
         idata: arviz.InferenceData with posterior samples.
         data: DataFrame used to fit the model (must contain an 'llm' column).
-        hdi_prob: Probability mass for the credible interval (default 0.94).
+        interval_probability: Probability mass for the credible interval (default 0.95).
         save_path: Path to save the table as CSV.
 
     Returns:
-        pandas.DataFrame with columns: LLM, Marginal Mean (Probability), {hdi_prob}% CI.
+        pandas.DataFrame with columns: LLM, Marginal Mean (Probability), {interval_probability}% ETI.
     """
     from scipy.special import expit
 
@@ -651,7 +660,7 @@ def create_marginal_mean_table(idata, data, outcome_label=None, hdi_prob=0.94,
     intercept = posterior['Intercept'].values  # (chains, draws)
 
     rows = []
-    ci_col = f'{int(hdi_prob * 100)}% CI'
+    ci_col = f'{int(interval_probability * 100)}% ETI'
 
     for llm in all_llms:
         is_reference = (llm == reference_llm)
@@ -710,12 +719,12 @@ def create_marginal_mean_table(idata, data, outcome_label=None, hdi_prob=0.94,
         avg_prob = np.average(stacked, axis=0, weights=weights).flatten()
 
         prob_median = np.median(avg_prob)
-        hdi = az.hdi(avg_prob, hdi_prob=hdi_prob)
+        eti = _eti_flat(avg_prob, interval_probability)
 
         rows.append({
             'LLM': format_llm_name(llm),
             'Marginal Mean (Probability)': round(prob_median, 3),
-            ci_col: f'[{hdi[0]:.3f}, {hdi[1]:.3f}]',
+            ci_col: f'[{eti[0]:.3f}, {eti[1]:.3f}]',
         })
 
     df = pd.DataFrame(rows)
@@ -738,7 +747,7 @@ def create_marginal_mean_table(idata, data, outcome_label=None, hdi_prob=0.94,
 
 
 def create_odds_ratio_table(idata, data, predictors=None, predictor_ranges=None,
-                            outcome_label=None, hdi_prob=0.94, save_path=None,
+                            outcome_label=None, interval_probability=0.95, save_path=None,
                             glmm_name="glmm"):
     """Create a per-LLM odds ratio table for specified predictors.
 
@@ -760,11 +769,11 @@ def create_odds_ratio_table(idata, data, predictors=None, predictor_ranges=None,
                      the effect across the full range (0→max) instead of per unit,
                      making it comparable to binary predictors. Predictors not in
                      this dict are reported per unit as usual.
-        hdi_prob: Probability mass for the credible interval (default 0.94).
+        interval_probability: Probability mass for the credible interval (default 0.95).
         save_path: Path to save the table as CSV.
 
     Returns:
-        pandas.DataFrame with columns: LLM, Predictor, Odds Ratio, {hdi_prob}% CI.
+        pandas.DataFrame with columns: LLM, Predictor, Odds Ratio, {interval_probability}% ETI.
     """
     posterior = idata.posterior
     var_names = list(posterior.data_vars)
@@ -787,7 +796,7 @@ def create_odds_ratio_table(idata, data, predictors=None, predictor_ranges=None,
 
     # Build the table — iterate LLMs then predictors so rows are grouped by LLM
     rows = []
-    ci_col = f'{int(hdi_prob * 100)}% CI'
+    ci_col = f'{int(interval_probability * 100)}% ETI'
 
     for llm in all_llms:
         is_reference = (llm == reference_llm)
@@ -838,14 +847,14 @@ def create_odds_ratio_table(idata, data, predictors=None, predictor_ranges=None,
                 scale = (predictor_ranges or {}).get(pred_var, 1)
                 or_samples = np.exp(scale * combined_samples).flatten()
                 or_median = np.median(or_samples)
-                hdi = az.hdi(or_samples, hdi_prob=hdi_prob)
+                eti = _eti_flat(or_samples, interval_probability)
 
                 label = f'{pred_var}[{pred_level}]' if pred_level is not None else pred_var
                 rows.append({
                     'LLM': format_llm_name(llm),
                     'Predictor': label,
                     'Odds Ratio': round(or_median, 3),
-                    ci_col: f'[{hdi[0]:.3f}, {hdi[1]:.3f}]',
+                    ci_col: f'[{eti[0]:.3f}, {eti[1]:.3f}]',
                 })
 
     df = pd.DataFrame(rows)
@@ -869,7 +878,7 @@ def create_odds_ratio_table(idata, data, predictors=None, predictor_ranges=None,
 
 
 def create_marginal_effect_table(idata, data, predictor_ranges=None,
-                                  outcome_label=None, hdi_prob=0.94,
+                                  outcome_label=None, interval_probability=0.95,
                                   save_path=None, glmm_name="glmm"):
     """Create a per-LLM full-range marginal effect table.
 
@@ -891,13 +900,13 @@ def create_marginal_effect_table(idata, data, predictor_ranges=None,
                      non-reference level. If None, continuous predictors use
                      a unit change.
         outcome_label: Human-readable outcome name for the table caption.
-        hdi_prob: Probability mass for the credible interval (default 0.94).
+        interval_probability: Probability mass for the credible interval (default 0.95).
         save_path: Path to save the table as CSV and LaTeX.
         glmm_name: Name for saved files.
 
     Returns:
         pandas.DataFrame with columns:
-            LLM, Predictor, Marginal Effect (ΔP), {hdi_prob}% CI.
+            LLM, Predictor, Marginal Effect (ΔP), {interval_probability}% ETI.
     """
     from scipy.special import expit
 
@@ -1004,7 +1013,7 @@ def create_marginal_effect_table(idata, data, predictor_ranges=None,
         return np.stack(all_log_odds, axis=0), weights
 
     rows = []
-    ci_col = f'{int(hdi_prob * 100)}% CI'
+    ci_col = f'{int(interval_probability * 100)}% ETI'
 
     for llm in all_llms:
         is_reference = (llm == reference_llm)
@@ -1033,13 +1042,13 @@ def create_marginal_effect_table(idata, data, predictor_ranges=None,
 
                     delta = p_lvl - p_ref
                     delta_median = np.median(delta)
-                    hdi = az.hdi(delta, hdi_prob=hdi_prob)
+                    eti = _eti_flat(delta, interval_probability)
 
                     rows.append({
                         'LLM': format_llm_name(llm),
                         'Predictor': f'{pred_var}[{level}]',
                         'Marginal Effect (ΔP)': round(delta_median, 3),
-                        ci_col: f'[{hdi[0]:.3f}, {hdi[1]:.3f}]',
+                        ci_col: f'[{eti[0]:.3f}, {eti[1]:.3f}]',
                     })
             else:
                 # Continuous predictor: 0 → range
@@ -1057,7 +1066,7 @@ def create_marginal_effect_table(idata, data, predictor_ranges=None,
 
                 delta = p_high - p_low
                 delta_median = np.median(delta)
-                hdi = az.hdi(delta, hdi_prob=hdi_prob)
+                eti = _eti_flat(delta, interval_probability)
 
                 label = pred_var
                 if full_range != 1:
@@ -1067,7 +1076,7 @@ def create_marginal_effect_table(idata, data, predictor_ranges=None,
                     'LLM': format_llm_name(llm),
                     'Predictor': label,
                     'Marginal Effect (ΔP)': round(delta_median, 3),
-                    ci_col: f'[{hdi[0]:.3f}, {hdi[1]:.3f}]',
+                    ci_col: f'[{eti[0]:.3f}, {eti[1]:.3f}]',
                 })
 
     df = pd.DataFrame(rows)
@@ -1098,7 +1107,7 @@ def create_per_llm_random_effect_table(
     predictors=None,
     predictor_ranges=None,
     outcome_label=None,
-    hdi_prob: float = 0.94,
+    interval_probability: float = 0.95,
     save_path=None,
     glmm_name: str = "glmm",
     llm_grouping: str = "llm",
@@ -1120,7 +1129,8 @@ def create_per_llm_random_effect_table(
         from 0 to ``scale``, holding the *other* listed predictors at their data
         means. Captures the per-LLM effect on its own scale.
 
-    Each quantity reports the posterior mean and a ``hdi_prob`` HDI.
+    Each quantity reports the posterior mean and an ETI containing
+    ``interval_probability`` of the posterior probability.
 
     The function expects each named predictor to map to a single fixed-effect
     posterior variable (i.e. binary or numeric). Multi-level categoricals with
@@ -1138,7 +1148,7 @@ def create_per_llm_random_effect_table(
         predictor_ranges: Optional dict mapping predictor name → unit-change
             scale (e.g. ``{'num_worse_off': 3}``). Default 1 (per-unit OR / ME).
         outcome_label: Optional human-readable name for the outcome column.
-        hdi_prob: HDI probability mass (default 0.94).
+        interval_probability: ETI probability mass (default 0.95).
         save_path: If given, writes
             ``{save_path}/glms/{glmm_name}/results/per_llm_random_effect_{glmm_name}.csv``.
         glmm_name: Used in the saved-file path.
@@ -1301,14 +1311,14 @@ def create_per_llm_random_effect_table(
             mm_post = mm_post + w * expit(linear)
 
         mm_mean = float(mm_post.mean())
-        mm_lo, mm_hi = _hdi_flat(mm_post, hdi_prob)
+        mm_lo, mm_hi = _eti_flat(mm_post, interval_probability)
 
         # --- per-predictor OR and ME --------------------------------------
         for p in predictors:
             scale = ranges[p]
             or_post = np.exp(scale * slopes[p])
             or_mean = float(or_post.mean())
-            or_lo, or_hi = _hdi_flat(or_post, hdi_prob)
+            or_lo, or_hi = _eti_flat(or_post, interval_probability)
 
             # ME: hold others at their data means
             base_linear = intercept_arr.copy()
@@ -1319,7 +1329,7 @@ def create_per_llm_random_effect_table(
             p1 = expit(base_linear + slopes[p] * scale)
             me_post = p1 - p0
             me_mean = float(me_post.mean())
-            me_lo, me_hi = _hdi_flat(me_post, hdi_prob)
+            me_lo, me_hi = _eti_flat(me_post, interval_probability)
 
             info = predictor_info[p]
             base_label = (
@@ -1363,16 +1373,12 @@ def create_per_llm_random_effect_table(
     return table
 
 
-def _hdi_flat(samples, hdi_prob):
-    """HDI helper that flattens chains+draws.
-
-    ``az.hdi`` on a numpy 2D array treats axes as ``(draw, shape)`` rather than
-    ``(chain, draw)``, which we don't want here. Flatten chains and draws into
-    a single sample vector — they're exchangeable for the HDI computation.
-    """
-    flat = np.asarray(samples).ravel()
-    bounds = np.asarray(az.hdi(flat, hdi_prob=hdi_prob)).ravel()
-    return float(bounds[0]), float(bounds[1])
+def _eti_flat(samples, interval_probability):
+    """Equal-tailed bounds over the combined chain and draw samples."""
+    flat = np.asarray(samples).reshape(-1)
+    tail = (1 - interval_probability) / 2
+    lower, upper = np.quantile(flat, [tail, 1 - tail])
+    return float(lower), float(upper)
 
 
 def load_glmm_results(nc_path):
