@@ -33,6 +33,66 @@ def write_prepared_csv(df, path):
     output.to_csv(path, index=False)
 
 
+def prepare_strategic_subsets(data):
+    """Select the full theta sweep and the otherwise-matched R pairs in DTO1.
+
+    Preserve original row indices for matching saved fits to their metadata.
+    Outcome exclusions belong to individual fits, after selecting the design.
+    """
+    required = ['dataset_id', 'bindingness_id', 'llm', 'scenario_id', 'phrasing_id',
+                'theta_index', 'rationality_relation_source',
+                'ground_truth_better_or_worse_off']
+    missing = [column for column in required if column not in data]
+    if missing:
+        raise ValueError(f'Strategic analyses require these columns: {missing}')
+    if data.empty or not data['dataset_id'].eq('dto1_scripted_full_binding').all():
+        raise ValueError('Strategic analyses require DTO1 full binding scenarios')
+    if not data['bindingness_id'].eq('binding').all():
+        raise ValueError('The theoretical welfare coding requires binding proposals')
+
+    data = data.copy()
+    source = data['rationality_relation_source']
+    if not source.isin(['full_sweep', 'selected_theta']).all():
+        raise ValueError('Unknown rationality relation source')
+    if not data['theta_index'].isin([1, 2, 3, 4]).all():
+        raise ValueError('The theta sweep requires indices 1–4')
+    if not data['phrasing_id'].isin(['positive', 'negative']).all():
+        raise ValueError('Unknown proposal phrasing')
+
+    data['theta_idx'] = pd.Categorical(data['theta_index'], categories=[1, 2, 3, 4])
+    data['R_source'] = source.eq('selected_theta').astype(int)
+    theory = data['ground_truth_better_or_worse_off'].map({'better off': 0, 'worse off': 1})
+    expected = data['theta_index'].ge(3).astype(int)
+    expected = expected.where(data['R_source'].eq(0), 1 - expected)
+    if theory.isna().any() or not theory.eq(expected).all():
+        raise ValueError('Theoretical welfare labels disagree with the theta/R design')
+    # R_worse marks the worse-off member of either pair, regardless of source.
+    data['R_worse'] = theory.astype(int)
+
+    keys = ['llm', 'scenario_id', 'phrasing_id']
+    if data.duplicated(keys + ['theta_index', 'R_source']).any():
+        raise ValueError('Duplicate LLM/scenario/phrasing/theta/R conditions')
+    sweep = data.loc[data['R_source'].eq(0)].copy()
+    alternative = data.loc[data['R_source'].eq(1)]
+    sweep_counts = sweep.groupby(keys, observed=True)['theta_index'].nunique()
+    alternative_counts = alternative.groupby(keys, observed=True)['theta_index'].nunique()
+    expected_groups = pd.MultiIndex.from_product([
+        data['llm'].unique(), data['scenario_id'].unique(), ['positive', 'negative'],
+    ])
+    if (not sweep_counts.eq(4).all() or not alternative_counts.eq(1).all()
+            or set(sweep_counts.index) != set(expected_groups)
+            or set(alternative_counts.index) != set(expected_groups)):
+        raise ValueError('Each LLM/scenario/phrasing needs four sweep conditions and one alternative R')
+    selected = alternative[['scenario_id', 'theta_index']].drop_duplicates()
+    if selected['scenario_id'].duplicated().any():
+        raise ValueError('Each scenario must have one alternative-R theta index')
+    selected_theta = selected.set_index('scenario_id')['theta_index']
+    matched = data.loc[data['theta_index'].eq(data['scenario_id'].map(selected_theta))].copy()
+    if not matched.groupby(keys, observed=True)['R_worse'].nunique().eq(2).all():
+        raise ValueError('Each matched R pair must predict both welfare directions')
+    return sweep, matched
+
+
 def combine_readable_reasoning(row, *, legacy_reasoning=False):
     """Combine readable fields with labels, retaining all non-empty sections."""
     sections = []

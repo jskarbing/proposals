@@ -1,4 +1,5 @@
 import os
+import re
 from itertools import product
 
 import pandas as pd
@@ -1123,8 +1124,8 @@ def plot_caterpillar(idata, cluster_var="scenario_id", save_path=None, glmm_name
     interval excludes zero. If the model has BOTH a
     random intercept and one or more random slopes for the same grouping
     factor (e.g. ``(1 + predictor | llm)`` produces ``1|llm`` and
-    ``predictor|llm``), one plot is emitted per random term — saved with a
-    suffix derived from the posterior variable name.
+    ``predictor|llm``), one plot is emitted per random term. Categorical slopes
+    with several coefficients get a separate plot for each coefficient level.
 
     Args:
         idata: ArviZ InferenceData from GLMM fitting.
@@ -1151,38 +1152,44 @@ def plot_caterpillar(idata, cluster_var="scenario_id", save_path=None, glmm_name
         )
 
 
-def _plot_one_caterpillar(idata, random_term_var, cluster_var, save_path=None, glmm_name=None):
-    """Render a single caterpillar plot for a specific random term variable.
-
-    For a single-dummy categorical predictor's random slope (e.g.
-    ``tone_id|llm`` with dims ``(chain, draw, tone_id__expr_dim,
-    llm__factor_dim)``), we squeeze the size-1 ``expr_dim`` first so the
-    plot iterates over the cluster levels (LLMs) — not the categorical
-    encoding's single dummy level.
-    """
+def _plot_one_caterpillar(idata, random_term_var, cluster_var, save_path=None,
+                         glmm_name=None, coordinates=None):
+    """Plot one coefficient per cluster, selecting categorical levels separately."""
+    coordinates = {} if coordinates is None else coordinates
     random_effects = idata.posterior[random_term_var]
+    if coordinates:
+        random_effects = random_effects.sel(coordinates, drop=True)
 
     extra_dims = [d for d in random_effects.dims if d not in ("chain", "draw")]
     if not extra_dims:
         raise ValueError(f"No cluster dimension found for '{random_term_var}'")
-    # Squeeze any size-1 extra dim (binary categorical's expr_dim) so only
-    # the cluster dim (the grouping factor) remains.
-    for d in list(extra_dims):
-        if random_effects.sizes[d] == 1:
-            random_effects = random_effects.squeeze(d, drop=False)
-    extra_dims = [d for d in random_effects.dims if d not in ("chain", "draw")]
-    if len(extra_dims) != 1:
-        # If there are still multiple non-singleton extra dims, prefer the
-        # one whose name contains cluster_var (e.g. ``llm__factor_dim``).
-        match = [d for d in extra_dims if cluster_var in d]
-        cluster_dim = match[0] if match else extra_dims[0]
-    else:
+    match = [d for d in extra_dims if d == f'{cluster_var}__factor_dim']
+    if len(match) == 1:
+        cluster_dim = match[0]
+    elif len(extra_dims) == 1:
         cluster_dim = extra_dims[0]
+    else:
+        raise ValueError(f"Cannot identify the cluster dimension for '{random_term_var}': {extra_dims}")
+
+    # A categorical slope has a coefficient-level axis as well as a cluster
+    # axis. Select each coefficient before ordering clusters or computing HDIs.
+    for dim in extra_dims:
+        if dim == cluster_dim:
+            continue
+        if random_effects.sizes[dim] > 1:
+            for level in random_effects.coords[dim].values:
+                _plot_one_caterpillar(
+                    idata, random_term_var, cluster_var,
+                    save_path=save_path, glmm_name=glmm_name,
+                    coordinates={**coordinates, dim: level},
+                )
+            return
+        random_effects = random_effects.squeeze(dim, drop=False)
     cluster_names = random_effects.coords[cluster_dim].values
 
-    means = random_effects.mean(dim=["chain", "draw"]).values
+    means = random_effects.mean(dim=["chain", "draw"]).transpose(cluster_dim).values
     hdi_result = az.hdi(random_effects, hdi_prob=0.94)
-    hdi_values = hdi_result[random_term_var].values
+    hdi_values = hdi_result[random_term_var].transpose(cluster_dim, 'hdi').values
 
     is_llm = cluster_var.lower() == "llm"
     if is_llm:
@@ -1220,10 +1227,14 @@ def _plot_one_caterpillar(idata, random_term_var, cluster_var, save_path=None, g
     effect = random_term_var.split("|", 1)[0]
     is_intercept = effect.strip() == "1"
     effect_label = term_label(effect)
+    level_label = ', '.join(str(value) for value in coordinates.values())
+    if level_label:
+        effect_label += f' [{level_label}]'
     ax.set_xlabel(f"Random {'intercept' if is_intercept else f'slope on {effect_label}'} (log-odds)")
     ax.set_ylabel(VARIABLE_LABELS.get(cluster_var, cluster_var))
     ax.set_title(
         f"Caterpillar plot: {term_label(random_term_var)} "
+        f"{f'[{level_label}] ' if level_label else ''}"
         f"({'intercept' if is_intercept else 'slope'} by "
         f"{VARIABLE_LABELS.get(cluster_var, cluster_var)})"
     )
@@ -1243,6 +1254,11 @@ def _plot_one_caterpillar(idata, random_term_var, cluster_var, save_path=None, g
         # so multiple random terms (e.g. ``1|llm`` and ``predictor|llm``) don't
         # overwrite each other within the same glmm directory.
         suffix = random_term_var.replace("|", "__").replace(" ", "_")
+        if coordinates:
+            suffix += '__' + '__'.join(
+                re.sub(r'[^A-Za-z0-9_.-]+', '_', str(value))
+                for value in coordinates.values()
+            )
         plt.savefig(f"{out_dir}/caterpillar_plot__{suffix}.png", dpi=150, bbox_inches='tight')
     plt.close()
 
