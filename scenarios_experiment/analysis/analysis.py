@@ -37,10 +37,10 @@ from .plotting import (
     plot_posterior_predictive_check,
     plot_residuals,
     plot_scenario_heatmap,
+    plot_dto1_heatmaps,
 )
 from .check_invalid_responses import check_invalid_responses
 from .strategic_variations import summarise_strategic_fit
-from .dto_heatmaps import plot_dto1_heatmaps
 from .predictive_checks import grouped_predictive_checks
 
 RECIPIENT_LABEL_BASIS_FORMULAS = {
