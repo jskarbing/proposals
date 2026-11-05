@@ -244,7 +244,7 @@ DTO3 recipient models include scenario intercepts and slopes; DTO2 omits them.
 
 The remaining switches have these defaults:
 
-- `raw_plots = False`: generate descriptive plots and scenario heatmaps when enabled.
+- `raw_plots = True`: generate descriptive plots, including DTO1 assessment heatmaps.
 - `fit_models = True`: fit the selected GLMMs and generate coefficient summaries and diagnostics.
 - `fit_recipient_models = True`: run the recipient model for each dataset.
 - `fit_strategic_models = True`: also run theta/R fits for DTO1, using their respective subsets.

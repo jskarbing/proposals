@@ -36,6 +36,7 @@ from .plotting import (
 )
 from .check_invalid_responses import check_invalid_responses
 from .strategic_variations import summarise_strategic_fit
+from .dto_heatmaps import plot_dto1_heatmaps
 
 RECIPIENT_LABEL_BASIS_FORMULAS = {
     # DTO1: observed welfare association, with scenario intercepts and slopes.
@@ -67,7 +68,7 @@ def analyse_csv(csv_path, save_path, *, raw_plots=False, fit_models=True,
     Args:
         csv_path: Path to the evaluation CSV to analyse.
         save_path: Output root for prepared data, figures and model results.
-        raw_plots: Generate descriptive plots and scenario heatmaps.
+        raw_plots: Generate descriptive plots and DTO1 assessment heatmaps.
         fit_models: Fit GLMMs, produce summaries and diagnostics, and compare
             models when at least two fits are available.
         random_forests: Fit the retained threat and rejection random forests,
@@ -93,8 +94,8 @@ def analyse_csv(csv_path, save_path, *, raw_plots=False, fit_models=True,
                 outcome_predictor_map={"is_threat": [welfare_predictor]},
                 save_path=save_path
             )
-        # Scenario heatmaps
-        plot_scenario_heatmap(data, outcome="is_threat", save_path=save_path)
+        if dataset_id == 'dto1_scripted_full_binding':
+            plot_dto1_heatmaps(data, save_path=save_path)
 
     def report_fleiss_kappas():
         """Calculate and report Fleiss' kappa for each outcome variable.
@@ -418,7 +419,7 @@ if __name__ == '__main__':
         "run_output_data/261029_11-51-55_inspect-ai_outputs.csv",
     ]
 
-    raw_plots = False
+    raw_plots = True
     fit_models = True
     random_forests = False
     fit_recipient_models = True
