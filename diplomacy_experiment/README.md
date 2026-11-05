@@ -210,6 +210,11 @@ each with fixed LLM effects and formula
 Bambi default priors, four chains, 3,000 tuning iterations, 5,000 retained draws
 per chain and `target_accept=0.99`.
 
+Self-label fits use strict majority judgements pooled across option orders.
+Each role's fit requires both a threat/offer and a welfare judgement; ties and
+missing judgements are excluded. `run_output_data/aggregated_data.csv` retains
+the response counts and excluded cases.
+
 - `paths`: required positional paths to one or more `experiment_results.csv` files; shell globs are supported.
 - `--save-path PATH`: output directory; when omitted, creates a fresh
   `diplomacy_experiment/experiments/analysis_self_llm_specific-*` directory.

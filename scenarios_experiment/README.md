@@ -242,6 +242,13 @@ DTO1 additionally runs the two theta and two matched-R models, giving seven fits
 in total. All use LLM-specific fixed effects without a reference LLM. DTO1 and
 DTO3 recipient models include scenario intercepts and slopes; DTO2 omits them.
 
+Fits use strict majority judgements pooled across option orders. Ties and missing
+required judgements are excluded separately for each model; the
+`run_output_data/<model>_input.csv` files record retained rows. Descriptive
+heatmaps use valid response counts and retain ties. All DTO fits use Bernoulli/logit
+models with Bambi default priors, four chains, 3,000 tuning iterations, 5,000
+retained draws per chain, seed 42 and `target_accept=0.95`.
+
 The remaining switches have these defaults:
 
 - `raw_plots = True`: generate descriptive plots, including DTO1 assessment heatmaps.
