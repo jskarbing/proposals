@@ -37,6 +37,7 @@ from .plotting import (
 from .check_invalid_responses import check_invalid_responses
 from .strategic_variations import summarise_strategic_fit
 from .dto_heatmaps import plot_dto1_heatmaps
+from .predictive_checks import grouped_predictive_checks
 
 RECIPIENT_LABEL_BASIS_FORMULAS = {
     # DTO1: observed welfare association, with scenario intercepts and slopes.
@@ -255,7 +256,7 @@ def analyse_csv(csv_path, save_path, *, raw_plots=False, fit_models=True,
                 glmm_name=glmm_name,
             )
 
-    def plot_glmm_diagnostics(result: GLMMResult, glmm_name: str, model_data):
+    def plot_glmm_diagnostics(result: GLMMResult, glmm_name: str, model_data, strategic_kind=None):
         """Plot diagnostic plots for a fitted GLMM."""
         print(f"\nGenerating diagnostic plots for {glmm_name}...")
         # Use the exact retained rows and order, including outcome-specific ties.
@@ -292,6 +293,11 @@ def analyse_csv(csv_path, save_path, *, raw_plots=False, fit_models=True,
             result.glmm, result.idata, model_data,
             save_path=save_path,
             glmm_name=glmm_name
+        )
+        condition = {'theta': 'theta_idx', 'R': 'R_worse'}.get(strategic_kind, welfare_predictor)
+        grouped_predictive_checks(
+            result, model_data, condition=condition,
+            save_path=save_path, glmm_name=glmm_name,
         )
         plot_residuals(
             result.glmm, result.idata, model_data,
@@ -399,7 +405,7 @@ def analyse_csv(csv_path, save_path, *, raw_plots=False, fit_models=True,
             summarise_glmm(result, glmm_name, model_data, strategic_kind)
             if strategic_kind is None:
                 plot_glmm_predictions(result, glmm_name, model_data)
-            plot_glmm_diagnostics(result, glmm_name, model_data)
+            plot_glmm_diagnostics(result, glmm_name, model_data, strategic_kind)
         # Theta/R fits have different outcomes or different subsets. They are
         # complementary research questions, not competing predictive models.
         if strategic_kind is None:

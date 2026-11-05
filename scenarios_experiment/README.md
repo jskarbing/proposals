@@ -259,6 +259,8 @@ To generate descriptive plots without fitting models, call
 Every analysis invocation writes prepared CSVs, response coverage reports and kappa plots beneath
 `save_path`. With `fit_models=True`, model outputs are also written to `glms/`.
 Strategic fits include fitted probabilities and matched percentage-point contrasts.
+Grouped predictive checks compare observed and replicated rates by LLM, condition
+and phrasing, and by scenario and condition.
 Legacy welfare tables and prediction plots require reference-coded coefficients;
 the selected LLM-specific recipient fits currently produce coefficient summaries
 and diagnostic plots. The forest and probability-of-direction helpers warn and
