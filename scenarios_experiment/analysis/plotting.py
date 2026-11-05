@@ -1,5 +1,6 @@
 import os
 import re
+import warnings
 from itertools import product
 
 import pandas as pd
@@ -1056,6 +1057,19 @@ def plot_forest(idata, var_names=None, rope=None, save_path=None, glmm_name=None
     if missing:
         raise ValueError(f"Variables not found in posterior: {missing}. Available: {posterior_vars}")
 
+    multi_level = [
+        var for var in var_names
+        if any(size > 1 for dim, size in idata.posterior[var].sizes.items()
+               if dim not in ("chain", "draw"))
+    ]
+    if multi_level:
+        warnings.warn(
+            "Skipping out-of-date plot: plot_forest would pool separate coefficient "
+            f"levels for {', '.join(multi_level)}. Use the individual coefficient-table "
+            "rows until this plot reports each level separately.",
+            RuntimeWarning, stacklevel=2,
+        )
+        return
     n_vars = len(var_names)
     fig, ax = plt.subplots(figsize=(8, max(4, n_vars * 0.5)))
 
@@ -1290,6 +1304,19 @@ def plot_probability_of_direction(idata, var_names=None, save_path=None, glmm_na
     if missing:
         raise ValueError(f"Variables not found in posterior: {missing}. Available: {posterior_vars}")
 
+    multi_level = [
+        var for var in var_names
+        if any(size > 1 for dim, size in idata.posterior[var].sizes.items()
+               if dim not in ("chain", "draw"))
+    ]
+    if multi_level:
+        warnings.warn(
+            "Skipping out-of-date plot: plot_probability_of_direction would pool "
+            f"separate coefficient levels for {', '.join(multi_level)}. Use the "
+            "individual coefficient-table rows until this plot reports each level separately.",
+            RuntimeWarning, stacklevel=2,
+        )
+        return
     n_vars = len(var_names)
     if n_vars == 0:
         print("No variables to plot for probability of direction.")

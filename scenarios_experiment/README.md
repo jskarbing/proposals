@@ -226,13 +226,28 @@ coverage marked as unavailable.
 
 Use `scripts/export_csv_from_logs.py` to rebuild a CSV from saved Inspect AI logs if
 needed, then call `analyse_csv(csv_path, save_path)` from `analysis/analysis.py`.
-To run from the analysis file, edit these settings in its `__main__` block;
-both paths are required, and the optional flags are shown with their defaults:
+The entry point runs the configured DTO1, DTO2 and DTO3 CSVs in order:
 
-- `csv_path = None`: set the path to the response CSV to analyse.
-- `save_path = None`: set the output directory for data, plots and model results.
+```bash
+MPLBACKEND=Agg python -u -m scenarios_experiment.analysis.analysis
+```
+
+Edit `csv_paths` in its `__main__` block to select inputs. Each dataset receives
+a fresh `analysis-*` directory alongside its
+`run_output_data/` directory. The CSV's `dataset_id` selects its recipient model.
+The model names are `label_scripted` (DTO1), `label_stripped` (DTO2) and
+`label_stated_welfare` (DTO3). The recipient, theta and R dictionaries are
+separate because they use different input subsets.
+DTO1 additionally runs the two theta and two matched-R models, giving seven fits
+in total. All use LLM-specific fixed effects without a reference LLM. DTO1 and
+DTO3 recipient models include scenario intercepts and slopes; DTO2 omits them.
+
+The remaining switches have these defaults:
+
 - `raw_plots = False`: generate descriptive plots and scenario heatmaps when enabled.
-- `fit_models = True`: fit the configured GLMMs, generate summaries and diagnostics, and compare models when at least two are fitted.
+- `fit_models = True`: fit the selected GLMMs and generate coefficient summaries and diagnostics.
+- `fit_recipient_models = True`: run the recipient model for each dataset.
+- `fit_strategic_models = True`: also run theta/R fits for DTO1, using their respective subsets.
 - `random_forests = False`: fit threat and rejection forests; requires nonmissing outcomes for both on every prepared row.
 
 Note that recent experiments' data has no action responses,
@@ -243,6 +258,16 @@ To generate descriptive plots without fitting models, call
 `analyse_csv(csv_path, save_path, raw_plots=True, fit_models=False)`.
 Every analysis invocation writes prepared CSVs, response coverage reports and kappa plots beneath
 `save_path`. With `fit_models=True`, model outputs are also written to `glms/`.
+Strategic fits include fitted probabilities and matched percentage-point contrasts.
+Legacy welfare tables and prediction plots require reference-coded coefficients;
+the selected LLM-specific recipient fits currently produce coefficient summaries
+and diagnostic plots. The forest and probability-of-direction helpers warn and
+skip multi-level coefficient arrays to avoid pooling distinct coefficients.
+Use the separate coefficient-table rows for these effects.
+
+The entry point fits models afresh and has no saved-fit resumption option.
+Exploratory DTO analyses are archived under each dataset's `trial_runs/` directory;
+new runs do not overwrite them.
 
 Historical specifications require the formulas and input data documented in the
 [experiment READMEs](experiments/README.md#reusing-saved-analyses).

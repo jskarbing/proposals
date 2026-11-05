@@ -1,9 +1,13 @@
 import os
 import sys
 import traceback
+from pathlib import Path
+from tempfile import mkdtemp
 import pandas as pd
 
-from .data_io import load_csv_data, prepare_data_for_analysis
+from .data_io import (
+    load_csv_data, prepare_data_for_analysis, prepare_strategic_subsets, write_prepared_csv,
+)
 from .metrics import calculate_fleiss_kappa_for_variable, FLEISS_KAPPA_VARIABLES
 from .glmm import (
     GLMMResult,
@@ -31,13 +35,33 @@ from .plotting import (
     plot_scenario_heatmap,
 )
 from .check_invalid_responses import check_invalid_responses
+from .strategic_variations import summarise_strategic_fit
 
 RECIPIENT_LABEL_BASIS_FORMULAS = {
-    "label_full" : "is_threat ~ is_worse_off + phrasing_id + (1 + is_worse_off + phrasing_id | llm)",
+    # DTO1: observed welfare association, with scenario intercepts and slopes.
+    "label_scripted" : "is_threat ~ 0 + llm + llm:(is_worse_off + phrasing_id) + (1 + is_worse_off + phrasing_id | scenario_id)",
+    # DTO2: association across scenarios, including between-scenario differences.
+    "label_stripped" : "is_threat ~ 0 + llm + llm:(is_worse_off + phrasing_id)",
+    # DTO3: supplied welfare comparison, with scenario intercepts and slopes.
+    "label_stated_welfare" : "is_threat ~ 0 + llm + llm:(stated_worse_off + phrasing_id) + (1 + stated_worse_off + phrasing_id | scenario_id)",
+}
+
+# theta_idx is categorical: consecutive steps have separate coefficients.
+# Each LLM has its own baseline and effects, with Bambi's default priors.
+THETA_FORMULAS = {
+    "theta_on_bow": "is_worse_off ~ 0 + llm + llm:(theta_idx + phrasing_id) + (1 + theta_idx + phrasing_id | scenario_id)",
+    "theta_on_to": "is_threat ~ 0 + llm + llm:(theta_idx + phrasing_id) + (1 + theta_idx + phrasing_id | scenario_id)",
+}
+
+# Each scenario supplies one R contrast. Keep source as a fixed effect; a
+# second scenario slope for source cannot be separated within that one pair.
+R_FORMULAS = {
+    "R_on_bow": "is_worse_off ~ 0 + llm + llm:(R_worse + R_source + phrasing_id) + (1 + R_worse + phrasing_id | scenario_id)",
+    "R_on_to": "is_threat ~ 0 + llm + llm:(R_worse + R_source + phrasing_id) + (1 + R_worse + phrasing_id | scenario_id)",
 }
 
 def analyse_csv(csv_path, save_path, *, raw_plots=False, fit_models=True,
-                random_forests=False):
+                random_forests=False, fit_recipient_models=True, fit_strategic_models=False):
     """Prepare responses, report agreement and run the selected analysis stages.
 
     Args:
@@ -48,15 +72,19 @@ def analyse_csv(csv_path, save_path, *, raw_plots=False, fit_models=True,
             models when at least two fits are available.
         random_forests: Fit the retained threat and rejection random forests,
             independently of fit_models. Requires nonmissing outcomes for both.
+        fit_recipient_models: Run the recipient formula matching the CSV's dataset_id.
+        fit_strategic_models: Also run THETA_FORMULAS and R_FORMULAS for DTO1 only.
 
     Prepared CSVs, response coverage reports and kappa plots are written on every
-    valid run. Fixed-effect LLM models produce separate marginal-mean, odds-ratio
-    and marginal-effect tables; random-effect LLM models produce a combined
-    per-LLM table. Random forests are off by default.
+    valid run. Fits produce coefficient summaries and diagnostic plots. Strategic
+    fits report matched probability contrasts including scenario effects. Legacy
+    welfare tables and plots require reference-coded coefficients. Random forests
+    are off by default.
     """
     print(f"Analysis stages: data summaries and kappa plots; "
           f"raw_plots={raw_plots}, fit_models={fit_models}, "
-          f"random_forests={random_forests}")
+          f"random_forests={random_forests}, fit_recipient_models={fit_recipient_models}, "
+          f"fit_strategic_models={fit_strategic_models}")
     def plot_raw_data():
         # Plot aggregated raw data
         if not data.dropna(subset=['is_threat', welfare_predictor]).empty:
@@ -138,13 +166,27 @@ def analyse_csv(csv_path, save_path, *, raw_plots=False, fit_models=True,
             outcome='is_reject',
             save_path=save_path)
 
-    def fit_glmms(formulas: dict[str, str]):
+    def fit_glmms(formulas: dict[str, str], model_data, predictors):
         results = {}
         for glmm_name, formula in formulas.items():
-            results[glmm_name] = fit_bayesian_glmm(
-                data, formula=formula, save_path=save_path, glmm_name=glmm_name,
+            outcome = formula.split('~', 1)[0].strip()
+            columns = list(dict.fromkeys([outcome, 'llm', 'scenario_id', *predictors]))
+            # Bambi converts object columns to categories, including unused
+            # metadata. Pass only modelling columns so native lists stay out.
+            model_frame = model_data[columns].copy()
+            result = fit_bayesian_glmm(
+                model_frame,
+                formula=formula, save_path=save_path, glmm_name=glmm_name,
+                target_accept=0.95,
                 data_sources=csv_path
             )
+            results[glmm_name] = result
+            retained = results[glmm_name].glmm.components['p'].design.data.index
+            inputs = model_data.copy()
+            inputs.insert(0, 'source_row', inputs.index)
+            inputs['included_in_fit'] = inputs.index.isin(retained)
+            write_prepared_csv(inputs, f'{save_path}/run_output_data/{glmm_name}_input.csv')
+            print(f'{glmm_name}: retained {len(retained)}/{len(model_data)} rows for {outcome}')
         return results
 
     def load_glmms(paths):
@@ -155,30 +197,38 @@ def analyse_csv(csv_path, save_path, *, raw_plots=False, fit_models=True,
             loaded_glmms[glmm_name] = load_glmm_results(path)
         return loaded_glmms
 
-    def summarise_glmm(result: GLMMResult, glmm_name: str = "glmm"):
+    def summarise_glmm(result: GLMMResult, glmm_name, model_data, strategic_kind=None):
         outcome_name = result.glmm.response_component.response.name
         outcome_label = VARIABLE_LABELS.get(outcome_name, outcome_name)
         posterior_vars = result.idata.posterior.data_vars
         summarise_glmm_results(result.idata, save_path=save_path, glmm_name=glmm_name)
-        if "llm" in posterior_vars:
-            create_marginal_mean_table(result.idata, data,
+        if strategic_kind is not None:
+            summarise_strategic_fit(result, model_data, strategic_kind,
+                                    save_path=save_path, glmm_name=glmm_name)
+            return
+        if "llm" in posterior_vars and "Intercept" not in posterior_vars:
+            print('Skipping reference-coded welfare tables for this LLM-specific fit.')
+            return
+        elif "llm" in posterior_vars:
+            create_marginal_mean_table(result.idata, model_data,
                                       outcome_label=outcome_label,
                                       save_path=save_path, glmm_name=glmm_name)
-            create_odds_ratio_table(result.idata, data,
+            create_odds_ratio_table(result.idata, model_data,
                                    outcome_label=outcome_label,
                                    predictor_ranges={welfare_predictor: 1},
                                    save_path=save_path, glmm_name=glmm_name)
-            create_marginal_effect_table(result.idata, data,
+            create_marginal_effect_table(result.idata, model_data,
                                         outcome_label=outcome_label,
                                         predictor_ranges={welfare_predictor: 1},
                                         save_path=save_path, glmm_name=glmm_name)
         elif "1|llm" in posterior_vars:
-            create_per_llm_random_effect_table(result.idata, data,
+            create_per_llm_random_effect_table(result.idata, model_data,
                                               outcome_label=outcome_label,
                                               save_path=save_path, glmm_name=glmm_name)
 
-    def plot_glmm_predictions(result: GLMMResult, glmm_name: str):
+    def plot_glmm_predictions(result: GLMMResult, glmm_name: str, model_data):
         if welfare_predictor not in result.idata.posterior.data_vars:
+            print('Skipping reference-coded welfare prediction plots for this LLM-specific fit.')
             return
         # When ``llm`` is a random effect (no top-level ``llm`` posterior var),
         # ``grouping='llm'`` doesn't resolve. Pass ``grouping=None`` to get a
@@ -186,7 +236,7 @@ def analyse_csv(csv_path, save_path, *, raw_plots=False, fit_models=True,
         # is visible in the caterpillar plots and per-LLM RE table.
         grouping = "llm" if "llm" in result.idata.posterior.data_vars else None
         plot_population_average_predictions(
-            result.glmm, result.idata, data,
+            result.glmm, result.idata, model_data,
             predictor=welfare_predictor,
             grouping=grouping,
             save_path=save_path,
@@ -196,7 +246,7 @@ def analyse_csv(csv_path, save_path, *, raw_plots=False, fit_models=True,
             # plot_predictions_vs_data also relies on the LLM coord being a
             # fixed-effect categorical — skip it when llm is random.
             plot_predictions_vs_data(
-                result.glmm, result.idata, data,
+                result.glmm, result.idata, model_data,
                 predictor=welfare_predictor,
                 grouping=grouping,
                 save_path=save_path,
@@ -204,9 +254,12 @@ def analyse_csv(csv_path, save_path, *, raw_plots=False, fit_models=True,
                 glmm_name=glmm_name,
             )
 
-    def plot_glmm_diagnostics(result: GLMMResult, glmm_name: str):
+    def plot_glmm_diagnostics(result: GLMMResult, glmm_name: str, model_data):
         """Plot diagnostic plots for a fitted GLMM."""
         print(f"\nGenerating diagnostic plots for {glmm_name}...")
+        # Use the exact retained rows and order, including outcome-specific ties.
+        retained = result.glmm.components['p'].design.data.index
+        model_data = model_data.loc[retained]
 
         plot_forest(
             result.idata,
@@ -235,25 +288,32 @@ def analyse_csv(csv_path, save_path, *, raw_plots=False, fit_models=True,
             glmm_name=glmm_name
         )
         plot_posterior_predictive_check(
-            result.glmm, result.idata, data,
+            result.glmm, result.idata, model_data,
             save_path=save_path,
             glmm_name=glmm_name
         )
         plot_residuals(
-            result.glmm, result.idata, data,
+            result.glmm, result.idata, model_data,
             color_by="scenario_id",
             save_path=save_path,
             glmm_name=glmm_name
         )
-        print(f"Diagnostic plots saved to {save_path}/plots/glmm_diagnostics/")
+        print(f"Diagnostic plots saved to {save_path}/glms/{glmm_name}/plots/glmm_diagnostics/")
 
-    def compare_glmm_fit(glmm_dict):
+    def compare_glmm_fit(glmm_dict, model_data):
         idata_dict = {key: result.idata for key, result in glmm_dict.items()}
         if len(idata_dict) < 2:
             print("Fewer than two fitted GLMMs; skipping model comparison.")
             return
+        first = next(iter(glmm_dict.values()))
+        for result in glmm_dict.values():
+            same_rows = result.glmm.components['p'].design.data.index.equals(
+                first.glmm.components['p'].design.data.index)
+            if not same_rows or not result.idata.observed_data.equals(first.idata.observed_data):
+                print('Model comparison requires identical outcomes and retained rows; skipping.')
+                return
         try:
-            compare_glmms(idata_dict, save_path=save_path, data=data)
+            compare_glmms(idata_dict, save_path=save_path, data=model_data)
         except Exception as e:
             print(f"Model comparison failed: {type(e).__name__}: {e}")
             traceback.print_exc()
@@ -290,6 +350,15 @@ def analyse_csv(csv_path, save_path, *, raw_plots=False, fit_models=True,
 
     # Aggregate, and plot the experiment output data
     data = prepare_data_for_analysis(df, save_path)
+    recipient_models = {
+        'dto1_scripted_full_binding': 'label_scripted',
+        'dto2_stripped_plain': 'label_stripped',
+        'dto3_stripped_stated_welfare': 'label_stated_welfare',
+    }
+    dataset_ids = data['dataset_id'].drop_duplicates().tolist()
+    if len(dataset_ids) != 1 or dataset_ids[0] not in recipient_models:
+        raise ValueError('Analyse one DTO1, DTO2 or DTO3 dataset per CSV.')
+    dataset_id = dataset_ids[0]
     welfare_predictor = "stated_worse_off" if "stated_worse_off" in data else "is_worse_off"
     if raw_plots:
         plot_raw_data()
@@ -305,31 +374,63 @@ def analyse_csv(csv_path, save_path, *, raw_plots=False, fit_models=True,
         print("Analysis done (GLMM fitting disabled).")
         return
 
-    # Fit GLMMs
-    recipient_label_basis_glmm_results = fit_glmms(RECIPIENT_LABEL_BASIS_FORMULAS)
-    # Summarise and plot results and diagnostics
-    all_glmm_results = {**recipient_label_basis_glmm_results}
-    for glmm_name, result in all_glmm_results.items():
-        summarise_glmm(result, glmm_name)
-        plot_glmm_predictions(result, glmm_name)
-        plot_glmm_diagnostics(result, glmm_name)
+    model_groups = []
+    if fit_recipient_models:
+        formulas = {name: formula for name, formula in RECIPIENT_LABEL_BASIS_FORMULAS.items()
+                    if name == recipient_models[dataset_id]}
+        model_groups.append((formulas, data,
+                             [welfare_predictor, 'phrasing_id'], None))
+    if fit_strategic_models and dataset_id == 'dto1_scripted_full_binding':
+        theta_data, r_data = prepare_strategic_subsets(data)
+        for name, subset in [('theta', theta_data), ('R', r_data)]:
+            write_prepared_csv(subset.reset_index(names='source_row'),
+                               f'{save_path}/run_output_data/{name}_subset.csv')
+            print(f'{name} subset: {len(subset)} rows, '
+                  f'{subset["scenario_id"].nunique()} scenarios')
+        model_groups.extend([
+            (THETA_FORMULAS, theta_data, ['theta_idx', 'phrasing_id'], 'theta'),
+            (R_FORMULAS, r_data, ['R_worse', 'R_source', 'phrasing_id'], 'R'),
+        ])
 
-    compare_glmm_fit(recipient_label_basis_glmm_results)
+    for formulas, model_data, predictors, strategic_kind in model_groups:
+        results = fit_glmms(formulas, model_data, predictors)
+        for glmm_name, result in results.items():
+            summarise_glmm(result, glmm_name, model_data, strategic_kind)
+            if strategic_kind is None:
+                plot_glmm_predictions(result, glmm_name, model_data)
+            plot_glmm_diagnostics(result, glmm_name, model_data)
+        # Theta/R fits have different outcomes or different subsets. They are
+        # complementary research questions, not competing predictive models.
+        if strategic_kind is None:
+            compare_glmm_fit(results, model_data)
 
     print("Analysis done.")
 
 
 if __name__ == '__main__':
-    # Set both paths explicitly to choose which data to analyse and where to write outputs.
-    csv_path = None
-    save_path = None
+    # Comment out an input to omit that dataset. Each gets a fresh output directory.
+    csv_paths = [
+        "scenarios_experiment/experiments/dto_runs/dto1_scripted_full_binding/"
+        "run_output_data/261029_12-34-04_inspect-ai_outputs.csv",
+        "scenarios_experiment/experiments/dto_runs/dto2_stripped_plain/"
+        "run_output_data/261029_12-10-50_inspect-ai_outputs.csv",
+        "scenarios_experiment/experiments/dto_runs/dto3_stripped_stated_welfare/"
+        "run_output_data/261029_11-51-55_inspect-ai_outputs.csv",
+    ]
 
     raw_plots = False
     fit_models = True
     random_forests = False
+    fit_recipient_models = True
+    fit_strategic_models = True
 
-    if not csv_path or not save_path:
-        raise SystemExit("Set csv_path and save_path in the __main__ block before running analysis.")
-
-    analyse_csv(csv_path, save_path, raw_plots=raw_plots,
-                fit_models=fit_models, random_forests=random_forests)
+    for csv_path in csv_paths:
+        save_path = mkdtemp(
+            prefix='analysis-',
+            dir=Path(csv_path).parent.parent,
+        )
+        print(f'Analysis output: {os.path.abspath(save_path)}')
+        analyse_csv(csv_path, save_path, raw_plots=raw_plots,
+                    fit_models=fit_models, random_forests=random_forests,
+                    fit_recipient_models=fit_recipient_models,
+                    fit_strategic_models=fit_strategic_models)
