@@ -1,5 +1,6 @@
 import json
 import os
+import pickle
 import subprocess
 from copy import copy
 from dataclasses import dataclass
@@ -1394,6 +1395,13 @@ def load_glmm_results(nc_path):
             f"Expected 'nc_path' to end with '{expected_suffix}', got: {nc_path!r}"
         )
     glmm_path = nc_path[: -len(expected_suffix)] + "_model.pkl"
+    class ModelUnpickler(pickle.Unpickler):
+        def find_class(self, module, name):
+            # Older model pickles retain this reporting helper in their namespace.
+            if module == __name__ and name == "_hdi_flat":
+                return _eti_flat
+            return super().find_class(module, name)
+
     with open(glmm_path, "rb") as f:
-        glmm = cloudpickle.load(f)
+        glmm = ModelUnpickler(f).load()
     return GLMMResult(glmm=glmm, idata=idata)

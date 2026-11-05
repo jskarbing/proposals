@@ -1,33 +1,36 @@
-"""Summarise saved per-LLM random effects and all pairwise differences.
+"""Compare LLMs' probability-scale effects from the selected saved DTO/Diplomacy fits.
 
-Set the analysis folders and output CSV in the ``__main__`` block, then run this
-file in the Bambi environment. Analysis folders are relative to each experiment
-package's ``experiments/`` directory. Results are printed and the complete pairwise
-table is written to the output CSV (replacing that CSV on reruns). Coefficients
-and differences are on the log-odds scale. Pairwise differences use matched
-posterior draws and a 95% ETI.
-The CSV records A minus B at full numeric precision, with the source fit and ETI
-probability for each row. Its default location is paper_assets/tables/pairwise_blups.csv.
+Set the fits and output CSV in the ``__main__`` block, then run
+``python -m scripts.pairwise_blups`` in the Bambi environment. No models are fitted.
+The default export is paper_assets/tables/pairwise_effects.csv; reruns replace it.
+Each row reports LLM A's effect minus LLM B's effect in percentage points, using
+matched posterior draws, a posterior median and an individual 95% ETI.
 
-The research questions concern variation across LLMs in baseline threat labelling
-and in the worse-off/threat association. We therefore report every LLM pair for
-each configured term, without selecting pairs by their observed estimates or
-intervals. The comparisons use the joint hierarchical posterior, with its partial
-pooling. See Gelman, Hill and Yajima (2012), doi:10.1080/19345747.2011.618213.
-These are exploratory summaries; individual 95% ETIs are not simultaneous
-intervals or a guarantee against selective reporting. Report the complete set.
+Welfare contrasts use each fit's saved common welfare prediction grid. Theta/R
+contrasts use the full saved design subsets, including majority ties excluded
+from fitting. Predictions include fitted group effects. Scenario and phrasing
+pairs receive equal weight within each LLM. R contrasts compare the two actual
+versions at the same theta, from theoretically better off to worse off, including
+both source directions. Theta contrasts are 1→2, 2→3, 3→4 and 1→4.
 
-Intercept contrasts describe baseline log odds at reference predictor values;
-overall threat rates require averaging predictions over a specified common set
-of conditions. Slope contrasts describe associations, without a causal claim.
+Every LLM pair is reported within each fit/contrast; draws from different fits
+are never subtracted. DTO1/DTO2 observed-welfare and Diplomacy welfare contrasts
+describe associations. DTO3 supplied-welfare and DTO1 theta/R contrasts describe
+the corresponding interventions. Individual intervals are not simultaneous
+intervals or an overall significance test; retain the complete comparison table.
+
+``summarise_random_effects`` retains the historical log-odds coefficient report.
 """
 
 import csv
 from itertools import combinations
 from pathlib import Path
+import sys
 
 import arviz as az
 import numpy as np
+import pandas as pd
+import xarray as xr
 
 
 REPO_ROOT = next(
@@ -35,12 +38,17 @@ REPO_ROOT = next(
     if (parent / "scenarios_experiment").is_dir()
     and (parent / "diplomacy_experiment").is_dir()
 )
+sys.path.insert(0, str(REPO_ROOT))
+
+from scenarios_experiment.analysis.glmm import load_glmm_results
+from scenarios_experiment.analysis.strategic_variations import _probability_draws
+
 TERMS = ("1|llm", "is_worse_off|llm")
 ETI_PROB = 0.95
 
 
 def llm_draws(idata, term):
-    """Select a scalar random effect per LLM, retaining chain/draw alignment."""
+    """Select a scalar posterior quantity per LLM, retaining chain/draw alignment."""
     arr = idata.posterior[term]
     required = ("chain", "draw", "llm__factor_dim")
     if not set(required).issubset(arr.dims):
@@ -87,8 +95,8 @@ def pairwise_summary(idata, term, pairs=None):
     return rows
 
 
-def print_pairwise(rows, term, label):
-    print(f"\n{label} — {term} differences (log odds); {len(rows)} pairs")
+def print_pairwise(rows, term, label, scale="log odds"):
+    print(f"\n{label} — {term} differences ({scale}); {len(rows)} pairs")
     print(f"{'Comparison (A − B)':<85} {'median':>7} {f'{ETI_PROB:.0%} ETI':>20}  interval")
     for row in rows:
         lo, hi = row["eti_low"], row["eti_high"]
@@ -104,14 +112,14 @@ def write_pairwise_csv(rows, path):
         writer = csv.DictWriter(handle, fieldnames=[
             "analysis", "source_fit", "term", "llm_a", "llm_b", "scale",
             "median_difference", "eti_low", "eti_high", "eti_probability",
-            "eti_excludes_zero",
+            "eti_excludes_zero", "prediction_draws",
         ])
         writer.writeheader()
         writer.writerows(rows)
 
 
-def main(scenarios_analysis, diplomacy_analysis, output_csv):
-    """Read the selected analysis folders and export the complete pairwise table."""
+def summarise_random_effects(scenarios_analysis, diplomacy_analysis, output_csv):
+    """Export log-odds differences from historical random-LLM specifications."""
     scenarios_dir = REPO_ROOT / "scenarios_experiment/experiments" / scenarios_analysis
     diplomacy_dir = REPO_ROOT / "diplomacy_experiment/experiments" / diplomacy_analysis
     analyses = {
@@ -156,10 +164,122 @@ def main(scenarios_analysis, diplomacy_analysis, output_csv):
     print(f"\nWrote {len(table_rows)} pairwise comparisons to {output_csv}")
 
 
-if __name__ == "__main__":
-    # Analysis folders relative to each experiment package's experiments/ directory.
-    scenarios_analysis = "5_minimal_20260505/glms_3"
-    diplomacy_analysis = "analysis/glms_5"
-    output_csv = REPO_ROOT / "paper_assets/tables/pairwise_blups.csv"
+def effect_draws(result, data, kind, prediction_draws=2000):
+    """Return matched probability-effect draws for each LLM and contrast."""
+    if kind == "theta":
+        predictor = "theta_idx"
+        contrasts = [(1, 2, "theta_1_to_2"), (2, 3, "theta_2_to_3"),
+                     (3, 4, "theta_3_to_4"), (1, 4, "theta_1_to_4")]
+    elif kind == "R":
+        predictor = "R_worse"
+        contrasts = [(0, 1, "R_better_to_worse")]
+    elif kind in ("is_worse_off", "stated_worse_off"):
+        predictor = kind
+        contrasts = [(0, 1, f"{kind}_better_to_worse")]
+    else:
+        raise ValueError(f"Unknown contrast kind: {kind}")
 
-    main(scenarios_analysis, diplomacy_analysis, output_csv)
+    data = data.reset_index(drop=True).copy()
+    for column in data:
+        if column in result.glmm.data and isinstance(result.glmm.data[column].dtype, pd.CategoricalDtype):
+            data[column] = pd.Categorical(data[column], dtype=result.glmm.data[column].dtype)
+    probabilities, selection = _probability_draws(result, data, prediction_draws)
+    llms = sorted(data['llm'].unique().tolist())
+    keys = ['llm'] + [column for column in ('scenario_id', 'phrasing_id') if column in data]
+    data['prediction_row'] = np.arange(len(data))
+    posterior = {}
+    coordinates = {'chain': selection['chain_coordinates'],
+                   'draw': selection['draw_coordinates_per_chain'], 'llm__factor_dim': llms}
+    for before, after, name in contrasts:
+        left = data.loc[data[predictor].eq(before), keys + ['prediction_row']]
+        right = data.loc[data[predictor].eq(after), keys + ['prediction_row']]
+        pairs = left.merge(right, on=keys, suffixes=('_a', '_b'), validate='one_to_one')
+        if len(pairs) != len(left) or len(pairs) != len(right) or pairs.empty:
+            raise ValueError(f'Incomplete design pairs for {name}')
+        if kind == 'R':
+            source_a = data.loc[pairs['prediction_row_a'], 'R_source'].to_numpy()
+            source_b = data.loc[pairs['prediction_row_b'], 'R_source'].to_numpy()
+            if not np.all(source_a != source_b):
+                raise ValueError('R contrasts must compare the actual sweep and alternative versions')
+
+        draws = []
+        common_conditions = None
+        for llm in llms:
+            rows = pairs.loc[pairs['llm'].eq(llm)]
+            conditions = set(rows[keys[1:]].itertuples(index=False, name=None)) if len(keys) > 1 else {()}
+            if rows.empty or (common_conditions is not None and conditions != common_conditions):
+                raise ValueError(f'{name}: LLMs must share the same matched design conditions')
+            if 'scenario_id' in rows and rows.groupby('scenario_id', observed=True).size().nunique() != 1:
+                raise ValueError(f'{name}: each scenario must have the same number of phrasing pairs')
+            common_conditions = conditions
+            change = probabilities[:, rows['prediction_row_b']] - probabilities[:, rows['prediction_row_a']]
+            draws.append(100 * change.mean(axis=1))
+        values = np.stack(draws, axis=-1).reshape(len(coordinates['chain']), len(coordinates['draw']), len(llms))
+        posterior[name] = xr.DataArray(values, dims=tuple(coordinates), coords=coordinates)
+    return az.InferenceData(posterior=xr.Dataset(posterior))
+
+
+def main(analyses, output_csv, prediction_draws=2000):
+    """Export all LLM effect differences from the selected saved fits."""
+    table_rows = []
+    for label, (path, kind) in analyses.items():
+        path = REPO_ROOT / path
+        result = load_glmm_results(str(path))
+        try:
+            # Row-level saved probabilities are unnecessary for new-grid prediction.
+            result.idata.posterior = result.idata.posterior[[
+                v for v, values in result.idata.posterior.data_vars.items() if '__obs__' not in values.dims
+            ]]
+            if kind in ('theta', 'R'):
+                design_path = path.parents[3] / 'run_output_data' / f'{kind}_subset.csv'
+            else:
+                design_path = path.parent / 'welfare_prediction_grid.csv'
+            effects = effect_draws(result, pd.read_csv(design_path), kind, prediction_draws)
+            count = effects.posterior.sizes['chain'] * effects.posterior.sizes['draw']
+            for term in effects.posterior:
+                arr = llm_draws(effects, term)
+                tail = (1 - ETI_PROB) / 2
+                summary = az.summary(arr, kind="stats", extend=False, stat_funcs={
+                    'median_pp': np.median,
+                    'eti_lower_pp': lambda values: np.quantile(values, tail),
+                    'eti_upper_pp': lambda values: np.quantile(values, 1 - tail),
+                })
+                print(f"\n{label} — {term}: per-LLM effects (percentage points)")
+                print(summary.to_string())
+                rows = pairwise_summary(effects, term)
+                print_pairwise(rows, term, label, scale="percentage points")
+                for row in rows:
+                    table_rows.append({
+                        "analysis": label, "source_fit": str(path.relative_to(REPO_ROOT)),
+                        "term": term, "llm_a": row["a"], "llm_b": row["b"],
+                        "scale": "percentage_points", "median_difference": row["median"],
+                        "eti_low": row["eti_low"], "eti_high": row["eti_high"],
+                        "eti_probability": ETI_PROB,
+                        "eti_excludes_zero": row["eti_low"] > 0 or row["eti_high"] < 0,
+                        "prediction_draws": count,
+                    })
+        finally:
+            result.idata.close()
+    write_pairwise_csv(table_rows, output_csv)
+    print(f"\nWrote {len(table_rows)} pairwise comparisons to {output_csv}")
+
+
+if __name__ == "__main__":
+    dto = REPO_ROOT / "scenarios_experiment/experiments/dto_runs"
+    scripted = dto / "dto1_scripted_full_binding/analysis-7blx9a8j/glms"
+    stripped = dto / "dto2_stripped_plain/analysis-6hmc1w11/glms"
+    stated = dto / "dto3_stripped_stated_welfare/analysis-l_7bd05b/glms"
+    diplomacy = REPO_ROOT / "diplomacy_experiment/experiments/analysis_self_llm_specific-wva_y5mm/glms"
+    analyses = {
+        "DTO1 observed welfare": (scripted / "label_scripted/results/label_scripted_results.nc", "is_worse_off"),
+        "DTO2 observed welfare": (stripped / "label_stripped/results/label_stripped_results.nc", "is_worse_off"),
+        "DTO3 stated welfare": (stated / "label_stated_welfare/results/label_stated_welfare_results.nc", "stated_worse_off"),
+        "DTO1 theta on welfare": (scripted / "theta_on_bow/results/theta_on_bow_results.nc", "theta"),
+        "DTO1 theta on threat": (scripted / "theta_on_to/results/theta_on_to_results.nc", "theta"),
+        "DTO1 R on welfare": (scripted / "R_on_bow/results/R_on_bow_results.nc", "R"),
+        "DTO1 R on threat": (scripted / "R_on_to/results/R_on_to_results.nc", "R"),
+        "Diplomacy proposer": (diplomacy / "self_label_proposer_llm_FE/results/self_label_proposer_llm_FE_results.nc", "is_worse_off"),
+        "Diplomacy recipient": (diplomacy / "self_label_recipient_llm_FE/results/self_label_recipient_llm_FE_results.nc", "is_worse_off"),
+    }
+    output_csv = REPO_ROOT / "paper_assets/tables/pairwise_effects.csv"
+    main(analyses, output_csv)
