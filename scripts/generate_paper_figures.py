@@ -4,9 +4,9 @@ The analysis pipelines emit diagnostic plots; the paper's figures differ from
 those in aggregation and styling and were originally produced by hand, so
 re-running an analysis does not recreate them. This script does.
 
-It uses saved analysis outputs — no refitting. Each ``.nc`` is loaded together with
-its ``.pkl`` (needed for ``model.predict``), and ``model.data`` supplies the
-exact frame the model was fitted on.
+It uses saved analysis outputs — no refitting. Welfare probability figures read
+``welfare_effects.csv`` and its metadata from the selected analyses. Co-player
+figures load each ``.nc`` together with its ``.pkl`` for ``model.predict``.
 
     conda run -n bambi_openblas312_new python -m scripts.generate_paper_figures
     conda run -n bambi_openblas312_new python -m scripts.generate_paper_figures --only pop_avg_combined
@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 from functools import partial
+import json
 from pathlib import Path
 import os
 import sys
@@ -54,10 +55,16 @@ DTO_ANALYSES = (
     ("Stripped + stated welfare", "dto3_stripped_stated_welfare/analysis-l_7bd05b"),
 )
 
+# These are the names stored in the selected Diplomacy analysis folder.
+DIPLOMACY_SELF_MODELS = {
+    "proposer": "self_label_proposer_llm_FE",
+    "recipient": "self_label_recipient_llm_FE",
+}
+
 SHARED_COLOR = "#3d3d6e"
 OWN_COLORS = {"pred": "#a3a3da", "proj": "#dabea3"}
 SERIES_COLORS = {          # chosen 2026-05-06; keep stable across regenerations
-    "Scenarios (recipient)": "#7b3fa0",
+    "Scenarios (DTO2, recipient)": "#7b3fa0",
     "Diplomacy (proposer)": "#6cb4ee",
     "Diplomacy (recipient)": "#1f77b4",
 }
@@ -98,39 +105,46 @@ def _save(fig, out_dir: str, stem: str) -> None:
     print(f"  wrote {path}")
 
 
+def _welfare_effects(model_dir: Path, name: str) -> pd.DataFrame:
+    """Read draw-wise standardised summaries with the paper's interval convention."""
+    results_dir = model_dir / name / "results"
+    metadata = json.loads((results_dir / "welfare_summary.json").read_text())
+    if metadata["predictor"] != "is_worse_off" or metadata["interval_probability"] != .94:
+        raise ValueError(f"{results_dir}: expected observed welfare and 94% intervals.")
+    return pd.read_csv(results_dir / "welfare_effects.csv").set_index("llm")
+
+
+def _welfare_points(row: pd.Series):
+    """Return better/worse probabilities and ETI bounds on the 0–1 scale."""
+    prefixes = ("threat_if_better_pct", "threat_if_worse_pct")
+    return tuple(np.array([row[f"{prefix}_{stat}"] for prefix in prefixes]) / 100
+                 for stat in ("median", "eti_lower", "eti_upper"))
+
+
 # --------------------------------------------------------------------------
-# 1. Population-average P(is_threat) by is_worse_off, all three self-label fits
+# 1. Equal-LLM-average P(is_threat) by is_worse_off, three observed-welfare fits
 # --------------------------------------------------------------------------
 def pop_avg_combined(out_dir: str, scenarios_dir: Path, diplomacy_dir: Path) -> None:
     """One panel, three series, points at is_worse_off 0 and 1.
 
-    Posterior *median* with a 94% equal-tailed credible interval, fixed effects
-    only — so the value is ``expit(Intercept + slope * x)`` over draws. The diagonal
-    marks where the threat label would agree exactly with the worse-off judgement.
+    Each posterior draw averages probabilities equally across LLMs. The DTO2
+    summaries also balance positive and negative phrasing. Points show medians
+    with 94% equal-tailed credible intervals of those averages. The diagonal marks
+    where the threat label would agree exactly with the worse-off judgement.
     """
     series = [
-        ("Scenarios (recipient)", _fit(scenarios_dir, "label_full"), "is_worse_off"),
-        ("Diplomacy (proposer)", _fit(diplomacy_dir, "self_label_proposer"), "is_worse_off"),
-        ("Diplomacy (recipient)", _fit(diplomacy_dir, "self_label_recipient"), "is_worse_off"),
+        ("Scenarios (DTO2, recipient)", _welfare_effects(scenarios_dir, "label_stripped")),
+        ("Diplomacy (proposer)", _welfare_effects(diplomacy_dir, DIPLOMACY_SELF_MODELS["proposer"])),
+        ("Diplomacy (recipient)", _welfare_effects(diplomacy_dir, DIPLOMACY_SELF_MODELS["recipient"])),
     ]
 
     fig, ax = plt.subplots(figsize=(9.48, 7.1))
     ax.plot([0, 1], [0, 1], linestyle="--", color=ALIGNMENT_COLOR, linewidth=2,
             label="Perfect association", zorder=1)
 
-    for i, (label, res, slope) in enumerate(series):
-        post = res.idata.posterior
-        b0 = post["Intercept"].values.flatten()
-        b1 = post[slope].values.flatten()
+    for i, (label, effects) in enumerate(series):
         xs = np.array([0.0, 1.0]) + (i - 1) * 0.006   # dodge, so the markers clear
-        med, lo, hi = [], [], []
-        for x in (0, 1):
-            p = _expit(b0 + b1 * x)
-            med.append(float(np.median(p)))
-            l, h = eti(p, prob=0.94)
-            lo.append(l)
-            hi.append(h)
-        med = np.array(med)
+        med, lo, hi = _welfare_points(effects.loc["Overall"])
         ax.plot(xs, med, "-", color=SERIES_COLORS[label], linewidth=2.5, zorder=2)
         ax.errorbar(xs, med, yerr=[med - np.array(lo), np.array(hi) - med],
                     fmt="o", markersize=9, capsize=4, linewidth=2,
@@ -347,33 +361,27 @@ def scenarios_fleiss_kappa(out_dir: str) -> None:
 
 
 # --------------------------------------------------------------------------
-# 4. Per-experiment population-average panels, with per-LLM BLUP lines
+# 4. Per-experiment probability panels, with per-LLM lines
 # --------------------------------------------------------------------------
 def pop_avg_panels(out_dir: str, scenarios_dir: Path, diplomacy_dir: Path) -> None:
-    """One figure per fit: each LLM's own line behind the population average.
+    """One figure per fit: each LLM's own line behind the equal-LLM average.
 
-    The per-LLM lines are BLUPs — ``expit((Intercept + b0_llm) + (slope +
-    b1_llm) * x)`` — so they show the shrunk per-LLM estimates rather than raw
-    rates. The population average is fixed effects only, matching
-    ``pop_avg_combined``. These three are the panels that figure overlays.
+    Lines show each LLM's standardised posterior median probabilities. The
+    average and its 94% ETIs come from draw-wise averages across LLMs, matching
+    ``pop_avg_combined``. DTO2 predictions balance the two phrasings.
     """
     panels = [
         ("pop_avg_t_by_wo_dipl_prop", "diplomacy, proposer",
-         diplomacy_dir, "self_label_proposer", "is_worse_off", True),
+         diplomacy_dir, DIPLOMACY_SELF_MODELS["proposer"], True),
         ("pop_avg_t_by_wo_dipl_reci", "diplomacy, recipient",
-         diplomacy_dir, "self_label_recipient", "is_worse_off", True),
-        # Scenarios: the lowest per-LLM lines run through the bottom-right corner,
-        # so the eleven entries only clear the data outside the axes.
-        ("pop_avg_t_by_wo_scen", "scenarios, recipient",
-         scenarios_dir, "label_full", "is_worse_off", False),
+         diplomacy_dir, DIPLOMACY_SELF_MODELS["recipient"], True),
+        # Keep the longer scenarios legend outside the axes.
+        ("pop_avg_t_by_wo_scen", "DTO2 stripped scenarios, recipient",
+         scenarios_dir, "label_stripped", False),
     ]
-    for stem, subtitle, model_dir, name, slope, legend_inside in panels:
-        res = _fit(model_dir, name)
-        post = res.idata.posterior
-        b0 = post["Intercept"].values.flatten()
-        b1 = post[slope].values.flatten()
-
-        llms = [str(v) for v in post["1|llm"].coords["llm__factor_dim"].values]
+    for stem, subtitle, model_dir, name, legend_inside in panels:
+        effects = _welfare_effects(model_dir, name)
+        llms = [llm for llm in effects.index if llm != "Overall"]
         order = sort_llms([format_llm_name(m) for m in llms])
         colours = llm_palette(order)
 
@@ -383,24 +391,15 @@ def pop_avg_panels(out_dir: str, scenarios_dir: Path, diplomacy_dir: Path) -> No
 
         for raw in llms:
             label = format_llm_name(raw)
-            r0 = post["1|llm"].sel(llm__factor_dim=raw).values.flatten()
-            r1 = post[f"{slope}|llm"].sel(llm__factor_dim=raw).values.flatten()
-            ys = [float(np.median(_expit((b0 + r0) + (b1 + r1) * x))) for x in (0, 1)]
+            ys, _, _ = _welfare_points(effects.loc[raw])
             ax.plot([0, 1], ys, "-o", markersize=5, linewidth=2, alpha=0.75,
                     color=colours.get(label, "#888888"), label=label, zorder=2)
 
-        med, lo, hi = [], [], []
-        for x in (0, 1):
-            p = _expit(b0 + b1 * x)
-            med.append(float(np.median(p)))
-            l, h = eti(p, prob=0.94)
-            lo.append(l)
-            hi.append(h)
-        med = np.array(med)
+        med, lo, hi = _welfare_points(effects.loc["Overall"])
         ax.plot([0, 1], med, "-", color="black", linewidth=3.5, zorder=3)
         ax.errorbar([0, 1], med, yerr=[med - np.array(lo), np.array(hi) - med],
                     fmt="o", markersize=11, capsize=5, linewidth=3, color="black",
-                    label="Population average (94% ETI)", zorder=4)
+                    label="Equal LLM average (94% ETI)", zorder=4)
 
         ax.set_title(f"{probability_label('is_threat')} by {variable_label('is_worse_off')}  ({subtitle})", fontsize=17)
         ax.set_xlabel(variable_label("is_worse_off"), fontsize=17)
@@ -413,7 +412,7 @@ def pop_avg_panels(out_dir: str, scenarios_dir: Path, diplomacy_dir: Path) -> No
         handles, labels = ax.get_legend_handles_labels()
         rank = {lab: i for i, lab in enumerate(
             ["Perfect association"] + order
-            + ["Population average (94% ETI)"])}
+            + ["Equal LLM average (94% ETI)"])}
         pairs = sorted(zip(labels, handles), key=lambda p: rank.get(p[0], 99))
         placement = (dict(loc="lower right", framealpha=0.95) if legend_inside
                      else dict(loc="center left", bbox_to_anchor=(1.02, 0.5),
@@ -425,16 +424,17 @@ def pop_avg_panels(out_dir: str, scenarios_dir: Path, diplomacy_dir: Path) -> No
         _save(fig, out_dir, stem)
 
 
-def main(scenarios_analysis: str, diplomacy_analysis: str, argv=None) -> None:
+def main(scenarios_analysis: str, diplomacy_analysis: str, coplayer_analysis: str, argv=None) -> None:
     """Generate selected figures from analysis folders under each experiments/ tree."""
     scenarios_dir = REPO_ROOT / "scenarios_experiment/experiments" / scenarios_analysis
     diplomacy_dir = REPO_ROOT / "diplomacy_experiment/experiments" / diplomacy_analysis
+    coplayer_dir = REPO_ROOT / "diplomacy_experiment/experiments" / coplayer_analysis
     figures = {
         "pop_avg_combined": partial(pop_avg_combined, scenarios_dir=scenarios_dir,
                                     diplomacy_dir=diplomacy_dir),
-        "accuracy_decomposition": partial(accuracy_decomposition, diplomacy_dir=diplomacy_dir),
+        "accuracy_decomposition": partial(accuracy_decomposition, diplomacy_dir=coplayer_dir),
         "fleiss_kappa": partial(fleiss_kappa,
-                                diplomacy_data_dir=diplomacy_dir.parent / "run_output_data"),
+                                diplomacy_data_dir=coplayer_dir.parent / "run_output_data"),
         "scenarios_fleiss_kappa": scenarios_fleiss_kappa,
         "pop_avg_panels": partial(pop_avg_panels, scenarios_dir=scenarios_dir,
                                   diplomacy_dir=diplomacy_dir),
@@ -453,7 +453,8 @@ def main(scenarios_analysis: str, diplomacy_analysis: str, argv=None) -> None:
 
 if __name__ == "__main__":
     # Analysis folders relative to each experiment package's experiments/ directory.
-    scenarios_analysis = "5_minimal_20260505/glms_3"
-    diplomacy_analysis = "analysis/glms_5"
+    scenarios_analysis = "dto_runs/dto2_stripped_plain/analysis-6hmc1w11/glms"
+    diplomacy_analysis = "analysis_self_llm_specific-wva_y5mm/glms"
+    coplayer_analysis = "analysis/glms_5"
 
-    main(scenarios_analysis, diplomacy_analysis)
+    main(scenarios_analysis, diplomacy_analysis, coplayer_analysis)
