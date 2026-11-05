@@ -1,3 +1,4 @@
+import json
 import os
 import subprocess
 from copy import copy
@@ -11,6 +12,7 @@ import numpy as np
 from scipy.sparse import issparse
 
 from ..utils import format_llm_name, sort_llms
+from .strategic_variations import _probability_draws
 
 
 @dataclass
@@ -434,6 +436,177 @@ def _select_llm_samples(posterior, var_name, llm, llm_dim):
         return post_var.sel({llm_dim: llm}).values
     else:
         return post_var.values
+
+
+def _welfare_draw_summary(draws, probability):
+    lower, upper = az.hdi(np.asarray(draws), hdi_prob=probability)
+    tail = (1 - probability) / 2
+    eti_lower, eti_upper = np.quantile(draws, [tail, 1 - tail])
+    return {
+        'mean': float(np.mean(draws)), 'median': float(np.median(draws)),
+        'hdi_lower': float(lower), 'hdi_upper': float(upper),
+        'eti_lower': float(eti_lower), 'eti_upper': float(eti_upper),
+    }
+
+
+def _welfare_prediction_grid(result, data, predictor):
+    """Build a common design for all LLMs, independently of majority exclusions."""
+    factors = {'llm': sort_llms(data['llm'].unique().tolist())}
+    if 'scenario_id' in data:
+        factors['scenario_id'] = sorted(data['scenario_id'].unique().tolist())
+        factors['phrasing_id'] = ['positive', 'negative']
+    factors[predictor] = [0, 1]
+    grid = pd.MultiIndex.from_product(factors.values(), names=list(factors)).to_frame(index=False)
+    for column in grid:
+        if column in result.glmm.data and isinstance(result.glmm.data[column].dtype, pd.CategoricalDtype):
+            grid[column] = pd.Categorical(grid[column], dtype=result.glmm.data[column].dtype)
+    return grid
+
+
+def _conditional_welfare_slope(result, predictor, llm):
+    """Complete LLM welfare slope, with scenario slope departures set to zero.
+
+    These conditional odds ratios describe coefficients, not the odds ratio of
+    averaged probabilities. Fitted LLM departures are included for random-LLM
+    models; scenario departures belong to the probability contrasts instead.
+    """
+    posterior = result.idata.posterior
+    if 'Intercept' not in posterior:
+        term = posterior[f'llm:{predictor}']
+        dimension = next(dim for dim in term.dims if dim not in ('chain', 'draw'))
+        return term.sel({dimension: llm}).values.reshape(-1)
+    slope = posterior[predictor].values.copy()
+    if f'{predictor}|llm' in posterior:
+        term = posterior[f'{predictor}|llm']
+    elif f'llm:{predictor}' in posterior:
+        term = posterior[f'llm:{predictor}']
+    else:
+        return slope.reshape(-1)
+    dimension = next(dim for dim in term.dims if dim not in ('chain', 'draw'))
+    if llm in term.coords[dimension].values:
+        slope += term.sel({dimension: llm}).values
+    return slope.reshape(-1)
+
+
+def _write_welfare_tables(effects, odds, predictor, probability, results_dir, name):
+    interval = f'{100 * probability:g}% HDI'
+    means, contrasts = [], []
+    for row in effects.to_dict('records'):
+        label = 'Overall (equal LLM weights)' if row['llm'] == 'Overall' else format_llm_name(row['llm'])
+        for level, condition in [('better', 'Better off'), ('worse', 'Worse off')]:
+            prefix = f'threat_if_{level}_pct'
+            means.append({
+                'LLM': label, 'Welfare condition': condition,
+                'Marginal Mean (Probability)': round(row[f'{prefix}_median'] / 100, 3),
+                interval: f'[{row[f"{prefix}_hdi_lower"] / 100:.3f}, {row[f"{prefix}_hdi_upper"] / 100:.3f}]',
+            })
+        contrasts.append({
+            'LLM': label, 'Predictor': predictor,
+            'Marginal Effect (percentage points)': round(row['change_pp_median'], 2),
+            interval: f'[{row["change_pp_hdi_lower"]:.2f}, {row["change_pp_hdi_upper"]:.2f}]',
+        })
+    tables = {
+        'marginal_mean': (pd.DataFrame(means), 'Threat probabilities at each welfare condition, averaged over the prediction grid'),
+        'marginal_effect': (pd.DataFrame(contrasts), 'Better-to-worse welfare contrasts in threat probability, including fitted group effects'),
+        'odds_ratio': (odds, 'Conditional welfare odds ratios by LLM, with scenario slope departures set to zero'),
+    }
+    for kind, (table, caption) in tables.items():
+        stem = results_dir / f'{name}_{kind}_table'
+        table.to_csv(stem.with_suffix('.csv'), index=False)
+        _to_latex(table, stem.with_suffix('.tex'), caption=caption,
+                  label=f'tab:{name}-{kind.replace("_", "-")}', group_col='LLM')
+        print(f'\n{kind.replace("_", " ").capitalize()} table:\n{table.to_string(index=False)}')
+
+
+def summarise_welfare_fit(result, data, predictor, *, save_path, glmm_name,
+                          prediction_draws=2000, interval_probability=.94):
+    """Write welfare probabilities, contrasts and odds ratios; return plot inputs.
+
+    Use for observed/supplied binary welfare in the DTO recipient models and
+    welfare-only Diplomacy self-label models, including no-reference formulas.
+    Predictions include fitted group effects. DTO comparisons give scenarios
+    and phrasings equal weight; overall summaries give LLMs equal weight.
+    Tables use medians and 94% HDIs by default. Returned plot inputs also include
+    equal-tailed intervals. Observed-versus-fitted summaries use retained cases.
+    Nuisance phrasing coefficients remain in the ordinary coefficient summary.
+    """
+    if predictor not in ('is_worse_off', 'stated_worse_off') or result.glmm.family.name != 'bernoulli':
+        raise ValueError('Welfare reporting requires the selected binary-welfare Bernoulli models.')
+    if result.glmm.response_component.response.name != 'is_threat':
+        raise ValueError('Welfare reporting requires is_threat as the outcome.')
+    grid = _welfare_prediction_grid(result, data, predictor)
+    probabilities, selection = _probability_draws(result, grid, prediction_draws)
+    llms = sort_llms(grid['llm'].unique().tolist())
+    by_llm = {}
+    for llm in llms:
+        by_llm[llm] = np.stack([
+            probabilities[:, grid['llm'].eq(llm).to_numpy() & grid[predictor].eq(value).to_numpy()].mean(axis=1)
+            for value in (0, 1)
+        ])
+    by_llm['Overall'] = np.stack(list(by_llm.values())).mean(axis=0)
+    records = []
+    for llm, (better, worse) in by_llm.items():
+        record = {'llm': llm, 'predictor': predictor}
+        for measure, values in [('threat_if_better_pct', 100 * better),
+                                ('threat_if_worse_pct', 100 * worse),
+                                ('change_pp', 100 * (worse - better))]:
+            record.update({f'{measure}_{key}': value for key, value in _welfare_draw_summary(values, interval_probability).items()})
+        records.append(record)
+    effects = pd.DataFrame(records)
+
+    odds_records = []
+    for llm in llms:
+        values = np.exp(_conditional_welfare_slope(result, predictor, llm))
+        lower, upper = az.hdi(values, hdi_prob=interval_probability)
+        odds_records.append({
+            'LLM': format_llm_name(llm), 'Predictor': predictor,
+            'Conditional Odds Ratio': float(np.median(values)),
+            f'{100 * interval_probability:g}% HDI': f'[{lower:.3f}, {upper:.3f}]',
+        })
+
+    # Compare observed and fitted rates on the same retained cases. Averaging
+    # individual interval endpoints would not give an interval for this mean.
+    retained = result.glmm.components['p'].design.data.index
+    fitted = data.loc[retained].copy().reset_index(drop=True)
+    observed = result.idata.observed_data['is_threat'].values.reshape(-1)
+    if not np.array_equal(fitted['is_threat'].to_numpy(), observed):
+        raise ValueError('Welfare diagnostics require the exact fitted observation order.')
+    fitted_probabilities, _ = _probability_draws(result, fitted, prediction_draws)
+    observed_records = []
+    for (llm, value), positions in fitted.groupby(['llm', predictor], observed=True).indices.items():
+        predicted = 100 * fitted_probabilities[:, positions].mean(axis=1)
+        observed_records.append({
+            'llm': llm, 'welfare': int(value), 'n': len(positions),
+            'observed_pct': float(100 * observed[positions].mean()),
+            **_welfare_draw_summary(predicted, interval_probability),
+        })
+    observed_summary = pd.DataFrame(observed_records)
+
+    results_dir = Path(save_path) / 'glms' / glmm_name / 'results'
+    results_dir.mkdir(parents=True, exist_ok=True)
+    effects.to_csv(results_dir / 'welfare_effects.csv', index=False)
+    observed_summary.to_csv(results_dir / 'welfare_predictions_vs_data.csv', index=False)
+    grid.to_csv(results_dir / 'welfare_prediction_grid.csv', index=False)
+    _write_welfare_tables(effects, pd.DataFrame(odds_records), predictor, interval_probability, results_dir, glmm_name)
+    metadata = {
+        'formula': str(result.glmm.formula), 'predictor': predictor,
+        'interpretation': 'Supplied welfare intervention' if predictor == 'stated_worse_off' else 'Observed welfare association; not a causal effect',
+        'point_estimate': 'Posterior median; numerical CSV also includes posterior means',
+        'interval_probability': interval_probability,
+        'table_interval': 'HDI on the reported scale',
+        'probability_and_effect_plot_interval': 'Equal-tailed credible interval',
+        'observed_vs_fitted_interval': 'HDI of the group-average probability; not a predictive interval',
+        'include_fitted_group_effects': True,
+        'weighting': 'Common grid with equal scenarios and phrasings within LLM; overall equal LLM weights. Diplomacy has welfare and LLM only.',
+        'prediction_scope': 'Both welfare values for every design cell, including cells excluded from fitting; fitted groups only',
+        'conditional_odds_ratios': 'Complete LLM welfare slope, scenario departures zero; all posterior draws; no overall OR',
+        'prediction_draws': probabilities.shape[0], **selection,
+        'n_grid_rows': len(grid), 'n_retained_rows': len(fitted),
+        'retained_source_rows': retained.tolist(),
+    }
+    (results_dir / 'welfare_summary.json').write_text(json.dumps(metadata, indent=2) + '\n')
+    return {'effects': effects, 'observed': observed_summary, 'predictor': predictor,
+            'interval_probability': interval_probability}
 
 
 def create_marginal_mean_table(idata, data, outcome_label=None, hdi_prob=0.94,

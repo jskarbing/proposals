@@ -224,6 +224,11 @@ summaries weight the fitted LLMs equally; the overall log-odds slope is the mean
 of their slopes. LOO/WAIC model comparisons require multiple fits to the same
 observations; the default run has one fit per role.
 
+Each self-label fit also produces the shared
+[welfare tables and plots](../scenarios_experiment/README.md#3-prepare-or-analyse-existing-responses).
+These use medians and 94% intervals (HDIs for tables, ETIs for probability/effect
+plots); the role-summary CSVs above use means and 95% ETIs.
+
 The shared forest and probability-of-direction plots warn and skip plotting for
 multi-level coefficient arrays until their pooling calculation is corrected.
 The remaining analysis continues. Use separate rows in the coefficient summary

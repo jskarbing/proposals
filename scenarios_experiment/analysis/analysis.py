@@ -1,4 +1,6 @@
+import argparse
 import os
+import shutil
 import sys
 import traceback
 from pathlib import Path
@@ -13,6 +15,7 @@ from .glmm import (
     GLMMResult,
     fit_bayesian_glmm,
     summarise_glmm_results,
+    summarise_welfare_fit,
     create_marginal_mean_table,
     create_odds_ratio_table,
     create_marginal_effect_table,
@@ -24,6 +27,7 @@ from .rf import fit_random_forest
 from .plotting import (
     VARIABLE_LABELS,
     plot_analysis_input_data,
+    plot_welfare_fit,
     plot_population_average_predictions,
     plot_predictions_vs_data,
     plot_fleiss_kappa,
@@ -78,10 +82,10 @@ def analyse_csv(csv_path, save_path, *, raw_plots=False, fit_models=True,
         fit_strategic_models: Also run THETA_FORMULAS and R_FORMULAS for DTO1 only.
 
     Prepared CSVs, response coverage reports and kappa plots are written on every
-    valid run. Fits produce coefficient summaries and diagnostic plots. Strategic
-    fits report matched probability contrasts including scenario effects. Legacy
-    welfare tables and plots require reference-coded coefficients. Random forests
-    are off by default.
+    valid run. Fits produce coefficient summaries and diagnostic plots. The
+    recipient welfare tables and plots include fitted scenario effects where
+    present. Strategic fits report matched probability contrasts including
+    scenario effects. Random forests are off by default.
     """
     print(f"Analysis stages: data summaries and kappa plots; "
           f"raw_plots={raw_plots}, fit_models={fit_models}, "
@@ -209,8 +213,10 @@ def analyse_csv(csv_path, save_path, *, raw_plots=False, fit_models=True,
                                     save_path=save_path, glmm_name=glmm_name)
             return
         if "llm" in posterior_vars and "Intercept" not in posterior_vars:
-            print('Skipping reference-coded welfare tables for this LLM-specific fit.')
-            return
+            return summarise_welfare_fit(
+                result, model_data, welfare_predictor,
+                save_path=save_path, glmm_name=glmm_name,
+            )
         elif "llm" in posterior_vars:
             create_marginal_mean_table(result.idata, model_data,
                                       outcome_label=outcome_label,
@@ -228,7 +234,10 @@ def analyse_csv(csv_path, save_path, *, raw_plots=False, fit_models=True,
                                               outcome_label=outcome_label,
                                               save_path=save_path, glmm_name=glmm_name)
 
-    def plot_glmm_predictions(result: GLMMResult, glmm_name: str, model_data):
+    def plot_glmm_predictions(result: GLMMResult, glmm_name: str, model_data, welfare_summary=None):
+        if welfare_summary is not None:
+            plot_welfare_fit(welfare_summary, save_path=save_path, glmm_name=glmm_name)
+            return
         if welfare_predictor not in result.idata.posterior.data_vars:
             print('Skipping reference-coded welfare prediction plots for this LLM-specific fit.')
             return
@@ -402,9 +411,9 @@ def analyse_csv(csv_path, save_path, *, raw_plots=False, fit_models=True,
     for formulas, model_data, predictors, strategic_kind in model_groups:
         results = fit_glmms(formulas, model_data, predictors)
         for glmm_name, result in results.items():
-            summarise_glmm(result, glmm_name, model_data, strategic_kind)
+            welfare_summary = summarise_glmm(result, glmm_name, model_data, strategic_kind)
             if strategic_kind is None:
-                plot_glmm_predictions(result, glmm_name, model_data)
+                plot_glmm_predictions(result, glmm_name, model_data, welfare_summary)
             plot_glmm_diagnostics(result, glmm_name, model_data, strategic_kind)
         # Theta/R fits have different outcomes or different subsets. They are
         # complementary research questions, not competing predictive models.

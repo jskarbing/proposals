@@ -26,6 +26,8 @@ from .data_io import (
 from .check_invalid_responses import check_invalid_responses
 from scenarios_experiment.analysis.labels import variable_label, level_label
 from scenarios_experiment.utils import format_llm_name, sort_llms
+from scenarios_experiment.analysis.glmm import summarise_welfare_fit
+from scenarios_experiment.analysis.plotting import plot_welfare_fit
 from .metrics import (
     calculate_fleiss_kappa_per_subgroup,
     calculate_binary_mismatch_rate,
@@ -597,7 +599,14 @@ def _summarise_and_plot(result: GLMMResult,
           summarise_glmm_results, result.idata,
           save_path=save_path, glmm_name=name)
 
-    if "llm" in posterior_vars and "Intercept" not in posterior_vars:
+    welfare_self_model = outcome_name == 'is_threat' and focal_predictor == 'is_worse_off'
+    welfare_summary = None
+    if welfare_self_model:
+        welfare_summary = _safe(
+            'welfare_tables', name, summarise_welfare_fit,
+            result, data, focal_predictor, save_path=save_path, glmm_name=name,
+        )
+    elif "llm" in posterior_vars and "Intercept" not in posterior_vars:
         # These three table helpers require reference-coded coefficients.
         print('Skipping reference-coded marginal tables for this LLM-specific fit.')
     elif "llm" in posterior_vars:
@@ -624,7 +633,11 @@ def _summarise_and_plot(result: GLMMResult,
               outcome_label=outcome_label,
               save_path=save_path, glmm_name=name)
 
-    if focal_predictor in posterior_vars and "llm" in posterior_vars:
+    if welfare_self_model:
+        if welfare_summary is not None:
+            _safe('welfare_plots', name, plot_welfare_fit, welfare_summary,
+                  save_path=save_path, glmm_name=name)
+    elif focal_predictor in posterior_vars and "llm" in posterior_vars:
         _safe("plot_population_average_predictions (grouped by llm)", name,
               plot_population_average_predictions,
               result.glmm, result.idata, data,

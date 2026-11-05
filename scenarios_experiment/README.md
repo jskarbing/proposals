@@ -261,12 +261,20 @@ Every analysis invocation writes prepared CSVs, response coverage reports and ka
 Strategic fits include fitted probabilities and matched percentage-point contrasts.
 Grouped predictive checks compare observed and replicated rates by LLM, condition
 and phrasing, and by scenario and condition.
-Legacy welfare tables and prediction plots require reference-coded coefficients;
-the selected LLM-specific recipient fits currently produce coefficient summaries
-and diagnostic plots. The forest and probability-of-direction helpers warn and
-skip multi-level coefficient arrays to avoid pooling distinct coefficients.
-Use the separate coefficient-table rows for these effects.
 
+Recipient models write welfare probabilities, percentage-point contrasts and
+conditional odds-ratio tables under `glms/<model>/results/`, with probability,
+effect and observed-versus-fitted plots under `plots/predictions/`.
+Probability contrasts include fitted scenario effects and use equal scenario,
+phrasing and overall LLM weights. Conditional odds ratios set scenario departures
+to zero. Tables use medians and 94% HDIs; probability/effect plots use 94% ETIs.
+Observed-versus-fitted plots use retained cases and 94% HDIs for group probabilities.
+`welfare_effects.csv` contains full numerical summaries; `welfare_summary.json`
+records the prediction scope, weighting and draw selection.
+
+The shared forest and probability-of-direction plots warn and skip plotting for
+multi-level coefficient arrays until their pooling calculation is corrected.
+Use separate coefficient summary rows meanwhile. The remaining analysis continues.
 The entry point fits models afresh and has no saved-fit resumption option.
 Exploratory DTO analyses are archived under each dataset's `trial_runs/` directory;
 new runs do not overwrite them.

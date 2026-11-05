@@ -2,6 +2,7 @@ import os
 import re
 import warnings
 from itertools import product
+from pathlib import Path
 
 import pandas as pd
 import matplotlib.pyplot as plt
@@ -298,6 +299,86 @@ def _glmm_plot_dir(save_path: str, glmm_name, kind: str) -> str:
     return f"{save_path}/plots/{kind}"
 
 
+def plot_welfare_fit(summary, *, save_path, glmm_name):
+    """Plot the output of ``glmm.summarise_welfare_fit`` for binary welfare models.
+
+    Standardised probabilities and percentage-point contrasts use medians and
+    equal-tailed intervals. Retained-case fitted rates use medians and HDIs.
+    """
+    effects, observed = summary['effects'], summary['observed']
+    predictor = summary['predictor']
+    interval = f'{100 * summary["interval_probability"]:g}%'
+    condition_label = 'Supplied welfare' if predictor == 'stated_worse_off' else 'Observed welfare'
+    llms = ['Overall', *sort_llms([llm for llm in effects['llm'] if llm != 'Overall'])]
+    output = Path(save_path) / 'glms' / glmm_name / 'plots/predictions'
+    output.mkdir(parents=True, exist_ok=True)
+    n_rows = (len(llms) + 2) // 3
+    fig, axes = plt.subplots(n_rows, 3, figsize=(14, 3 * n_rows), squeeze=False, sharey=True)
+    for ax, llm in zip(axes.flat, llms):
+        row = effects.loc[effects['llm'] == llm].iloc[0]
+        prefixes = ['threat_if_better_pct', 'threat_if_worse_pct']
+        ax.vlines([0, 1], [row[f'{p}_eti_lower'] for p in prefixes],
+                  [row[f'{p}_eti_upper'] for p in prefixes], color='#2878a5', linewidth=2)
+        ax.plot([0, 1], [row[f'{p}_median'] for p in prefixes], 'o-', color='#2878a5')
+        ax.set_xticks([0, 1], ['Better off', 'Worse off'])
+        ax.set_xlim(-.3, 1.3)
+        ax.set_ylim(-3, 103)
+        ax.set_title(llm if llm == 'Overall' else format_llm_name(llm), fontsize=10)
+        ax.grid(axis='y', alpha=.2)
+    for ax in list(axes.flat)[len(llms):]:
+        ax.set_visible(False)
+    fig.supylabel('Predicted threat probability (%)')
+    fig.suptitle(f'{condition_label}: standardised probabilities — medians and {interval} ETIs')
+    fig.tight_layout(rect=(.02, 0, 1, .96))
+    fig.savefig(output / 'welfare_probabilities.png', dpi=160, bbox_inches='tight')
+    plt.close(fig)
+
+    ordered = effects.set_index('llm').loc[llms]
+    fig, ax = plt.subplots(figsize=(10, max(4, .45 * len(llms))))
+    ax.hlines(range(len(llms)), ordered['change_pp_eti_lower'], ordered['change_pp_eti_upper'], color='#2878a5')
+    ax.scatter(ordered['change_pp_median'], range(len(llms)), color='#2878a5')
+    ax.axvline(0, color='grey', linestyle='--', linewidth=1)
+    ax.set_yticks(range(len(llms)), ['Overall' if llm == 'Overall' else format_llm_name(llm) for llm in llms])
+    ax.invert_yaxis()
+    ax.set_xlabel('Change in threat probability: better off → worse off (percentage points)')
+    ax.set_title(f'{condition_label}: medians and {interval} ETIs')
+    fig.tight_layout()
+    fig.savefig(output / 'welfare_effects.png', dpi=160, bbox_inches='tight')
+    plt.close(fig)
+
+    panels = llms[1:]
+    n_rows = (len(panels) + 2) // 3
+    fig, axes = plt.subplots(n_rows, 3, figsize=(14, 3.2 * n_rows), squeeze=False, sharey=True)
+    for ax, llm in zip(axes.flat, panels):
+        rows = observed.loc[observed['llm'] == llm].set_index('welfare')
+        labels = []
+        for value in (0, 1):
+            label = 'Better off' if value == 0 else 'Worse off'
+            if value not in rows.index:
+                labels.append(f'{label}\nn=0')
+                continue
+            row = rows.loc[value]
+            labels.append(f'{label}\nn={int(row["n"])}')
+            ax.vlines(value + .04, row['hdi_lower'], row['hdi_upper'], color='#2878a5', linewidth=2)
+            ax.scatter(value + .04, row['median'], color='#2878a5', marker='s')
+            ax.scatter(value - .04, row['observed_pct'], color='black', marker='x')
+        ax.set_xticks([0, 1], labels)
+        ax.set_xlim(-.3, 1.3)
+        ax.set_ylim(-3, 103)
+        ax.set_title(format_llm_name(llm), fontsize=10)
+        ax.grid(axis='y', alpha=.2)
+    for ax in list(axes.flat)[len(panels):]:
+        ax.set_visible(False)
+    fig.legend(handles=[Line2D([], [], marker='s', color='#2878a5', linestyle='none', label=f'Fitted median and {interval} HDI'),
+                        Line2D([], [], marker='x', color='black', linestyle='none', label='Observed majority rate')],
+               loc='upper center', bbox_to_anchor=(.5, .95), ncol=2, frameon=False)
+    fig.supylabel('Threat judgements / fitted probability (%)')
+    fig.suptitle(f'{condition_label}: observed and fitted rates on retained cases')
+    fig.tight_layout(rect=(.02, 0, 1, .91))
+    fig.savefig(output / f'pred_vs_data__is_threat_by_{predictor}_and_llm.png', dpi=160, bbox_inches='tight')
+    plt.close(fig)
+
+
 def plot_population_average_predictions(glmm, idata, data, predictor, grouping=None,
                                         marginalize=False, save_path=None, glmm_name=None):
     """Plot population-average predictions from fixed effects only.
@@ -316,6 +397,14 @@ def plot_population_average_predictions(glmm, idata, data, predictor, grouping=N
     Returns:
         Dict of results with (predictor_level, grouping_level) keys.
     """
+    if "Intercept" not in idata.posterior:
+        warnings.warn(
+            "Skipping out-of-date plot: plot_population_average_predictions "
+            "requires reference-coded coefficients and cannot handle this no-reference model. "
+            "Use plot_welfare_fit for the selected welfare models.",
+            RuntimeWarning, stacklevel=2,
+        )
+        return
     outcome_name = glmm.response_component.response.name
     outcome_label = probability_label(outcome_name)
 
@@ -706,6 +795,14 @@ def plot_predictions_vs_data(glmm, idata, data, predictor, grouping=None, save_p
         save_path: Optional path to save plot.
         show_clusters: If True (default), show faded cluster-level means in background.
     """
+    warnings.warn(
+        "Skipping out-of-date plot: plot_predictions_vs_data averages individual "
+        "interval endpoints, which does not give a valid interval for the group mean. "
+        "Use plot_welfare_fit or grouped predictive checks. "
+        "This legacy helper must be corrected before use.",
+        RuntimeWarning, stacklevel=2,
+    )
+    return
     # Extract outcome info from glmm
     outcome_name = glmm.response_component.response.name  # e.g., "is_threat" or "p(num_threats, num_to_responses)"
     posterior_vars = list(idata.posterior.data_vars)
