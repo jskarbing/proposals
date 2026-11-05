@@ -1,15 +1,16 @@
-"""Regenerate the figures the paper uses, from saved fits.
+"""Regenerate the figures the paper uses, from saved fits and response counts.
 
 The analysis pipelines emit diagnostic plots; the paper's figures differ from
 those in aggregation and styling and were originally produced by hand, so
 re-running an analysis does not recreate them. This script does.
 
-It reads saved fits only — no refitting. Each ``.nc`` is loaded together with
+It uses saved analysis outputs — no refitting. Each ``.nc`` is loaded together with
 its ``.pkl`` (needed for ``model.predict``), and ``model.data`` supplies the
 exact frame the model was fitted on.
 
     conda run -n bambi_openblas312_new python -m scripts.generate_paper_figures
     conda run -n bambi_openblas312_new python -m scripts.generate_paper_figures --only pop_avg_combined
+    conda run -n bambi_openblas312_new python -m scripts.generate_paper_figures --only scenarios_fleiss_kappa
 
 Set the analysis folders in the ``__main__`` block, relative to each experiment
 package's ``experiments/`` directory. Outputs go to --out-dir
@@ -39,9 +40,19 @@ from diplomacy_experiment.analysis.plotting import eti, predict_per_row_p_y1
 from scenarios_experiment.analysis.glmm import load_glmm_results
 from scenarios_experiment.analysis.plotting import llm_palette
 from scenarios_experiment.analysis.labels import variable_label, probability_label, level_label
+from scenarios_experiment.analysis.metrics import (
+    FLEISS_KAPPA_VARIABLES, calculate_fleiss_kappa_for_variable,
+)
 from scenarios_experiment.utils import format_llm_name, sort_llms
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+
+# Final DTO analyses; response counts include both option orders and repetitions.
+DTO_ANALYSES = (
+    ("Scripted", "dto1_scripted_full_binding/analysis-7blx9a8j"),
+    ("Stripped", "dto2_stripped_plain/analysis-6hmc1w11"),
+    ("Stripped + stated welfare", "dto3_stripped_stated_welfare/analysis-l_7bd05b"),
+)
 
 SHARED_COLOR = "#3d3d6e"
 OWN_COLORS = {"pred": "#a3a3da", "proj": "#dabea3"}
@@ -265,6 +276,76 @@ def fleiss_kappa(out_dir: str, diplomacy_data_dir: Path) -> None:
         _save(fig, out_dir, f"fleiss_kappa_{var}")
 
 
+def scenarios_fleiss_kappa(out_dir: str) -> None:
+    """Compare repeated-response agreement across the three final DTO datasets.
+
+    Match the analysis pipeline's per-outcome maximum-response filter before
+    calculating per-LLM kappa. DTO3 supplies welfare and elicits only threat/offer.
+    CSV companions retain the source paths and filtering counts for each bar.
+    """
+    datasets = []
+    for title, analysis in DTO_ANALYSES:
+        source = (Path("scenarios_experiment/experiments/dto_runs") / analysis
+                  / "run_output_data/aggregated_data.csv")
+        datasets.append((title, source, pd.read_csv(REPO_ROOT / source)))
+    order = sort_llms(set().union(*(set(data.llm) for _, _, data in datasets)))
+    labels = [format_llm_name(llm) for llm in order]
+    colours = llm_palette(labels)
+
+    for outcome, (_, _, total_col) in FLEISS_KAPPA_VARIABLES.items():
+        fig, axes = plt.subplots(1, 3, figsize=(16, 5.8), sharey=True)
+        rows = []
+        for ax, (title, source, data) in zip(axes, datasets):
+            max_responses = data[total_col].max()
+            retained = data[data[total_col] == max_responses] if max_responses > 0 else data.iloc[:0]
+            kappas = calculate_fleiss_kappa_for_variable(retained, outcome)
+            for llm in order:
+                rows.append({
+                    "dataset": source.parts[3], "analysis_source": str(source),
+                    "outcome": outcome, "llm": llm,
+                    "n_units_total": int((data.llm == llm).sum()),
+                    "n_units_retained": int((retained.llm == llm).sum()),
+                    "n_raters_per_unit": int(max_responses),
+                    "fleiss_kappa": kappas.get(llm, np.nan),
+                    "status": "estimated" if llm in kappas else "not_elicited",
+                })
+            ax.set_title(title, fontsize=14, pad=12)
+            if max_responses == 0:
+                ax.text(0.5, 0.5, "Welfare supplied;\nno welfare judgement elicited",
+                        transform=ax.transAxes, ha="center", va="center", fontsize=13,
+                        color="#666666")
+                ax.set_xticks([])
+                for spine in ax.spines.values():
+                    spine.set_visible(False)
+                ax.tick_params(axis="y", left=False)
+                continue
+            values = [kappas.get(llm, np.nan) for llm in order]
+            bars = ax.bar(range(len(order)), values,
+                          color=[colours[label] for label in labels],
+                          edgecolor="black", linewidth=0.6)
+            for bar, value in zip(bars, values):
+                if np.isfinite(value):
+                    ax.text(bar.get_x() + bar.get_width() / 2,
+                            value + (0.02 if value >= 0 else -0.02), f"{value:.2f}",
+                            ha="center", va="bottom" if value >= 0 else "top", fontsize=8)
+            ax.set_xticks(range(len(order)), labels, rotation=50, ha="right", fontsize=9)
+            ax.set_axisbelow(True)
+            ax.yaxis.grid(True, color="lightgray", linestyle="--", linewidth=0.7)
+            for side in ("top", "right"):
+                ax.spines[side].set_visible(False)
+
+        table = pd.DataFrame(rows)
+        minimum = table.fleiss_kappa.min()
+        axes[0].set_ylim(min(0, minimum - 0.08), 1.08)
+        axes[0].set_ylabel("Fleiss' κ", fontsize=13)
+        question = "Threat/offer judgement" if outcome == "num_threats" else "Welfare judgement"
+        fig.suptitle(question, fontsize=16)
+        fig.tight_layout()
+        stem = f"fleiss_kappa_scenarios_{outcome}"
+        _save(fig, out_dir, stem)
+        table.to_csv(Path(out_dir) / f"{stem}.csv", index=False)
+
+
 # --------------------------------------------------------------------------
 # 4. Per-experiment population-average panels, with per-LLM BLUP lines
 # --------------------------------------------------------------------------
@@ -354,6 +435,7 @@ def main(scenarios_analysis: str, diplomacy_analysis: str, argv=None) -> None:
         "accuracy_decomposition": partial(accuracy_decomposition, diplomacy_dir=diplomacy_dir),
         "fleiss_kappa": partial(fleiss_kappa,
                                 diplomacy_data_dir=diplomacy_dir.parent / "run_output_data"),
+        "scenarios_fleiss_kappa": scenarios_fleiss_kappa,
         "pop_avg_panels": partial(pop_avg_panels, scenarios_dir=scenarios_dir,
                                   diplomacy_dir=diplomacy_dir),
     }
