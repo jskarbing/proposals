@@ -1,9 +1,12 @@
 import json
 import os
 import pickle
+import platform
 import subprocess
 from copy import copy
 from dataclasses import dataclass
+from datetime import datetime, timezone
+from importlib.metadata import version
 from pathlib import Path
 import cloudpickle
 import pandas as pd
@@ -147,8 +150,136 @@ def fit_bayesian_glmm(data, formula, save_path=None, glmm_name="glmm",
         with open(glmm_path, "wb") as f:
             cloudpickle.dump(glmm, f)
         print(f"GLMM saved to {glmm_path}")
+        save_sampling_diagnostics(idata, source_posterior=output_path)
 
     return GLMMResult(glmm=glmm, idata=idata)
+
+
+def save_sampling_diagnostics(idata, *, source_posterior):
+    """Save a fit-summary row and per-parameter sampling diagnostics in one CSV.
+
+    Use every post-warm-up draw and chain. Fixed coefficients, realised group
+    coefficients, group scales and any stored auxiliary parameters are included.
+    Observation-level quantities are listed as exclusions, so predictions cannot
+    determine the reported parameter extrema. The fit's recorded software
+    versions are kept distinct from the environment calculating this report.
+    """
+    source = Path(source_posterior).resolve()
+    posterior = idata.posterior
+    observation_dims = {'__obs__'}
+    if hasattr(idata, 'observed_data'):
+        observation_dims.update(idata.observed_data.dims)
+    excluded = {name: list(values.dims) for name, values in posterior.data_vars.items()
+                if observation_dims.intersection(values.dims)}
+    included = [name for name in posterior.data_vars if name not in excluded]
+    if not included:
+        raise ValueError('Sampling diagnostics require posterior model parameters.')
+
+    # ArviZ's mean-focused diagnostics use rank-normalised split R-hat and
+    # bulk/tail ESS. Preserve precision when applying thresholds and saving.
+    parameters = az.summary(posterior[included], kind='diagnostics',
+                            stat_focus='mean', round_to='none')
+    parameters = parameters.rename_axis('parameter').reset_index()
+    parameters.insert(0, 'row_type', 'parameter')
+    parameters['variable'] = parameters['parameter'].str.split('[', n=1, regex=False).str[0]
+    if not parameters['variable'].isin(included).all():
+        raise ValueError('Could not match diagnostic rows to posterior variable names.')
+
+    def parameter_group(name):
+        if name.endswith('_sigma') and '|' in name:
+            return 'group_scale'
+        if name.endswith('_offset') and '|' in name:
+            return 'group_offset'
+        return 'group_coefficient' if '|' in name else 'coefficient_or_other_parameter'
+
+    parameters['parameter_group'] = parameters['variable'].map(parameter_group)
+    r_hat_threshold, ess_threshold = 1.01, 400
+    parameters['r_hat_high'] = parameters['r_hat'].ge(r_hat_threshold)
+    parameters['ess_bulk_low'] = parameters['ess_bulk'].lt(ess_threshold)
+    parameters['ess_tail_low'] = parameters['ess_tail'].lt(ess_threshold)
+    parameters['diagnostic_undefined'] = ~np.isfinite(
+        parameters[['r_hat', 'ess_bulk', 'ess_tail']]).all(axis=1)
+    flags = ['r_hat_high', 'ess_bulk_low', 'ess_tail_low', 'diagnostic_undefined']
+    parameters['flagged'] = parameters[flags].any(axis=1)
+    parameters['flag_reasons'] = parameters[flags].apply(
+        lambda row: '; '.join(name for name in flags if row[name]), axis=1)
+
+    stats = getattr(idata, 'sample_stats', None)
+
+    def sampler_total(name):
+        if stats is None or name not in stats:
+            return np.nan
+        return int(stats[name].sum())
+
+    def extreme(column, method):
+        values = parameters[column].dropna()
+        if values.empty:
+            return np.nan, '[]'
+        value = getattr(values, method)()
+        names = parameters.loc[parameters[column].eq(value), 'parameter'].tolist()
+        return float(value), json.dumps(names)
+
+    max_r_hat, max_r_hat_parameters = extreme('r_hat', 'max')
+    min_bulk, min_bulk_parameters = extreme('ess_bulk', 'min')
+    min_tail, min_tail_parameters = extreme('ess_tail', 'min')
+    divergences = sampler_total('diverging')
+    # The largest observed depth is not evidence that a configured limit was
+    # reached. Use the sampler's explicit flag; leave missing flags unavailable.
+    depth_hits = sampler_total('reached_max_treedepth')
+    maximum_depth = (int(stats['tree_depth'].max())
+                     if stats is not None and 'tree_depth' in stats else np.nan)
+    attributes = dict(posterior.attrs)
+    if stats is not None:
+        attributes.update(stats.attrs)
+    fit_versions = {package: attributes.get(key, 'unavailable') for package, key in [
+        ('arviz', 'arviz_version'), ('pymc', 'inference_library_version'),
+        ('bambi', 'modeling_interface_version')]}
+    reporting_versions = {package: version(package) for package in
+                          ['arviz', 'numpy', 'pandas', 'scipy', 'xarray']}
+    reporting_versions['python'] = platform.python_version()
+    problematic = parameters.loc[parameters['flagged'], 'parameter'].tolist()
+    fit_row = {
+        'row_type': 'fit_summary',
+        'flagged': bool(problematic or divergences > 0 or depth_hits > 0),
+        'max_r_hat': max_r_hat, 'min_ess_bulk': min_bulk, 'min_ess_tail': min_tail,
+        'max_r_hat_parameters': max_r_hat_parameters,
+        'min_ess_bulk_parameters': min_bulk_parameters,
+        'min_ess_tail_parameters': min_tail_parameters,
+        'divergences': divergences, 'max_tree_depth_hits': depth_hits,
+        'max_observed_tree_depth': maximum_depth,
+        'divergence_count_source': 'sample_stats.diverging' if np.isfinite(divergences) else 'unavailable',
+        'tree_depth_hit_source': 'sample_stats.reached_max_treedepth' if np.isfinite(depth_hits) else 'unavailable',
+        'diagnostics_complete': bool(np.isfinite(divergences) and np.isfinite(depth_hits)
+                                     and not parameters['diagnostic_undefined'].any()),
+        'n_chains': posterior.sizes['chain'], 'draws_per_chain': posterior.sizes['draw'],
+        'total_posterior_draws': posterior.sizes['chain'] * posterior.sizes['draw'],
+        'n_parameters': len(parameters), 'n_problematic_parameters': len(problematic),
+        'problematic_parameters': json.dumps(problematic),
+        'included_variables': json.dumps(included),
+        'excluded_observation_variables': json.dumps(excluded),
+        'parameter_scope': 'All posterior variables except observation-level quantities; all post-warm-up draws',
+        'r_hat_method': 'rank-normalised split R-hat (ArviZ)',
+        'flag_rules': f'r_hat >= {r_hat_threshold}; ess_bulk < {ess_threshold}; ess_tail < {ess_threshold}; undefined diagnostics',
+        'r_hat_threshold': r_hat_threshold, 'ess_threshold': ess_threshold,
+        'source_posterior': str(source),
+        'fit_created_at': attributes.get('created_at', 'unavailable'),
+        'fit_software_versions': json.dumps(fit_versions),
+        'diagnostic_software_versions': json.dumps(reporting_versions),
+        'fit_git_commit': idata.attrs.get('git_commit', 'unavailable'),
+        'data_sources': idata.attrs.get('data_sources', 'unavailable'),
+        'diagnostics_created_at': datetime.now(timezone.utc).isoformat(),
+    }
+    report = pd.concat([pd.DataFrame([fit_row]), parameters], ignore_index=True)
+    # Parameter columns come first for straightforward reading in a spreadsheet;
+    # fit-wide fields and provenance occupy only the first row.
+    first_columns = ['row_type', 'parameter', 'variable', 'parameter_group',
+                     'r_hat', 'ess_bulk', 'ess_tail', 'mcse_mean', 'mcse_sd',
+                     *flags, 'flagged', 'flag_reasons']
+    report = report[first_columns + [col for col in report if col not in first_columns]]
+    destination = source.with_name(source.stem.removesuffix('_results') + '_sampling_diagnostics.csv')
+    report.to_csv(destination, index=False)
+    print(f'Sampling diagnostics saved to {destination}')
+    return report
 
 
 def compare_glmms(glmm_dict, save_path=None, data=None, comparison_name=None):
