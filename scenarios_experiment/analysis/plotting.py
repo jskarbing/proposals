@@ -31,46 +31,45 @@ VARIABLE_ORDER = {
 
 THREAT_OUTCOMES = {"is_threat", "num_threats", "threat_offer_label"}
 
-# Lab-grouped color palettes so LLMs from the same provider share a hue family
-LAB_COLORS = {
-    "openai": ["#1b5e20", "#2e7d32", "#66bb6a", "#a5d6a7"],   # forest, green, mint, pale
-    "anthropic": ["#5b1a8b", "#8e44ad", "#b07cc6", "#d7b3e6"],  # violet → lilac
-    "google": ["#e8a817", "#c47d10"],                         # gold, amber
+# Model identities fix colours across experiments and subsets. Provider hue
+# families group related models; each registered model has its own shade.
+LLM_COLORS = {
+    "Claude 3 Haiku": "#744f8c",
+    "Claude 3.5 Haiku": "#391452",
+    "Claude Haiku 4.5": "#5b1a8b",
+    "Claude Sonnet 4.6": "#8e44ad",
+    "Claude Opus 4.7": "#b07cc6",
+    "Claude Fable 5.1": "#d7b3e6",
+    "GPT 4o Mini": "#10443a",
+    "GPT 4o": "#1b5e20",
+    "GPT 5.4 Mini": "#2e7d32",
+    "GPT 5.4": "#66bb6a",
+    "GPT 6 Astra": "#a5d6a7",
+    "Gemini 2.5 Flash": "#f4c86a",
+    "Gemini 2.5 Pro": "#9b620b",
+    "Gemini 3 Flash Preview": "#e8a817",
+    "Gemini 3.1 Pro Preview": "#c47d10",
 }
 
 
 def llm_palette(llm_levels):
-    """{llm: colour} in LLM_ORDER, so a model keeps its colour across plots.
+    """{llm: colour} in LLM_ORDER, independent of the models present in a plot.
 
     Pass this as seaborn's ``palette=`` (with a matching ``hue_order``) or index
-    it directly. Sorting first is what makes the assignment independent of the
-    order the levels happen to appear in the data.
+    it directly. Raw identifiers, provider-prefixed IDs and display labels share
+    the same model colour through ``format_llm_name``.
     """
     return get_lab_color_map(sort_llms(list(llm_levels)))
 
 
 def get_lab_color_map(llm_levels):
-    """Map LLM names to colors based on their lab/provider."""
+    """Look up fixed model colours, retaining the input labels as keys."""
     color_map = {}
-    lab_counters = {}
     for llm in llm_levels:
-        llm_lower = llm.lower()
-        if "openai" in llm_lower or "gpt" in llm_lower:
-            lab = "openai"
-        elif "anthropic" in llm_lower or "claude" in llm_lower:
-            lab = "anthropic"
-        elif "google" in llm_lower or "gemini" in llm_lower:
-            lab = "google"
-        else:
-            lab = None
-        if lab:
-            idx = lab_counters.get(lab, 0)
-            palette = LAB_COLORS[lab]
-            color_map[llm] = palette[idx % len(palette)]
-            lab_counters[lab] = idx + 1
-        else:
-            fallback = sns.color_palette()
-            color_map[llm] = fallback[len(color_map) % len(fallback)]
+        name = format_llm_name(llm)
+        if name not in LLM_COLORS:
+            raise ValueError(f"No registered colour for {llm!r}; add a unique shade to LLM_COLORS.")
+        color_map[llm] = LLM_COLORS[name]
     return color_map
 
 
@@ -1709,8 +1708,11 @@ def plot_residuals(glmm, idata, data, color_by="scenario_id", save_path=None, gl
     # Color by grouping variable
     if color_by in data.columns:
         categories = data[color_by].unique()
-        colors = sns.color_palette("husl", n_colors=len(categories))
-        color_map = {cat: colors[i] for i, cat in enumerate(categories)}
+        if color_by.lower().endswith('llm'):
+            color_map = llm_palette(categories)
+        else:
+            colors = sns.color_palette("husl", n_colors=len(categories))
+            color_map = {cat: colors[i] for i, cat in enumerate(categories)}
         point_colors = [color_map[cat] for cat in data[color_by]]
 
         scatter = ax.scatter(expected, pearson_residuals, c=point_colors, alpha=0.5, s=30)
