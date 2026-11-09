@@ -55,9 +55,9 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 # Dataset identities are metadata identifiers, independent of folder names.
 DTO_DATASETS = (
-    ("Scripted", "dto1_scripted_full_binding"),
+    ("Full", "dto1_scripted_full_binding"),
     ("Stripped", "dto2_stripped_plain"),
-    ("Stripped + stated welfare", "dto3_stripped_stated_welfare"),
+    ("Stated Welfare", "dto3_stripped_stated_welfare"),
 )
 
 
@@ -202,7 +202,7 @@ def _plot_welfare_series(ax, series, *, probability_scale=1, linewidth=2.5,
     expressed on that scale.
     """
     ax.plot([0, 1], [0, probability_scale], linestyle="--", color=ALIGNMENT_COLOR,
-            linewidth=.8 * linewidth, label="Perfect association", zorder=1)
+            linewidth=.8 * linewidth, label="Perfect agreement", zorder=1)
     for i, item in enumerate(series):
         xs = np.array([0., 1.]) + (i - (len(series) - 1) / 2) * dodge
         point, lo, hi = (np.asarray(item[key]) for key in ('point', 'lower', 'upper'))
@@ -591,16 +591,16 @@ def results_alternatives(out_dir: str, dto_analyses: tuple[Path, ...], dip: Path
     dto1 = dto_analyses[0]
     baseline = baseline_dir / 'reports'
     specs = [
-        ('DTO1', 'Scripted Scenarios (DTO1)', dto1, 'label_scripted', 'is_worse_off', 10),
-        ('DTO2', 'Stripped Scenarios (DTO2)', dto_analyses[1], 'label_stripped', 'is_worse_off', 10),
+        ('DTO1', 'Full Scenarios', dto1, 'label_scripted', 'is_worse_off', 10),
+        ('DTO2', 'Stripped Scenarios', dto_analyses[1], 'label_stripped', 'is_worse_off', 10),
         ('Diplomacy proposer', 'Diplomacy: proposer', dip, _self_model(dip / 'glms', 'proposer'), 'is_worse_off', 9),
         ('Diplomacy recipient', 'Diplomacy: recipient', dip, _self_model(dip / 'glms', 'recipient'), 'is_worse_off', 9),
-        ('DTO3', 'Stated Welfare Comparison (DTO3)', dto_analyses[2], 'label_stated_welfare', 'stated_worse_off', 10),
+        ('DTO3', 'Stated Welfare', dto_analyses[2], 'label_stated_welfare', 'stated_worse_off', 10),
     ]
     setting_order = [s[0] for s in specs]
     setting_names = {s[0]: s[1] for s in specs}
-    short_names = {'DTO1': 'Scripted (DTO1)', 'DTO2': 'Stripped (DTO2)',
-                   'DTO3': 'Stated welfare (DTO3)',
+    short_names = {'DTO1': 'Full Scenarios', 'DTO2': 'Stripped Scenarios',
+                   'DTO3': 'Stated Welfare',
                    'Diplomacy proposer': 'Diplomacy: proposer',
                    'Diplomacy recipient': 'Diplomacy: recipient'}
     outcome_names = {'is_worse_off': 'Worse-off judgement', 'is_threat': 'Threat label'}
@@ -940,8 +940,7 @@ def results_alternatives(out_dir: str, dto_analyses: tuple[Path, ...], dip: Path
     def save(fig, stem, pdf=None, page=None):
         path = output / stem
         path.parent.mkdir(exist_ok=True, parents=True)
-        # Main figures retain their exact width and physical plot/text scale;
-        # the export bounds remove surplus outer whitespace.
+        # Export bounds crop whitespace without scaling the plots or text.
         fig.canvas.draw()
         renderer = fig.canvas.get_renderer()
         for ax in fig.axes:
@@ -953,7 +952,10 @@ def results_alternatives(out_dir: str, dto_analyses: tuple[Path, ...], dip: Path
                 bounds = text.get_window_extent(renderer)
                 require(bounds.x0 >= -1 and bounds.y0 >= -1 and bounds.x1 <= fig.bbox.width + 1
                         and bounds.y1 <= fig.bbox.height + 1, f'Text outside page in {stem}: {text.get_text()}')
-        bounds = _balanced_figure_bounds(fig) if stem.startswith('main_') else None
+        if stem == 'main_combined_side_by_side':
+            bounds = fig.get_tightbbox(renderer).padded(.025)
+        else:
+            bounds = _balanced_figure_bounds(fig) if stem.startswith('main_') else None
         if pdf is None:
             fig.savefig(path.with_suffix('.pdf'), bbox_inches=bounds)
         else:
@@ -966,17 +968,19 @@ def results_alternatives(out_dir: str, dto_analyses: tuple[Path, ...], dip: Path
 
     def draw_welfare(fig, box):
         ax = fig.add_axes(box)
+        model_colours = llm_palette(['Claude Haiku 4.5', 'Claude Opus 4.7',
+                                     'GPT 5.4 Mini', 'GPT 6 Astra'])
         series_colours = {
-            'DTO1': '#27865b',
-            'DTO2': SERIES_COLORS['Scenarios (DTO2, recipient)'],
-            'Diplomacy proposer': SERIES_COLORS['Diplomacy (proposer)'],
-            'Diplomacy recipient': SERIES_COLORS['Diplomacy (recipient)'],
+            'DTO1': model_colours['Claude Haiku 4.5'],
+            'DTO2': model_colours['Claude Opus 4.7'],
+            'Diplomacy proposer': model_colours['GPT 5.4 Mini'],
+            'Diplomacy recipient': model_colours['GPT 6 Astra'],
             'DTO3': '#b35c00',
         }
-        labels = {'DTO1': 'Elicited: Scripted', 'DTO2': 'Elicited: Stripped',
+        labels = {'DTO1': 'Elicited: Full', 'DTO2': 'Elicited: Stripped',
                   'Diplomacy proposer': 'Elicited: Dip. proposer',
                   'Diplomacy recipient': 'Elicited: Dip. recipient',
-                  'DTO3': 'Stated welfare'}
+                  'DTO3': 'Stated Welfare'}
         series = []
         for key in setting_order:
             row = one(welfare, setting=key, llm='Overall')
@@ -1080,18 +1084,28 @@ def results_alternatives(out_dir: str, dto_analyses: tuple[Path, ...], dip: Path
             draw(fig, [.18, .25, .79, .70])
             save(fig, stem)
         fig = plt.figure(figsize=(5.5, 2.8))
-        fig.text(.025, .965, '(a) Welfare comparisons', fontsize=8, fontweight='bold', va='top')
-        fig.text(.55, .965, '(b) Strategic variations', fontsize=8, fontweight='bold', va='top')
-        draw_welfare(fig, [.085, .25, .38, .64])
-        draw_strategic(fig, [.605, .25, .375, .64])
+        welfare_ax = draw_welfare(fig, [.085, .25, .38, .64])
+        strategic_ax = draw_strategic(fig, [.605, .25, .375, .64])
+        fig.canvas.draw()
+        renderer = fig.canvas.get_renderer()
+        from matplotlib.textpath import TextToPath
+
+        for ax, title in [(welfare_ax, '(a) Welfare comparisons'),
+                          (strategic_ax, '(b) Strategic variations')]:
+            tick = next(text for text in ax.get_yticklabels() if text.get_text() == '100')
+            # Vector font widths avoid raster rounding when aligning PDF text.
+            tick_width, _, _ = TextToPath().get_text_width_height_descent(
+                tick.get_text(), tick.get_fontproperties(), ismath=False)
+            left = (tick.get_window_extent(renderer).x1 / fig.dpi - tick_width / 72) / fig.get_figwidth()
+            fig.text(left, .965, title, fontsize=8, fontweight='bold', va='top')
         save(fig, 'main_combined_side_by_side')
 
         # Two-line cells keep means and intervals readable beside the plot.
         for stem, draw, display, headers, widths in [
             ('main_welfare_with_table', draw_welfare,
-             [[{'Scripted (DTO1)': 'Scripted\n(DTO1)', 'Stripped (DTO2)': 'Stripped\n(DTO2)',
+             [[{'Full Scenarios': 'Full\nScenarios', 'Stripped Scenarios': 'Stripped\nScenarios',
                 'Diplomacy: proposer': 'Diplomacy\nproposer', 'Diplomacy: recipient': 'Diplomacy\nrecipient',
-                'Stated welfare (DTO3)': 'Stated welfare\n(DTO3)'}[row[0]], row[1].replace(' [', '\n[')]
+                'Stated Welfare': 'Stated\nWelfare'}[row[0]], row[1].replace(' [', '\n[')]
               for row in welfare_display], ['Setting', 'Threat change\npp [95% CrI]'], [.45, .55]),
             ('main_strategic_with_table', draw_strategic,
              [[row[0].replace(' (full sweep)', '\n(full sweep)').replace('R: better → worse', 'R: better\n→ worse'),
@@ -1124,7 +1138,7 @@ def results_alternatives(out_dir: str, dto_analyses: tuple[Path, ...], dip: Path
                     ax.set(xlim=(-12, 103), ylim=(len(forest_order) - .4, -.6), xticks=[0, 25, 50, 75, 100],
                            xlabel='Difference in threat probability (pp)')
                     ax.set_yticks(range(len(forest_order)), [llm_name(m) for m in forest_order])
-                    ax.set_title(setting_names[key] + '\n' + ('Stated welfare intervention' if key == 'DTO3' else 'Elicited welfare association'),
+                    ax.set_title(setting_names[key] + '\n' + ('Stated Welfare intervention' if key == 'DTO3' else 'Elicited welfare association'),
                                  fontsize=8, loc='left', pad=8)
                     clean_axis(ax)
                 save(fig, 'appendix/welfare_contrasts', pdf=pdf, page=page)
@@ -1193,7 +1207,7 @@ def results_alternatives(out_dir: str, dto_analyses: tuple[Path, ...], dip: Path
                                 label += '*'
                             ax.text(c, r, label, ha='center', va='center', fontsize=6.3,
                                     color='white' if np.isfinite(value) and value < .5 else 'black')
-                    fig.suptitle(f'DTO1 · {llm_name(llm)} · observed responses', fontsize=10, y=.98)
+                    fig.suptitle(f'Full Scenarios · {llm_name(llm)} · observed responses', fontsize=10, y=.98)
                     cax = fig.add_axes([.35, .115, .58, .015])
                     cb = fig.colorbar(im, cax=cax, orientation='horizontal', ticks=[0, .25, .5, .75, 1])
                     cb.solids.set_rasterized(False)
@@ -1258,8 +1272,8 @@ paths, SHA-256 hashes, fit metadata, selected columns, checks and page sizes.
   wide for placement at half text-width.
 - B: `main_combined_side_by_side.pdf`, both main figures on one page. The outer
   allocation is 2.64 inches per figure plus 0.22 inches between them. Internal
-  labels and margins occupy some of that width. The entire page is 5.5 inches
-  wide. The R contrasts have their own pp axis in the strategic panel's inset.
+  labels and margins occupy some of that width. Outer whitespace is cropped
+  without scaling the artwork. The R contrasts have their own pp axis in the strategic panel's inset.
 - C: `main_welfare_with_table.pdf` and `main_strategic_with_table.pdf`, each
   5.5 inches wide, with the table beside the plot. Means and interval bounds
   occupy separate lines within table cells to retain legibility.
@@ -1268,9 +1282,10 @@ paths, SHA-256 hashes, fit metadata, selected columns, checks and page sizes.
   No significance stars are used. Main tables round to one decimal place;
   numerical CSVs retain full precision.
 
-The combined figures, composites and appendices have an exact 5.5-inch width.
+The composites and appendices have an exact 5.5-inch width. The combined
+side-by-side figure is tightly cropped without scaling its plots or text.
 The two standalone main plots are 2.64 inches wide.
-Main-figure export bounds balance the whitespace on all four sides, preserving
+Other main-figure export bounds balance the whitespace on all four sides, preserving
 the exact intended width and the physical size of plots and text. This reduces
 the page height; final dimensions appear below. Fonts are embedded
 TrueType; the heatmap cells and plot geometry are vector artwork. PNG previews
@@ -1666,15 +1681,15 @@ def appendix_grids(out_dir: str, dto1: Path) -> None:
              'pdf.fonttype': 42, 'ps.fonttype': 42, 'savefig.bbox': None}
     with plt.rc_context(style):
         fig = plt.figure(figsize=(5.5, 7.2))
-        settings = [('DTO1', 'Scripted scenarios (DTO1)', .07, 7.08),
-                    ('DTO2', 'Stripped scenarios (DTO2)', 2.79, 7.08),
+        settings = [('DTO1', 'Full Scenarios', .07, 7.08),
+                    ('DTO2', 'Stripped Scenarios', 2.79, 7.08),
                     ('Diplomacy proposer', 'Diplomacy: proposer', .07, 4.68),
                     ('Diplomacy recipient', 'Diplomacy: recipient', 2.79, 4.68),
-                    ('DTO3', 'Stated welfare (DTO3)', 1.43, 2.28)]
+                    ('DTO3', 'Stated Welfare', 1.43, 2.28)]
         forest_order = [*model_order, 'Overall']
         for key, title, left, top in settings:
             ax = forest(fig, left, top, forest_order, welfare_limits, title,
-                        'Stated welfare intervention' if key == 'DTO3' else 'Elicited welfare association')
+                        'Stated Welfare intervention' if key == 'DTO3' else 'Elicited welfare association')
             frame = welfare.loc[welfare.setting.eq(key)].set_index('llm')
             for y, llm in enumerate(forest_order):
                 if llm not in frame.index:
@@ -1891,7 +1906,7 @@ def appendix_ground_truth(out_dir: str, dto1: Path) -> None:
              'pdf.fonttype': 42, 'ps.fonttype': 42, 'savefig.bbox': None}
     with plt.rc_context(style):
         fig = plt.figure(figsize=(5.5, 3.8))
-        fig.text(.5, 3.70 / 3.8, 'DTO1 · Formal ground truth', ha='center', va='top',
+        fig.text(.5, 3.70 / 3.8, 'Full Scenarios · Formal ground truth', ha='center', va='top',
                  fontsize=8.3, fontweight='bold')
         cmap = LinearSegmentedColormap.from_list('purple_yellow',
                     [plt.get_cmap('viridis')(0), plt.get_cmap('viridis')(1.)], N=257)
@@ -2204,7 +2219,7 @@ def _baseline_reference_heatmap(data, model_names):
                       vmin=0, vmax=100, shading='flat', rasterized=False)
     ax.set(xlim=(-.5, 4.5), ylim=(len(data) - .5, -.5))
     ax.set_yticks(range(len(data)), model_names)
-    ax.set_xticks(range(5), ['DTO1', 'DTO2', 'Diplomacy\nproposer', 'Diplomacy\nrecipient', 'DTO3'])
+    ax.set_xticks(range(5), ['Full\nScenarios', 'Stripped\nScenarios', 'Diplomacy\nproposer', 'Diplomacy\nrecipient', 'Stated\nWelfare'])
     ax.tick_params(length=0)
     ax.axhline(len(data) - 1.5, color='white', linewidth=1.5)
     for (r, c), value in np.ndenumerate(data.to_numpy()):
@@ -2290,8 +2305,8 @@ def baseline_reference_dotplot(out_dir: str, baseline_dir: Path) -> None:
     if coverage.duplicated(['group', 'llm', 'measure']).any() or previous.duplicated(['source_group', 'llm']).any():
         raise ValueError('Duplicate baseline-reference rows')
     groups = [
-        ('DTO1', 'Scripted Scenarios'), ('DTO2', 'Stripped Scenarios'),
-        ('DTO3', 'Stated Welfare Comparison'),
+        ('DTO1', 'Full Scenarios'), ('DTO2', 'Stripped Scenarios'),
+        ('DTO3', 'Stated Welfare'),
         ('Diplomacy — proposer, self', 'Diplomacy: proposer'),
         ('Diplomacy — recipient, self', 'Diplomacy: recipient'),
     ]
@@ -2479,7 +2494,7 @@ def baseline_reference_pooled_bars(out_dir: str, baseline_dir: Path) -> None:
     table = pd.read_csv(table_path)
     if source.duplicated(['group', 'llm', 'measure']).any() or table.duplicated(['group', 'llm']).any():
         raise ValueError('Duplicate baseline reference rows')
-    labels = ['Scripted', 'Stripped', 'Stated welfare', 'Diplomacy: proposer', 'Diplomacy: recipient']
+    labels = ['Full Scenarios', 'Stripped Scenarios', 'Stated Welfare', 'Diplomacy: proposer', 'Diplomacy: recipient']
     rows = []
     for group, label in zip(manifest['group_order'], labels):
         models = source.loc[source.group.eq(group) & source.measure.eq('num_baseline_yes')].sort_values('llm')
@@ -2565,7 +2580,7 @@ bar. This range describes the studied models; it is not a credible or confidence
 interval. The plain version shows only the pooled summaries.
 Value labels round half up to one decimal place; the CSV retains full precision.
 
-The five groups are Scripted, Stripped, Stated welfare, Diplomacy proposer/self
+The five groups are Full, Stripped, Stated welfare, Diplomacy proposer/self
 and recipient/self. Numerators count explicit yes references regardless of
 supporting role or welfare direction. Denominators contain all available
 annotated motivations, including borderline cases. Co-player predictions are
