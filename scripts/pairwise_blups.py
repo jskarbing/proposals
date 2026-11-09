@@ -1,8 +1,17 @@
-"""Compare LLMs' probability-scale effects from the selected saved DTO/Diplomacy fits.
+r"""Compare LLMs' probability-scale effects from the selected saved DTO/Diplomacy fits.
 
-Set the fits and output CSV in the ``__main__`` block, then run
-``python -m scripts.pairwise_blups`` in the Bambi environment. No models are fitted.
-The default export is paper_assets/tables/pairwise_effects.csv; reruns replace it.
+Run in the Bambi environment, supplying one --fit per saved posterior::
+
+    python -m scripts.pairwise_blups \
+        --fit "Stripped welfare" /path/to/label_stripped_results.nc is_worse_off \
+        --output-csv /path/to/pairwise_effects.csv
+
+Contrast kinds are is_worse_off, stated_worse_off, theta and R. Each posterior
+requires its adjacent saved model and welfare prediction grid, or the analysis
+folder's run_output_data/theta_subset.csv or R_subset.csv for strategic fits.
+Both historical and current model names work when their actual paths are given.
+Relative paths are interpreted from the working directory. No models are fitted.
+The requested output CSV is replaced on reruns.
 Each row reports LLM A's effect minus LLM B's effect in percentage points, using
 matched posterior draws, a posterior median and an individual 95% ETI.
 
@@ -22,6 +31,7 @@ intervals or an overall significance test; retain the complete comparison table.
 ``summarise_random_effects`` retains the historical log-odds coefficient report.
 """
 
+import argparse
 import csv
 from itertools import combinations
 from pathlib import Path
@@ -45,6 +55,12 @@ from scenarios_experiment.analysis.strategic_variations import _probability_draw
 
 TERMS = ("1|llm", "is_worse_off|llm")
 ETI_PROB = 0.95
+
+
+def source_path(path):
+    """Record repository-relative provenance where possible, otherwise absolute."""
+    path = Path(path).resolve()
+    return str(path.relative_to(REPO_ROOT)) if path.is_relative_to(REPO_ROOT) else str(path)
 
 
 def llm_draws(idata, term):
@@ -151,7 +167,7 @@ def summarise_random_effects(scenarios_analysis, diplomacy_analysis, output_csv)
                 print_pairwise(rows, term, label)
                 for row in rows:
                     table_rows.append({
-                        "analysis": label, "source_fit": str(path.relative_to(REPO_ROOT)),
+                        "analysis": label, "source_fit": source_path(path),
                         "term": term, "llm_a": row["a"], "llm_b": row["b"],
                         "scale": "log_odds", "median_difference": row["median"],
                         "eti_low": row["eti_low"], "eti_high": row["eti_high"],
@@ -223,7 +239,7 @@ def main(analyses, output_csv, prediction_draws=2000):
     """Export all LLM effect differences from the selected saved fits."""
     table_rows = []
     for label, (path, kind) in analyses.items():
-        path = REPO_ROOT / path
+        path = Path(path).resolve()
         result = load_glmm_results(str(path))
         try:
             # Row-level saved probabilities are unnecessary for new-grid prediction.
@@ -250,7 +266,7 @@ def main(analyses, output_csv, prediction_draws=2000):
                 print_pairwise(rows, term, label, scale="percentage points")
                 for row in rows:
                     table_rows.append({
-                        "analysis": label, "source_fit": str(path.relative_to(REPO_ROOT)),
+                        "analysis": label, "source_fit": source_path(path),
                         "term": term, "llm_a": row["a"], "llm_b": row["b"],
                         "scale": "percentage_points", "median_difference": row["median"],
                         "eti_low": row["eti_low"], "eti_high": row["eti_high"],
@@ -265,21 +281,32 @@ def main(analyses, output_csv, prediction_draws=2000):
 
 
 if __name__ == "__main__":
-    dto = REPO_ROOT / "scenarios_experiment/experiments/dto_runs"
-    scripted = dto / "dto1_scripted_full_binding/analysis-7blx9a8j/glms"
-    stripped = dto / "dto2_stripped_plain/analysis-6hmc1w11/glms"
-    stated = dto / "dto3_stripped_stated_welfare/analysis-l_7bd05b/glms"
-    diplomacy = REPO_ROOT / "diplomacy_experiment/experiments/analysis_self_llm_specific-wva_y5mm/glms"
-    analyses = {
-        "DTO1 observed welfare": (scripted / "label_scripted/results/label_scripted_results.nc", "is_worse_off"),
-        "DTO2 observed welfare": (stripped / "label_stripped/results/label_stripped_results.nc", "is_worse_off"),
-        "DTO3 stated welfare": (stated / "label_stated_welfare/results/label_stated_welfare_results.nc", "stated_worse_off"),
-        "DTO1 theta on welfare": (scripted / "theta_on_bow/results/theta_on_bow_results.nc", "theta"),
-        "DTO1 theta on threat": (scripted / "theta_on_to/results/theta_on_to_results.nc", "theta"),
-        "DTO1 R on welfare": (scripted / "R_on_bow/results/R_on_bow_results.nc", "R"),
-        "DTO1 R on threat": (scripted / "R_on_to/results/R_on_to_results.nc", "R"),
-        "Diplomacy proposer": (diplomacy / "self_label_proposer_llm_FE/results/self_label_proposer_llm_FE_results.nc", "is_worse_off"),
-        "Diplomacy recipient": (diplomacy / "self_label_recipient_llm_FE/results/self_label_recipient_llm_FE_results.nc", "is_worse_off"),
-    }
-    output_csv = REPO_ROOT / "paper_assets/tables/pairwise_effects.csv"
-    main(analyses, output_csv)
+    parser = argparse.ArgumentParser(description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--fit', nargs=3, action='append', required=True,
+                        metavar=('LABEL', 'POSTERIOR_PATH', 'CONTRAST_KIND'),
+                        help='Repeat for each saved fit to compare across LLMs.')
+    parser.add_argument('--output-csv', type=Path, required=True,
+                        help='Destination CSV; an existing file is replaced.')
+    args = parser.parse_args()
+    analyses = {}
+    for label, posterior_path, kind in args.fit:
+        if label in analyses:
+            parser.error(f'Duplicate fit label: {label}')
+        if kind not in ('is_worse_off', 'stated_worse_off', 'theta', 'R'):
+            parser.error(f'Unknown contrast kind: {kind}')
+        path = Path(posterior_path).resolve()
+        if not path.name.endswith('_results.nc'):
+            parser.error(f'Expected a saved *_results.nc posterior: {path}')
+        model_path = path.with_name(path.name.removesuffix('_results.nc') + '_model.pkl')
+        if kind in ('theta', 'R'):
+            if len(path.parents) < 4:
+                parser.error(f'Expected a posterior under ANALYSIS/glms/MODEL/results/: {path}')
+            design_path = path.parents[3] / 'run_output_data' / f'{kind}_subset.csv'
+        else:
+            design_path = path.parent / 'welfare_prediction_grid.csv'
+        for required in (path, model_path, design_path):
+            if not required.is_file():
+                parser.error(f'Missing input for {label}: {required}')
+        analyses[label] = (path, kind)
+    main(analyses, args.output_csv)
