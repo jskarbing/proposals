@@ -15,8 +15,8 @@ diplomacy_experiment/
 ├── experiment_design/                     # model assignments and saved run commands
 │   └── balance_game_positions.py           # balances model assignments across positions
 ├── experiments/
-│   ├── analysis/                          # combined data and saved analysis results
-│   └── game*/                             # twelve saved games and experiment outputs
+│   ├── analysis*/                         # combined data and saved analysis results
+│   └── game*/                             # game data and experiment outputs
 └── interrogation/
     ├── prompts/                           # context and role/perspective questions
     ├── interrogate_proposals.py            # queries the original proposer and recipient
@@ -25,7 +25,10 @@ diplomacy_experiment/
 
 Saved game data and outputs live under `experiments/game*/`. The commands below use
 `results/<game_folder>/` at the repository root as an example location for new runs;
-use the saved game paths when working with the existing experiments.
+use the saved game paths when working with existing experiments.
+
+Experiment and analysis outputs are shared separately from the source code
+(see links in the [repository README](../README.md#paper-and-accompanying-outputs)).
 
 ## Setup
 
@@ -293,5 +296,5 @@ From Python, use `analyse(paths, save_path=None, raw_plots=True, fit_models=True
 fit_self=True, fit_coplayer=False)`; for co-player-only fitting, set
 `fit_self=False, fit_coplayer=True`.
 
-For saved model specifications, analysis history and data caveats, see the
-[analysis results README](experiments/analysis/README.md).
+Saved model specifications, analysis history and data caveats are documented in
+the READMEs accompanying the archived outputs.

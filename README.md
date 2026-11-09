@@ -11,7 +11,8 @@ The two experiments use **separate conda environments** with incompatible depend
 
 This repository contains the experiment and analysis code. Links to the paper
 and its separately hosted experiment and analysis outputs will be added when
-available.
+available. Experiment outputs under each package’s `experiments/` directory and
+generated `paper_assets/` are ignored by Git and shared separately.
 
 The paper uses the following names for the three Scenarios datasets:
 

@@ -36,16 +36,18 @@ Analysis outputs use this layout:
 experiments/<name>/
 ├── input/             # Exact dataset.jsonl and provenance manifest.json
 ├── run_logs/          # Inspect AI evaluation logs
-├── run_output_data/   # Exported responses and aggregated analysis inputs
-├── glms/
-│   └── label_full/
-│       ├── results/   # Fitted model, posterior and summary tables
-│       └── plots/     # Model diagnostics and predictions
-└── plots/             # Agreement and descriptive figures
+├── run_output_data/   # Exported responses
+└── analysis-<timestamp>/
+    ├── run_output_data/   # Prepared inputs and response coverage reports
+    ├── glms/
+    │   └── <model>/
+    │       ├── results/   # Fitted model, posterior and summary tables
+    │       └── plots/     # Model diagnostics and predictions
+    └── plots/             # Agreement and descriptive figures
 ```
 
-See [the experiment index](experiments/README.md) for the saved runs, their design
-changes and analysis-directory conventions.
+Experiment and analysis outputs are shared separately from the source code
+(see links in the [repository README](../README.md#paper-and-accompanying-outputs)).
 
 ## Setup
 
@@ -286,11 +288,10 @@ The shared forest and probability-of-direction plots warn and skip plotting for
 multi-level coefficient arrays until their pooling calculation is corrected.
 Use separate coefficient summary rows meanwhile. The remaining analysis continues.
 The entry point fits models afresh and has no saved-fit resumption option.
-Exploratory DTO analyses are archived under each dataset's `trial_runs/` directory;
-new runs do not overwrite them.
+New runs receive their own timestamped output directory.
 
 Historical specifications require the formulas and input data documented in the
-[experiment READMEs](experiments/README.md#reusing-saved-analyses).
+READMEs accompanying those archived outputs.
 
 ### Recovering a historical dataset
 
