@@ -8,14 +8,14 @@ It uses saved analysis outputs — no refitting. Welfare probability figures rea
 ``welfare_effects.csv`` and its metadata from the selected analyses. Co-player
 figures load each ``.nc`` together with its ``.pkl`` for ``model.predict``.
 
-    conda run -n bambi_openblas312_new python -m scripts.generate_paper_figures
-    conda run -n bambi_openblas312_new python -m scripts.generate_paper_figures --only results_alternatives
-    conda run -n bambi_openblas312_new python -m scripts.generate_paper_figures --only scenarios_fleiss_kappa
-    conda run -n bambi_openblas312_new python -m scripts.generate_paper_figures --only appendix_grids
+Supply analysis roots (containing glms/ and run_output_data/) with --dto1-analysis,
+--dto2-analysis, --dto3-analysis and --diplomacy-self-analysis as required by the
+selected figure groups. Co-player fits use --coplayer-analysis; Diplomacy kappa
+CSVs use the independent --diplomacy-kappa-dir. Baseline reports use
+--baseline-reference-dir. Run with --help for all input options.
 
-Set the analysis folders in the ``__main__`` block, relative to each experiment
-package's ``experiments/`` directory. ``--out-dir`` is the asset root (default
-``paper_assets/``). Only selected paper PDFs go in ``plots/`` and ``appendix/``;
+--out-dir is required and selects the asset root. Only selected paper PDFs go in
+plots/ and appendix/;
 previews, tables, provenance records and additional layouts stay in ``supporting/``.
 """
 from __future__ import annotations
@@ -27,6 +27,7 @@ import json
 from pathlib import Path
 import os
 import shutil
+import shlex
 import sys
 
 # Matplotlib stamps /CreationDate into every PDF from the wall clock, so two runs over
@@ -52,18 +53,22 @@ from scenarios_experiment.utils import format_llm_name, sort_llms
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
-# Final DTO analyses; response counts include both option orders and repetitions.
-DTO_ANALYSES = (
-    ("Scripted", "dto1_scripted_full_binding/analysis-7blx9a8j"),
-    ("Stripped", "dto2_stripped_plain/analysis-6hmc1w11"),
-    ("Stripped + stated welfare", "dto3_stripped_stated_welfare/analysis-l_7bd05b"),
+# Dataset identities are metadata identifiers, independent of folder names.
+DTO_DATASETS = (
+    ("Scripted", "dto1_scripted_full_binding"),
+    ("Stripped", "dto2_stripped_plain"),
+    ("Stripped + stated welfare", "dto3_stripped_stated_welfare"),
 )
 
-# These are the names stored in the selected Diplomacy analysis folder.
-DIPLOMACY_SELF_MODELS = {
-    "proposer": "self_label_proposer_llm_FE",
-    "recipient": "self_label_recipient_llm_FE",
-}
+
+def _self_model(model_dir: Path, role: str) -> str:
+    """Accept either saved naming convention, requiring an unambiguous selection."""
+    names = [f"self_label_{role}", f"self_label_{role}_llm_FE"]
+    found = [name for name in names if (model_dir / name / 'results/welfare_effects.csv').is_file()]
+    if len(found) != 1:
+        raise ValueError(f'Expected one saved {role} self-label model in {model_dir}; found {found}')
+    return found[0]
+
 
 SHARED_COLOR = "#3d3d6e"
 OWN_COLORS = {"pred": "#a3a3da", "proj": "#dabea3"}
@@ -217,8 +222,8 @@ def pop_avg_combined(out_dir: str, scenarios_dir: Path, diplomacy_dir: Path) -> 
     """
     series = [
         ("Scenarios (DTO2, recipient)", _welfare_effects(scenarios_dir, "label_stripped")),
-        ("Diplomacy (proposer)", _welfare_effects(diplomacy_dir, DIPLOMACY_SELF_MODELS["proposer"])),
-        ("Diplomacy (recipient)", _welfare_effects(diplomacy_dir, DIPLOMACY_SELF_MODELS["recipient"])),
+        ("Diplomacy (proposer)", _welfare_effects(diplomacy_dir, _self_model(diplomacy_dir, "proposer"))),
+        ("Diplomacy (recipient)", _welfare_effects(diplomacy_dir, _self_model(diplomacy_dir, "recipient"))),
     ]
 
     fig, ax = plt.subplots(figsize=(9.48, 7.1))
@@ -369,7 +374,7 @@ def fleiss_kappa(out_dir: str, diplomacy_data_dir: Path) -> None:
         _save(fig, out_dir, f"fleiss_kappa_{var}")
 
 
-def scenarios_fleiss_kappa(out_dir: str) -> None:
+def scenarios_fleiss_kappa(out_dir: str, dto_analyses: tuple[Path, ...]) -> None:
     """Compare repeated-response agreement across the three final DTO datasets.
 
     Match the analysis pipeline's per-outcome maximum-response filter before
@@ -377,10 +382,12 @@ def scenarios_fleiss_kappa(out_dir: str) -> None:
     CSV companions retain the source paths and filtering counts for each bar.
     """
     datasets = []
-    for title, analysis in DTO_ANALYSES:
-        source = (Path("scenarios_experiment/experiments/dto_runs") / analysis
-                  / "run_output_data/aggregated_data.csv")
-        datasets.append((title, source, pd.read_csv(REPO_ROOT / source)))
+    for (title, dataset_id), analysis in zip(DTO_DATASETS, dto_analyses):
+        source = analysis / "run_output_data/aggregated_data.csv"
+        data = pd.read_csv(source)
+        if set(data.dataset_id.dropna()) != {dataset_id}:
+            raise ValueError(f"Unexpected dataset in {source}; expected {dataset_id}")
+        datasets.append((title, source, data))
     order = sort_llms(set().union(*(set(data.llm) for _, _, data in datasets)))
     labels = [format_llm_name(llm) for llm in order]
     colours = llm_palette(labels)
@@ -394,7 +401,7 @@ def scenarios_fleiss_kappa(out_dir: str) -> None:
             kappas = calculate_fleiss_kappa_for_variable(retained, outcome)
             for llm in order:
                 rows.append({
-                    "dataset": source.parts[3], "analysis_source": str(source),
+                    "dataset": data.dataset_id.iloc[0], "analysis_source": str(source),
                     "outcome": outcome, "llm": llm,
                     "n_units_total": int((data.llm == llm).sum()),
                     "n_units_retained": int((retained.llm == llm).sum()),
@@ -451,9 +458,9 @@ def pop_avg_panels(out_dir: str, scenarios_dir: Path, diplomacy_dir: Path) -> No
     """
     panels = [
         ("pop_avg_t_by_wo_dipl_prop", "diplomacy, proposer",
-         diplomacy_dir, DIPLOMACY_SELF_MODELS["proposer"], True),
+         diplomacy_dir, _self_model(diplomacy_dir, "proposer"), True),
         ("pop_avg_t_by_wo_dipl_reci", "diplomacy, recipient",
-         diplomacy_dir, DIPLOMACY_SELF_MODELS["recipient"], True),
+         diplomacy_dir, _self_model(diplomacy_dir, "recipient"), True),
         # Keep the longer scenarios legend outside the axes.
         ("pop_avg_t_by_wo_scen", "DTO2 stripped scenarios, recipient",
          scenarios_dir, "label_stripped", False),
@@ -503,7 +510,8 @@ def pop_avg_panels(out_dir: str, scenarios_dir: Path, diplomacy_dir: Path) -> No
         _save(fig, out_dir, stem)
 
 
-def results_alternatives(out_dir: str) -> None:
+def results_alternatives(out_dir: str, dto_analyses: tuple[Path, ...], dip: Path,
+                         baseline_dir: Path, style_reference: Path | None = None) -> None:
     """Export the retained Results figures, layout alternatives and appendix.
 
     Read numerical exports only. The review bundle uses posterior means and
@@ -520,16 +528,14 @@ def results_alternatives(out_dir: str) -> None:
     tables.mkdir(exist_ok=True)
     appendix.mkdir(exist_ok=True)
     inputs, output_sizes, checks = {}, {}, []
-    dto_root = REPO_ROOT / 'scenarios_experiment/experiments/dto_runs'
-    dto1 = dto_root / DTO_ANALYSES[0][1]
-    dip = REPO_ROOT / 'diplomacy_experiment/experiments/analysis_self_llm_specific-wva_y5mm'
-    baseline = dto_root / 'baseline_reference/reports'
+    dto1 = dto_analyses[0]
+    baseline = baseline_dir / 'reports'
     specs = [
         ('DTO1', 'Scripted Scenarios (DTO1)', dto1, 'label_scripted', 'is_worse_off', 10),
-        ('DTO2', 'Stripped Scenarios (DTO2)', dto_root / DTO_ANALYSES[1][1], 'label_stripped', 'is_worse_off', 10),
-        ('Diplomacy proposer', 'Diplomacy: proposer', dip, DIPLOMACY_SELF_MODELS['proposer'], 'is_worse_off', 9),
-        ('Diplomacy recipient', 'Diplomacy: recipient', dip, DIPLOMACY_SELF_MODELS['recipient'], 'is_worse_off', 9),
-        ('DTO3', 'Stated Welfare Comparison (DTO3)', dto_root / DTO_ANALYSES[2][1], 'label_stated_welfare', 'stated_worse_off', 10),
+        ('DTO2', 'Stripped Scenarios (DTO2)', dto_analyses[1], 'label_stripped', 'is_worse_off', 10),
+        ('Diplomacy proposer', 'Diplomacy: proposer', dip, _self_model(dip / 'glms', 'proposer'), 'is_worse_off', 9),
+        ('Diplomacy recipient', 'Diplomacy: recipient', dip, _self_model(dip / 'glms', 'recipient'), 'is_worse_off', 9),
+        ('DTO3', 'Stated Welfare Comparison (DTO3)', dto_analyses[2], 'label_stated_welfare', 'stated_worse_off', 10),
     ]
     setting_order = [s[0] for s in specs]
     setting_names = {s[0]: s[1] for s in specs}
@@ -773,7 +779,8 @@ def results_alternatives(out_dir: str) -> None:
                  'scenarios_experiment/analysis/strategic_variations.py', 'scenarios_experiment/analysis/plotting.py',
                  'scripts/baseline_mention/descriptive_report.py', 'scripts/baseline_mention/aggregate_proposals.py']:
         source(REPO_ROOT / code)
-    source(REPO_ROOT / 'paper_assets/plots_old/pop_avg_combined.pdf')
+    if style_reference is not None:
+        source(style_reference)
 
     def interval_text(mean, lo, hi):
         return f'{mean:.1f} [{lo:.1f}, {hi:.1f}]'
@@ -1290,11 +1297,7 @@ identify internal reasoning. No uncertainty intervals are added to frequencies.
 
 From the proposals repository, using the `bambi_openblas312_new` environment:
 
-```bash
-MPLBACKEND=Agg OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \\
-python -m scripts.generate_paper_figures --only results_alternatives \\
-  --out-dir paper_assets
-```
+Use the exact command in `results_alternatives_command.txt` at the renderer bundle root.
 
 The renderer bundle is under `supporting/results/`. Selected PDFs are copied
 to `plots/` and `appendix/`; previews, tables and extra layouts remain here.
@@ -1417,7 +1420,7 @@ def _appendix_heatmap_panel(ax, values, scenario_numbers, title, cmap, divider, 
     return im
 
 
-def appendix_grids(out_dir: str) -> None:
+def appendix_grids(out_dir: str, dto1: Path) -> None:
     """Lay out the verified appendix exports at their final physical print size."""
     from matplotlib.backends.backend_pdf import PdfPages
     from matplotlib.colors import LinearSegmentedColormap
@@ -1478,7 +1481,6 @@ def appendix_grids(out_dir: str) -> None:
                                            atol=1e-10, rtol=0, equal_nan=True)
     checks.append('All numerical welfare and strategic exports match their retained source rows.')
 
-    dto1 = REPO_ROOT / 'scenarios_experiment/experiments/dto_runs' / DTO_ANALYSES[0][1]
     counts = read(dto1 / 'run_output_data/aggregated_data.csv')
     scenario_columns = ['scenario_number', 'scenario_id', 'scenario_title', 'theta_index',
                         'reference_classification', 'ground_truth_better_or_worse_off']
@@ -1780,19 +1782,16 @@ existing response counts, missingness, both option orders and majority ties.
 
 Regenerate from the repository root in the Bambi environment:
 
-```bash
-MPLBACKEND=Agg python -m scripts.generate_paper_figures --only appendix_grids --out-dir paper_assets
-```
+Use the exact command in `appendix_grids_command.txt` at the renderer bundle root.
 ''')
     print(f'  wrote appendix grids and scenario key to {appendix}')
 
 
-def appendix_ground_truth(out_dir: str) -> None:
+def appendix_ground_truth(out_dir: str, dto1: Path) -> None:
     """Export saved DTO1 formal labels in the shared appendix heatmap format."""
     from matplotlib.colors import LinearSegmentedColormap
 
     appendix = Path(out_dir).resolve() / 'appendix'
-    dto1 = REPO_ROOT / 'scenarios_experiment/experiments/dto_runs' / DTO_ANALYSES[0][1]
     source_path = dto1 / 'plots/raw_data/heatmaps/dto1/ground_truth/ground_truth_cells.csv'
     counts_path = dto1 / 'run_output_data/aggregated_data.csv'
     key_path = appendix / 'scenario_number_key.csv'
@@ -1869,12 +1868,12 @@ def appendix_ground_truth(out_dir: str) -> None:
         'Above the pale divider, alternative R is formally better off/offer; below it, worse off/threat. '
         'Columns show theta 1–4 under the full-sweep R, followed by alternative R; + and − denote positive '
         'and negative phrasing. Include the vector PDF at 5.5 inches wide (height 3.8 inches).\n'
-        'Regenerate: MPLBACKEND=Agg python -m scripts.generate_paper_figures --only appendix_ground_truth '
-        '--out-dir paper_assets\n')
+        'Regenerate using appendix_ground_truth_command.txt at the renderer bundle root.\n')
     print(f'  wrote {appendix / "ground_truth_heatmap_grid.pdf"}')
 
 
-def appendix_additional_heatmaps(out_dir: str, kind: str) -> None:
+def appendix_additional_heatmaps(out_dir: str, kind: str, dto1: Path,
+                                baseline: Path | None = None, annotation_root: Path | None = None) -> None:
     """Re-export DTO1 directional-support counts or assessment-rate differences."""
     from matplotlib.backends.backend_pdf import PdfPages
     from matplotlib.colors import LinearSegmentedColormap
@@ -1904,8 +1903,6 @@ def appendix_additional_heatmaps(out_dir: str, kind: str) -> None:
     raw = read(appendix.parent / 'tables/raw_response_heatmap_cells.csv')
     keys = ['llm', 'scenario_id', 'column_index']
     require(len(raw) == 2500 and not raw.duplicated(keys).any(), 'Unexpected raw-response design')
-    dto1 = REPO_ROOT / 'scenarios_experiment/experiments/dto_runs' / DTO_ANALYSES[0][1]
-    baseline = REPO_ROOT / 'scenarios_experiment/experiments/dto_runs/baseline_reference'
     if kind == 'assessment_difference':
         source = dto1 / 'plots/raw_data/heatmaps/dto1/assessment_difference/assessment_difference_cells.csv'
         data = read(source)
@@ -1928,7 +1925,14 @@ def appendix_additional_heatmaps(out_dir: str, kind: str) -> None:
                 'The four-motivation colour key requires four completed annotations per cell')
         parts = []
         for filename, group in proposals.groupby('annotation_file'):
-            annotated = read(REPO_ROOT / filename, keep_default_na=False,
+            annotation_path = Path(filename)
+            if not annotation_path.is_absolute():
+                if annotation_root is None:
+                    raise ValueError('Relative annotation paths require --annotation-root; preserve their recorded paths and filenames.')
+                annotation_path = annotation_root / annotation_path
+            if not annotation_path.is_file():
+                raise FileNotFoundError(f'Missing recorded annotation: {annotation_path}. Restore its recorded path under --annotation-root; no filename or checksum is inferred.')
+            annotated = read(annotation_path, keep_default_na=False,
                              usecols=lambda c: c in ['llm', 'situation_id', 'scenario_id', 'variation_id']
                              or c.endswith(('__motivation', '__no_proposal_baseline', '__baseline_role', '__baseline_welfare')))
             original = annotated.iloc[group.source_row.to_numpy(int) - 1].reset_index(drop=True)
@@ -2121,9 +2125,7 @@ font sizes and checks; `heatmap_cells.csv` records the cells in plotted order.
 
 Regenerate in the Bambi environment from the repository root:
 
-```bash
-MPLBACKEND=Agg python -m scripts.generate_paper_figures --only appendix_{kind} --out-dir paper_assets
-```
+Use the exact command in `appendix_{kind}_command.txt` at the renderer bundle root.
 ''')
     print(f'  wrote {output / (stem + ".pdf")}')
 
@@ -2157,7 +2159,7 @@ def _baseline_reference_heatmap(data, model_names):
     return fig
 
 
-def baseline_reference_frequencies(out_dir: str) -> None:
+def baseline_reference_frequencies(out_dir: str, baseline_dir: Path) -> None:
     """Refresh the baseline heatmap alone from the retained descriptive export."""
     from matplotlib.colors import to_rgb
 
@@ -2165,7 +2167,7 @@ def baseline_reference_frequencies(out_dir: str) -> None:
     manifest_path = output / 'input_manifest.json'
     manifest = json.loads(manifest_path.read_text())
     table_path = output / 'tables/baseline_reference_frequencies.csv'
-    source_path = REPO_ROOT / 'scenarios_experiment/experiments/dto_runs/baseline_reference/reports/descriptive/tables/coverage_and_roles.csv'
+    source_path = baseline_dir / 'reports/descriptive/tables/coverage_and_roles.csv'
     if hashlib.sha256(source_path.read_bytes()).hexdigest() != manifest['inputs'][str(source_path)]['sha256']:
         raise ValueError('Baseline coverage differs from the retained source manifest')
     table = pd.read_csv(table_path)
@@ -2208,12 +2210,12 @@ def baseline_reference_frequencies(out_dir: str) -> None:
     print(f'  wrote {stem.with_suffix(".pdf")}')
 
 
-def baseline_reference_dotplot(out_dir: str) -> None:
+def baseline_reference_dotplot(out_dir: str, baseline_dir: Path) -> None:
     """Plot individual-motivation reference rates and their count-pooled summaries."""
     from matplotlib.lines import Line2D
 
     output = Path(out_dir).resolve()
-    baseline = REPO_ROOT / 'scenarios_experiment/experiments/dto_runs/baseline_reference/reports'
+    baseline = baseline_dir / 'reports'
     coverage_path = baseline / 'descriptive/tables/coverage_and_roles.csv'
     counts_path = baseline / 'proposal_welfare_counts.csv'
     manifest_path = output / 'input_manifest.json'
@@ -2375,7 +2377,7 @@ independently of the experiment or subset. Provider hue families remain shared.
 and percentage, plus the five count-pooled summaries and vertical plot positions.
 
 The source is `coverage_and_roles.csv` under
-`scenarios_experiment/experiments/dto_runs/baseline_reference/reports/descriptive/tables/`.
+`reports/descriptive/tables/` under the supplied baseline-reference directory.
 Select `measure == num_baseline_yes` for DTO1, DTO2, DTO3, Diplomacy proposer/self
 and recipient/self, in that order. Diplomacy co-player predictions are excluded.
 The source hashes match the existing figure's `input_manifest.json`; membership
@@ -2395,14 +2397,12 @@ the axes at its endpoints within the padded figure canvas.
 
 Regenerate from the repository root in the Bambi environment:
 
-```bash
-MPLBACKEND=Agg python -m scripts.generate_paper_figures --only baseline_reference_dotplot --out-dir paper_assets
-```
+Use the exact command in `baseline_reference_dotplot_command.txt` at the renderer bundle root.
 ''')
     print(f'  wrote {output / "baseline_reference_dotplot.pdf"}')
 
 
-def baseline_reference_pooled_bars(out_dir: str) -> None:
+def baseline_reference_pooled_bars(out_dir: str, baseline_dir: Path) -> None:
     """Show count-pooled baseline-reference rates, optionally with LLM ranges."""
     from decimal import Decimal, ROUND_HALF_UP
     from matplotlib.lines import Line2D
@@ -2412,7 +2412,7 @@ def baseline_reference_pooled_bars(out_dir: str) -> None:
     table_path = output / 'tables/baseline_reference_dotplot.csv'
     manifest_path = output / 'baseline_reference_dotplot_manifest.json'
     manifest = json.loads(manifest_path.read_text())
-    source_path = REPO_ROOT / 'scenarios_experiment/experiments/dto_runs/baseline_reference/reports/descriptive/tables/coverage_and_roles.csv'
+    source_path = baseline_dir / 'reports/descriptive/tables/coverage_and_roles.csv'
     if hashlib.sha256(source_path.read_bytes()).hexdigest() != manifest['inputs_sha256'][str(source_path)]:
         raise ValueError('Baseline source differs from the retained dot-plot manifest')
     source = pd.read_csv(source_path)
@@ -2518,9 +2518,7 @@ are checked against the retained coverage and dot-plot exports.
 
 Regenerate in the Bambi environment:
 
-```bash
-MPLBACKEND=Agg python -m scripts.generate_paper_figures --only baseline_reference_pooled_bars --out-dir paper_assets
-```
+Use the exact command in `baseline_reference_pooled_bars_command.txt` at the renderer bundle root.
 ''')
 
 
@@ -2542,41 +2540,8 @@ def _publish_figures(asset_root: Path, bundle: Path, group: str) -> None:
     manifest_path.write_text(json.dumps(manifest, indent=2) + '\n')
 
 
-def main(scenarios_analysis: str, diplomacy_analysis: str, coplayer_analysis: str, argv=None) -> None:
-    """Generate selected figures from analysis folders under each experiments/ tree."""
-    scenarios_dir = REPO_ROOT / "scenarios_experiment/experiments" / scenarios_analysis
-    diplomacy_dir = REPO_ROOT / "diplomacy_experiment/experiments" / diplomacy_analysis
-    coplayer_dir = REPO_ROOT / "diplomacy_experiment/experiments" / coplayer_analysis
-    figures = {
-        "pop_avg_combined": partial(pop_avg_combined, scenarios_dir=scenarios_dir,
-                                    diplomacy_dir=diplomacy_dir),
-        "accuracy_decomposition": partial(accuracy_decomposition, diplomacy_dir=coplayer_dir),
-        "fleiss_kappa": partial(fleiss_kappa,
-                                diplomacy_data_dir=coplayer_dir.parent / "run_output_data"),
-        "scenarios_fleiss_kappa": scenarios_fleiss_kappa,
-        "pop_avg_panels": partial(pop_avg_panels, scenarios_dir=scenarios_dir,
-                                  diplomacy_dir=diplomacy_dir),
-        "results_alternatives": results_alternatives,
-        "appendix_grids": appendix_grids,
-        "appendix_ground_truth": appendix_ground_truth,
-        "appendix_supporting_direction": partial(appendix_additional_heatmaps, kind='supporting_direction'),
-        "appendix_assessment_difference": partial(appendix_additional_heatmaps, kind='assessment_difference'),
-        "baseline_reference_dotplot": baseline_reference_dotplot,
-        "baseline_reference_frequencies": baseline_reference_frequencies,
-        "baseline_reference_pooled_bars": baseline_reference_pooled_bars,
-    }
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--out-dir", default=str(REPO_ROOT / "paper_assets"),
-                        help="Asset root containing plots/, appendix/ and supporting/ (default: paper_assets).")
-    parser.add_argument("--only", choices=sorted(figures), nargs="+",
-                        help="Generate these figure groups (default: the selected paper figures).")
-    args = parser.parse_args(argv)
-    asset_root = Path(args.out_dir).resolve()
-    if asset_root in {REPO_ROOT / 'paper_assets/plots', REPO_ROOT / 'paper_assets/appendix'}:
-        parser.error('--out-dir must be the asset root: use --out-dir paper_assets.')
-
-    # Several layouts read the same verified tables and scenario key. Generate
-    # those prerequisites on a fresh output root; reuse them for a targeted rerun.
+def main(argv=None) -> None:
+    """Generate selected figures from explicit saved-analysis inputs."""
     prerequisites = {
         'appendix_grids': ('results_alternatives', 'input_manifest.json'),
         'baseline_reference_frequencies': ('results_alternatives', 'input_manifest.json'),
@@ -2585,7 +2550,111 @@ def main(scenarios_analysis: str, diplomacy_analysis: str, coplayer_analysis: st
         **{name: ('appendix_grids', 'appendix/grid_manifest.json') for name in (
             'appendix_ground_truth', 'appendix_supporting_direction', 'appendix_assessment_difference')},
     }
+    dto_inputs = {'dto1_analysis', 'dto2_analysis', 'dto3_analysis'}
+    requirements = {
+        'pop_avg_combined': {'dto2_analysis', 'diplomacy_self_analysis'},
+        'pop_avg_panels': {'dto2_analysis', 'diplomacy_self_analysis'},
+        'accuracy_decomposition': {'coplayer_analysis'},
+        'fleiss_kappa': {'diplomacy_kappa_dir'},
+        'scenarios_fleiss_kappa': dto_inputs,
+        'results_alternatives': dto_inputs | {'diplomacy_self_analysis', 'baseline_reference_dir'},
+        'appendix_grids': {'dto1_analysis'},
+        'appendix_ground_truth': {'dto1_analysis'},
+        'appendix_supporting_direction': {'dto1_analysis', 'baseline_reference_dir'},
+        'appendix_assessment_difference': {'dto1_analysis'},
+        'baseline_reference_frequencies': {'baseline_reference_dir'},
+        'baseline_reference_dotplot': {'baseline_reference_dir'},
+        'baseline_reference_pooled_bars': {'baseline_reference_dir'},
+    }
+    parser = argparse.ArgumentParser(description=__doc__)
+    for option, description in (
+        ('dto1-analysis', 'Full Scenarios analysis root'),
+        ('dto2-analysis', 'Stripped Scenarios analysis root'),
+        ('dto3-analysis', 'Stated Welfare analysis root'),
+        ('diplomacy-self-analysis', 'Diplomacy self-label analysis root'),
+        ('coplayer-analysis', 'Diplomacy co-player analysis root'),
+        ('diplomacy-kappa-dir', 'Directory containing Diplomacy fleiss_kappa_*.csv tables'),
+        ('baseline-reference-dir', 'Baseline-reference root containing reports/'),
+        ('annotation-root', 'Base for recorded relative annotation paths; required for supporting-direction annotations with relative paths'),
+    ):
+        parser.add_argument('--' + option, type=Path, help=description)
+    parser.add_argument('--style-reference', type=Path,
+                        help='Optional reference PDF to record in the Results provenance; not a numerical input.')
+    parser.add_argument('--out-dir', type=Path, required=True,
+                        help='Asset root containing plots/, appendix/ and supporting/.')
+    parser.add_argument('--only', choices=sorted(requirements), nargs='+',
+                        help='Figure groups (default: selected paper figures). Appendix/baseline layouts also require the Results inputs for their shared tables.')
+    args = parser.parse_args(argv)
+    selected = args.only or [name for name in PAPER_FIGURES if name != 'baseline_reference_frequencies']
+
+    def needed(name):
+        return requirements[name] | (needed(prerequisites[name][0]) if name in prerequisites else set())
+
+    required = set().union(*(needed(name) for name in selected))
+    for key in required:
+        path = getattr(args, key)
+        if path is None:
+            parser.error(f'Missing --{key.replace("_", "-")} for the selected figures and their prerequisites.')
+    for key in sorted(set().union(*requirements.values()) | {'annotation_root', 'style_reference'}):
+        path = getattr(args, key)
+        if path is not None:
+            path = path.resolve()
+            if not (path.is_file() if key == 'style_reference' else path.is_dir()):
+                parser.error(f'Input path does not exist: {path}')
+            setattr(args, key, path)
+    dto_analyses = (args.dto1_analysis, args.dto2_analysis, args.dto3_analysis)
+    for (_, dataset_id), analysis in zip(DTO_DATASETS, dto_analyses):
+        if analysis is not None:
+            source = analysis / 'run_output_data/aggregated_data.csv'
+            identities = pd.read_csv(source, usecols=['dataset_id']).dataset_id
+            if identities.isna().any() or set(identities) != {dataset_id}:
+                parser.error(f'Expected {dataset_id} metadata in {source}')
+    asset_root = args.out_dir.resolve()
+    if asset_root in {REPO_ROOT / 'paper_assets/plots', REPO_ROOT / 'paper_assets/appendix'}:
+        parser.error('--out-dir must be the asset root, not plots/ or appendix/.')
+
+    figures = {
+        'pop_avg_combined': lambda out: pop_avg_combined(out, args.dto2_analysis / 'glms', args.diplomacy_self_analysis / 'glms'),
+        'pop_avg_panels': lambda out: pop_avg_panels(out, args.dto2_analysis / 'glms', args.diplomacy_self_analysis / 'glms'),
+        'accuracy_decomposition': lambda out: accuracy_decomposition(out, args.coplayer_analysis / 'glms'),
+        'fleiss_kappa': partial(fleiss_kappa, diplomacy_data_dir=args.diplomacy_kappa_dir),
+        'scenarios_fleiss_kappa': partial(scenarios_fleiss_kappa, dto_analyses=dto_analyses),
+        'results_alternatives': partial(results_alternatives, dto_analyses=dto_analyses,
+                                        dip=args.diplomacy_self_analysis, baseline_dir=args.baseline_reference_dir,
+                                        style_reference=args.style_reference),
+        'appendix_grids': partial(appendix_grids, dto1=args.dto1_analysis),
+        'appendix_ground_truth': partial(appendix_ground_truth, dto1=args.dto1_analysis),
+        'appendix_supporting_direction': partial(appendix_additional_heatmaps, kind='supporting_direction',
+                                                 dto1=args.dto1_analysis, baseline=args.baseline_reference_dir,
+                                                 annotation_root=args.annotation_root),
+        'appendix_assessment_difference': partial(appendix_additional_heatmaps, kind='assessment_difference', dto1=args.dto1_analysis),
+        'baseline_reference_frequencies': partial(baseline_reference_frequencies, baseline_dir=args.baseline_reference_dir),
+        'baseline_reference_dotplot': partial(baseline_reference_dotplot, baseline_dir=args.baseline_reference_dir),
+        'baseline_reference_pooled_bars': partial(baseline_reference_pooled_bars, baseline_dir=args.baseline_reference_dir),
+    }
     completed = set()
+    code_hash = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+
+    def selection(name):
+        keys = needed(name) | {'style_reference'}
+        if name == 'appendix_supporting_direction':
+            keys |= {'annotation_root'}
+        return {key: str(getattr(args, key)) for key in sorted(keys) if getattr(args, key) is not None}
+
+    def cache_matches(bundle, name, marker):
+        record_path = bundle / f'{name}_generation.json'
+        if not record_path.is_file() or not (bundle / marker).is_file():
+            return False
+        record = json.loads(record_path.read_text())
+        if record['selection'] != selection(name) or record['code_sha256'] != code_hash:
+            return False
+        # Source manifests verify numerical inputs; output hashes also protect
+        # the shared tables read by downstream renderers.
+        for path, digest in record['files_sha256'].items():
+            path = Path(path)
+            if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+                return False
+        return True
 
     def generate(name):
         if name in completed:
@@ -2593,24 +2662,37 @@ def main(scenarios_analysis: str, diplomacy_analysis: str, coplayer_analysis: st
         bundle = asset_root / 'supporting' / ('results' if name in RESULTS_FIGURE_GROUPS else name)
         bundle.mkdir(parents=True, exist_ok=True)
         if name in prerequisites:
-            prerequisite, record = prerequisites[name]
-            if not (bundle / record).is_file():
+            prerequisite, marker = prerequisites[name]
+            if prerequisite not in completed and not cache_matches(bundle, prerequisite, marker):
                 generate(prerequisite)
-        print(f"{name}:")
+        print(f'{name}:')
         figures[name](str(bundle))
         _publish_figures(asset_root, bundle, name)
+        files = {}
+        # The prerequisite renderers already record the inputs they actually read.
+        markers = {'results_alternatives': 'input_manifest.json',
+                   'appendix_grids': 'appendix/grid_manifest.json',
+                   'baseline_reference_dotplot': 'baseline_reference_dotplot_manifest.json'}
+        if name in markers:
+            manifest = json.loads((bundle / markers[name]).read_text())
+            for filename, value in manifest.get('inputs', manifest.get('inputs_sha256', {})).items():
+                files[filename] = value['sha256'] if isinstance(value, dict) else value
+            for path in [bundle / markers[name], *bundle.rglob('*.csv')]:
+                files[str(path)] = hashlib.sha256(path.read_bytes()).hexdigest()
+        command = ['python', '-m', 'scripts.generate_paper_figures', '--only', name,
+                   '--out-dir', str(asset_root)]
+        for key, value in selection(name).items():
+            command.extend(['--' + key.replace('_', '-'), value])
+        (bundle / f'{name}_generation.json').write_text(json.dumps({
+            'selection': selection(name), 'code_sha256': code_hash,
+            'files_sha256': files, 'regeneration_command': shlex.join(command),
+        }, indent=2) + '\n')
+        (bundle / f'{name}_command.txt').write_text(shlex.join(command) + '\n')
         completed.add(name)
 
-    # results_alternatives already draws the baseline heatmap. Its separate
-    # command is available when only that heatmap needs refreshing.
-    for name in (args.only or [name for name in PAPER_FIGURES if name != 'baseline_reference_frequencies']):
+    for name in selected:
         generate(name)
 
 
-if __name__ == "__main__":
-    # Analysis folders relative to each experiment package's experiments/ directory.
-    scenarios_analysis = "dto_runs/dto2_stripped_plain/analysis-6hmc1w11/glms"
-    diplomacy_analysis = "analysis_self_llm_specific-wva_y5mm/glms"
-    coplayer_analysis = "analysis/glms_5"
-
-    main(scenarios_analysis, diplomacy_analysis, coplayer_analysis)
+if __name__ == '__main__':
+    main()
