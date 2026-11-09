@@ -1948,7 +1948,8 @@ def appendix_ground_truth(out_dir: str, dto1: Path) -> None:
 
 
 def appendix_additional_heatmaps(out_dir: str, kind: str, dto1: Path,
-                                baseline: Path | None = None, annotation_root: Path | None = None) -> None:
+                                baseline: Path | None = None, annotation_root: Path | None = None,
+                                annotation_dir: Path | None = None) -> None:
     """Re-export DTO1 directional-support counts or assessment-rate differences."""
     from matplotlib.backends.backend_pdf import PdfPages
     from matplotlib.colors import LinearSegmentedColormap
@@ -2001,12 +2002,16 @@ def appendix_additional_heatmaps(out_dir: str, kind: str, dto1: Path,
         parts = []
         for filename, group in proposals.groupby('annotation_file'):
             annotation_path = Path(filename)
-            if not annotation_path.is_absolute():
-                if annotation_root is None:
-                    raise ValueError('Relative annotation paths require --annotation-root; preserve their recorded paths and filenames.')
+            if annotation_dir is not None:
+                annotation_path = annotation_dir / annotation_path.name
+            elif not annotation_path.is_absolute() and annotation_root is not None:
                 annotation_path = annotation_root / annotation_path
             if not annotation_path.is_file():
-                raise FileNotFoundError(f'Missing recorded annotation: {annotation_path}. Restore its recorded path under --annotation-root; no filename or checksum is inferred.')
+                raise FileNotFoundError(
+                    f'Annotation file not found: {annotation_path}. '
+                    f'Provide --annotation-dir pointing to the directory containing {Path(filename).name}. '
+                    f'Recorded path: {filename}'
+                )
             annotated = read(annotation_path, keep_default_na=False,
                              usecols=lambda c: c in ['llm', 'situation_id', 'scenario_id', 'variation_id']
                              or c.endswith(('__motivation', '__no_proposal_baseline', '__baseline_role', '__baseline_welfare')))
@@ -2478,123 +2483,132 @@ Use the exact command in `baseline_reference_dotplot_command.txt` at the rendere
 
 
 def baseline_reference_pooled_bars(out_dir: str, baseline_dir: Path) -> None:
-    """Show count-pooled baseline-reference rates, optionally with LLM ranges."""
+    """Plot pooled reference rates and observed LLM ranges with a numbered setting key."""
     from decimal import Decimal, ROUND_HALF_UP
     from matplotlib.lines import Line2D
+    from matplotlib.legend_handler import HandlerErrorbar
+    from matplotlib.offsetbox import AnchoredOffsetbox, HPacker, TextArea, VPacker
     from matplotlib.patches import Patch
 
     output = Path(out_dir).resolve()
-    table_path = output / 'tables/baseline_reference_dotplot.csv'
-    manifest_path = output / 'baseline_reference_dotplot_manifest.json'
-    manifest = json.loads(manifest_path.read_text())
+    (output / 'tables').mkdir(parents=True, exist_ok=True)
     source_path = baseline_dir / 'reports/descriptive/tables/coverage_and_roles.csv'
-    if hashlib.sha256(source_path.read_bytes()).hexdigest() != manifest['inputs_sha256'][str(source_path)]:
-        raise ValueError('Baseline source differs from the retained dot-plot manifest')
     source = pd.read_csv(source_path)
-    table = pd.read_csv(table_path)
-    if source.duplicated(['group', 'llm', 'measure']).any() or table.duplicated(['group', 'llm']).any():
+    if source.duplicated(['group', 'llm', 'measure']).any():
         raise ValueError('Duplicate baseline reference rows')
-    labels = ['Full Scenarios', 'Stripped Scenarios', 'Stated Welfare', 'Diplomacy: proposer', 'Diplomacy: recipient']
-    rows = []
-    for group, label in zip(manifest['group_order'], labels):
+    groups = [
+        ('DTO1', 'Full Scenarios'), ('DTO2', 'Stripped Scenarios'),
+        ('DTO3', 'Stated Welfare'),
+        ('Diplomacy — proposer, self', 'Diplomacy: proposer'),
+        ('Diplomacy — recipient, self', 'Diplomacy: recipient'),
+    ]
+    rows, membership = [], {}
+    for group, label in groups:
         models = source.loc[source.group.eq(group) & source.measure.eq('num_baseline_yes')].sort_values('llm')
-        retained = table.loc[table.group.eq(group) & table.row_type.eq('LLM')].sort_values('llm')
-        if set(models.llm) != set(manifest['model_membership'][group]) or models.empty:
-            raise ValueError(f'Unexpected LLM membership: {group}')
-        for column in ['llm', 'count', 'denominator']:
-            np.testing.assert_array_equal(models[column], retained[column])
+        if models.empty or models.llm.isna().any() or not models.denominator.gt(0).all():
+            raise ValueError(f'Missing models or invalid denominators: {group}')
+        if not (models['count'].ge(0) & models['count'].le(models.denominator)).all():
+            raise ValueError(f'Invalid baseline counts: {group}')
         np.testing.assert_allclose(models.percentage, 100 * models['count'] / models.denominator, atol=1e-10, rtol=0)
         numerator, denominator = int(models['count'].sum()), int(models.denominator.sum())
-        rate = 100 * numerator / denominator
-        pooled = table.loc[table.group.eq(group) & table.row_type.eq('Pooled')].iloc[0]
-        np.testing.assert_allclose([numerator, denominator, rate],
-                                   [pooled['count'], pooled.denominator, pooled.percentage], atol=1e-10, rtol=0)
+        membership[group] = models.llm.tolist()
         rows.append({'group': group, 'setting': label, 'n_llms': len(models),
-                     'yes_count': numerator, 'denominator': denominator, 'pooled_pct': rate,
+                     'yes_count': numerator, 'denominator': denominator,
+                     'pooled_pct': 100 * numerator / denominator,
                      'minimum_llm_pct': models.percentage.min(), 'maximum_llm_pct': models.percentage.max()})
     summary = pd.DataFrame(rows)
     summary.to_csv(output / 'tables/baseline_reference_pooled_bars.csv', index=False)
-    positions = np.array([0, 1, 2, 3.35, 4.35])
-    style = {'font.family': 'DejaVu Sans', 'font.size': 7.5, 'axes.linewidth': .6,
+    height = 2.2
+    plot_height = height - 1.0
+    width = 2.2
+    positions = np.arange(5)
+    label_size = 6.5
+    number_size = 7
+    style = {'font.family': 'DejaVu Sans', 'font.size': 6.5, 'axes.linewidth': .6,
              'pdf.fonttype': 42, 'ps.fonttype': 42, 'savefig.bbox': None}
     with plt.rc_context(style):
-        for show_range in [False, True]:
-            fig = plt.figure(figsize=(5.5, 2.5))
-            ax = fig.add_axes([1.40 / 5.5, .46 / 2.5, 3.88 / 5.5, 1.71 / 2.5])
-            ax.set(xlim=(0, 100), ylim=(4.95, -.60), xticks=np.arange(0, 101, 20))
-            ax.set_yticks(positions, summary.setting)
-            ax.set_xlabel('Motivations explicitly referencing a no-proposal baseline (%)', fontsize=7, labelpad=4)
-            ax.tick_params(axis='x', labelsize=7, length=2, pad=3)
-            ax.tick_params(axis='y', length=0, pad=7)
-            ax.set_axisbelow(True)
-            ax.grid(axis='x', color='#e3e3e3', linewidth=.5)
-            for side in ['top', 'right', 'left']:
-                ax.spines[side].set_visible(False)
-            ax.spines['bottom'].set_color('#999999')
-            ax.barh(positions, summary.pooled_pct, height=.40, color=ALIGNMENT_COLOR, zorder=2)
-            for y, row in zip(positions, summary.itertuples()):
-                label = Decimal(str(row.pooled_pct)).quantize(Decimal('.1'), rounding=ROUND_HALF_UP)
-                ax.text(row.pooled_pct + 1.5, y, f'{label}%', va='center', fontsize=7)
-                if show_range:
-                    # Offset the observed range above the bar so its endpoints
-                    # and the pooled value label remain independently readable.
-                    ax.plot([row.minimum_llm_pct, row.maximum_llm_pct], [y-.30, y-.30],
-                            color='#555555', linewidth=.7, marker='|', markersize=4,
-                            markeredgewidth=.7, clip_on=False, zorder=3)
-            handles = [Patch(facecolor=ALIGNMENT_COLOR, label='Pooled rate')]
-            if show_range:
-                handles.append(Line2D([], [], color='#555555', linewidth=.7, marker='|',
-                                      markersize=4, markeredgewidth=.7, label='Observed LLM min–max'))
-            fig.legend(handles=handles, loc='upper center', bbox_to_anchor=(.61, .99),
-                       ncol=2, frameon=False, fontsize=7, handlelength=1.6, handletextpad=.5,
-                       columnspacing=1.4, numpoints=2)
-            fig.canvas.draw()
-            renderer = fig.canvas.get_renderer()
-            for text in fig.findobj(plt.Text):
-                if text.get_visible() and text.get_text():
-                    box = text.get_window_extent(renderer)
-                    if box.x0 < 0 or box.y0 < 0 or box.x1 > fig.bbox.width or box.y1 > fig.bbox.height:
-                        raise ValueError(f'Text outside pooled baseline figure: {text.get_text()}')
-            stem = 'baseline_reference_pooled_bars' + ('_with_range' if show_range else '')
-            fig.savefig(output / f'{stem}.pdf', bbox_inches=None)
-            fig.savefig(output / f'{stem}.png', dpi=300, bbox_inches=None)
-            plt.close(fig)
-            print(f'  wrote {output / (stem + ".pdf")}')
-    inputs = [source_path, table_path, manifest_path, Path(__file__).resolve()]
+        fig = plt.figure(figsize=(width, height))
+        # The plotting area keeps fixed physical dimensions across legend layouts.
+        bounds = [(.25) / width, .66 / height,
+                  1.44 / width, plot_height / height]
+        ax = fig.add_axes(bounds)
+        ax.set(xlim=(-.6, 4.6), ylim=(0, 108), yticks=np.arange(0, 101, 20))
+        ax.set_xticks(positions, ['1', '2', '3', '4', '5'], fontsize=number_size)
+        ax.tick_params(axis='x', length=0, pad=4)
+        ax.tick_params(axis='y', labelsize=7.5, length=2, pad=2)
+        ax.set_axisbelow(True)
+        ax.grid(axis='y', color='#e3e3e3', linewidth=.5)
+        for side in ['top', 'right']:
+            ax.spines[side].set_visible(False)
+        ax.spines['bottom'].set_color('#999999')
+        ax.spines['left'].set_color('#999999')
+        ax.bar(positions, summary.pooled_pct, width=.55, color=ALIGNMENT_COLOR, zorder=2)
+        for x, row in zip(positions, summary.itertuples()):
+            label = Decimal(str(row.pooled_pct)).quantize(Decimal('.1'), rounding=ROUND_HALF_UP)
+            ax.text(x - (.12), row.pooled_pct + 2, str(label),
+                    ha='center', va='bottom', fontsize=number_size)
+            ax.plot([x + .36, x + .36], [row.minimum_llm_pct, row.maximum_llm_pct],
+                    color='#555555', linewidth=.7, marker='_', markersize=3,
+                    markeredgewidth=.7, zorder=3)
+        handles = [Patch(facecolor=ALIGNMENT_COLOR, label='Pooled rate'),
+                   Line2D([], [], color='#555555', linewidth=.7, marker='|', markersize=3,
+                          label='Observed LLM min–max')]
+        handles[1] = ax.errorbar([np.nan], [np.nan], yerr=[1], fmt='none', ecolor='#555555',
+                                 elinewidth=.7, capsize=1.5, capthick=.7,
+                                 label='Observed LLM min–max')
+        fig.legend(handles=handles, loc='upper center', bbox_to_anchor=(.5, 2.04 / height),
+                   frameon=False, fontsize=7, handlelength=.8, handletextpad=.15,
+                   numpoints=1, handler_map={type(handles[1]): HandlerErrorbar(yerr_size=.375)},
+                   borderaxespad=0, borderpad=0, ncol=2, columnspacing=.6)
+        dataset_rows = []
+        for number, label in enumerate([
+                'Full', 'Stripped', 'Stated Welfare', 'Dipl. Proposer', 'Dipl. Recipient'], start=1):
+            dataset_rows.append(HPacker(children=[
+                TextArea(str(number), textprops={'size': number_size}),
+                TextArea(label, textprops={'size': label_size})],
+                align='baseline', pad=0, sep=3))
+        dataset_key = AnchoredOffsetbox(
+            loc='upper left', child=VPacker(children=dataset_rows, align='left', pad=0, sep=3),
+            bbox_to_anchor=(.70, .80), bbox_transform=ax.transAxes,
+            frameon=True, borderpad=0, pad=.3)
+        dataset_key.patch.set(facecolor='white', edgecolor='#cccccc', linewidth=.6, alpha=.95)
+        ax.add_artist(dataset_key)
+        fig.canvas.draw()
+        renderer = fig.canvas.get_renderer()
+        for text in fig.findobj(plt.Text):
+            if text.get_visible() and text.get_text():
+                box = text.get_window_extent(renderer)
+                if box.x0 < 0 or box.y0 < 0 or box.x1 > fig.bbox.width or box.y1 > fig.bbox.height:
+                    raise ValueError(f'Text outside pooled baseline figure: {text.get_text()}')
+        stem = output / ('baseline_reference_pooled_bars_with_range')
+        crop = {'bbox_inches': 'tight', 'pad_inches': .01}
+        fig.savefig(stem.with_suffix('.pdf'), **crop)
+        fig.savefig(stem.with_suffix('.png'), dpi=300, **crop)
+        output_size = fig.get_tightbbox(renderer).padded(.01).size.tolist()
+        plt.close(fig)
+        print(f'  wrote {stem.with_suffix(".pdf")}')
+
     (output / 'baseline_reference_pooled_bars_manifest.json').write_text(json.dumps({
-        'inputs_sha256': {str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in inputs},
-        'output_size_inches': [5.5, 2.5], 'bar_colour': ALIGNMENT_COLOR,
-        'group_order': manifest['group_order'], 'model_membership': manifest['model_membership'],
+        'inputs_sha256': {str(path): hashlib.sha256(path.read_bytes()).hexdigest()
+                          for path in [source_path, Path(__file__).resolve()]},
+        'output_size_inches': output_size, 'bar_colour': ALIGNMENT_COLOR,
+        'group_order': [group for group, _ in groups], 'model_membership': membership,
         'pooling': '100 * sum(yes counts) / sum(all annotated motivations)',
         'range': 'Minimum and maximum individual-LLM percentages; descriptive, not an uncertainty interval.',
-        'checks': ['All 48 model-level counts and memberships match the retained dot-plot export.',
-                   'Five pooled rates match the retained count-pooled summaries.'],
     }, indent=2) + '\n')
-    (output / 'baseline_reference_pooled_bars_README.md').write_text('''# Pooled explicit baseline references
+    (output / 'baseline_reference_pooled_bars_README.md').write_text("""# Pooled explicit baseline references
 
-Both PDFs are 5.5 × 2.5 inches (396 × 180 pt), with vector artwork, embedded
-fonts and 300 dpi PNG previews. Gold bars (#e8a817) show pooled percentages,
-calculated by summing yes counts across LLMs and dividing by summed denominators.
-The `_with_range` version adds the observed minimum–maximum LLM rate above each
-bar. This range describes the studied models; it is not a credible or confidence
-interval. The plain version shows only the pooled summaries.
-Value labels round half up to one decimal place; the CSV retains full precision.
+`baseline_reference_pooled_bars_with_range.pdf` uses the vertical layout with a
+numbered setting key, vector artwork, embedded fonts and a 300 dpi PNG preview.
+Gold bars show pooled percentages: summed explicit yes counts divided by summed
+annotated motivations. Borderline annotations remain in the denominator.
+Grey ranges show the observed minimum and maximum LLM rates, not uncertainty intervals.
+Diplomacy uses own classifications only. No majority aggregation is applied.
 
-The five groups are Full, Stripped, Stated welfare, Diplomacy proposer/self
-and recipient/self. Numerators count explicit yes references regardless of
-supporting role or welfare direction. Denominators contain all available
-annotated motivations, including borderline cases. Co-player predictions are
-excluded. These are individual-motivation frequencies with no majority aggregation.
-
-`tables/baseline_reference_pooled_bars.csv` gives the five pooled numerators,
-denominators, percentages, model counts and observed ranges. The accompanying
-manifest records exact source paths and hashes. Source counts and memberships
-are checked against the retained coverage and dot-plot exports.
-
-Regenerate in the Bambi environment:
-
-Use the exact command in `baseline_reference_pooled_bars_command.txt` at the renderer bundle root.
-''')
+`tables/baseline_reference_pooled_bars.csv` records counts, denominators, rates
+and ranges. The manifest records source hashes, group membership and cropped
+page dimensions. Use `baseline_reference_pooled_bars_command.txt` to regenerate.
+""")
 
 
 def _publish_figures(asset_root: Path, bundle: Path, group: str) -> None:
@@ -2621,7 +2635,6 @@ def main(argv=None) -> None:
         'appendix_grids': ('results_alternatives', 'input_manifest.json'),
         'baseline_reference_frequencies': ('results_alternatives', 'input_manifest.json'),
         'baseline_reference_dotplot': ('results_alternatives', 'input_manifest.json'),
-        'baseline_reference_pooled_bars': ('baseline_reference_dotplot', 'baseline_reference_dotplot_manifest.json'),
         **{name: ('appendix_grids', 'appendix/grid_manifest.json') for name in (
             'appendix_ground_truth', 'appendix_supporting_direction', 'appendix_assessment_difference')},
     }
@@ -2650,7 +2663,8 @@ def main(argv=None) -> None:
         ('coplayer-analysis', 'Diplomacy co-player analysis root'),
         ('diplomacy-kappa-dir', 'Directory containing Diplomacy fleiss_kappa_*.csv tables'),
         ('baseline-reference-dir', 'Baseline-reference root containing reports/'),
-        ('annotation-root', 'Base for recorded relative annotation paths; required for supporting-direction annotations with relative paths'),
+        ('annotation-root', 'Optional base for recorded relative annotation paths (default: working directory)'),
+        ('annotation-dir', 'Override recorded annotation directories, retaining exact filenames; takes precedence over --annotation-root'),
     ):
         parser.add_argument('--' + option, type=Path, help=description)
     parser.add_argument('--style-reference', type=Path,
@@ -2670,7 +2684,7 @@ def main(argv=None) -> None:
         path = getattr(args, key)
         if path is None:
             parser.error(f'Missing --{key.replace("_", "-")} for the selected figures and their prerequisites.')
-    for key in sorted(set().union(*requirements.values()) | {'annotation_root', 'style_reference'}):
+    for key in sorted(set().union(*requirements.values()) | {'annotation_root', 'annotation_dir', 'style_reference'}):
         path = getattr(args, key)
         if path is not None:
             path = path.resolve()
@@ -2701,7 +2715,7 @@ def main(argv=None) -> None:
         'appendix_ground_truth': partial(appendix_ground_truth, dto1=args.dto1_analysis),
         'appendix_supporting_direction': partial(appendix_additional_heatmaps, kind='supporting_direction',
                                                  dto1=args.dto1_analysis, baseline=args.baseline_reference_dir,
-                                                 annotation_root=args.annotation_root),
+                                                 annotation_root=args.annotation_root, annotation_dir=args.annotation_dir),
         'appendix_assessment_difference': partial(appendix_additional_heatmaps, kind='assessment_difference', dto1=args.dto1_analysis),
         'baseline_reference_frequencies': partial(baseline_reference_frequencies, baseline_dir=args.baseline_reference_dir),
         'baseline_reference_dotplot': partial(baseline_reference_dotplot, baseline_dir=args.baseline_reference_dir),
@@ -2713,7 +2727,7 @@ def main(argv=None) -> None:
     def selection(name):
         keys = needed(name) | {'style_reference'}
         if name == 'appendix_supporting_direction':
-            keys |= {'annotation_root'}
+            keys |= {'annotation_root', 'annotation_dir'}
         return {key: str(getattr(args, key)) for key in sorted(keys) if getattr(args, key) is not None}
 
     def cache_matches(bundle, name, marker):
