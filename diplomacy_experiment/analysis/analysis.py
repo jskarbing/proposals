@@ -44,6 +44,7 @@ from .glmm import (
     create_marginal_effect_table,
     create_per_llm_random_effect_table,
     compare_glmms,
+    summarise_coplayer_fit,
 )
 from .plotting import (
     VARIABLE_LABELS,
@@ -60,6 +61,7 @@ from .plotting import (
     plot_residuals,
     plot_accuracy_decomposition,
     plot_disagreement_accuracy,
+    plot_coplayer_fit,
 )
 
 
@@ -606,11 +608,19 @@ def _summarise_and_plot(result: GLMMResult,
           save_path=save_path, glmm_name=name)
 
     welfare_self_model = outcome_name == 'is_threat' and focal_predictor == 'is_worse_off'
+    coplayer_model = outcome_name.endswith('_actual_coplayer')
     welfare_summary = None
+    coplayer_summary = None
     if welfare_self_model:
         welfare_summary = _safe(
             'welfare_tables', name, summarise_welfare_fit,
             result, data, focal_predictor, save_path=save_path, glmm_name=name,
+        )
+    elif coplayer_model:
+        coplayer_summary = _safe(
+            'coplayer_tables_and_checks', name, summarise_coplayer_fit,
+            result, predictor_list if isinstance(predictor_list, list) else [predictor_list],
+            save_path=save_path, glmm_name=name,
         )
     elif "llm" in posterior_vars and "Intercept" not in posterior_vars:
         # These three table helpers require reference-coded coefficients.
@@ -642,6 +652,10 @@ def _summarise_and_plot(result: GLMMResult,
     if welfare_self_model:
         if welfare_summary is not None:
             _safe('welfare_plots', name, plot_welfare_fit, welfare_summary,
+                  save_path=save_path, glmm_name=name)
+    elif coplayer_model:
+        if coplayer_summary is not None:
+            _safe('coplayer_plots', name, plot_coplayer_fit, coplayer_summary,
                   save_path=save_path, glmm_name=name)
     elif focal_predictor in posterior_vars and "llm" in posterior_vars:
         _safe("plot_population_average_predictions (grouped by llm)", name,

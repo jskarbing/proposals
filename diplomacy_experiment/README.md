@@ -241,6 +241,25 @@ python -u -m diplomacy_experiment.analysis.analysis \
   --no-fit-self --fit-coplayer --skip-raw-plots
 ```
 
+Each co-player fit writes `coplayer_effects.csv` (probability endpoints and
+percentage-point contrasts), `coplayer_predictor_support.csv` (observed predictor
+combinations), `coplayer_predictive_checks.csv`, `coplayer_retained_rows.csv`
+and `coplayer_summary.json` under its `results/` directory. The combined fits
+also write `coplayer_accuracy.csv`. Summaries use means and 95% ETIs from 2,000
+equally spaced posterior draws. Effects average over fitted observations within
+each focal LLM/role, then weight LLMs equally for Overall; the Both view keeps
+each LLM's observed role mix. Accuracy summaries pool rows within their reported
+group. Both include fitted group effects. Predictor contrasts are associations.
+Metadata record the formula, resolved priors, draw selection and weighting.
+
+Effect plots are under `plots/predictions/`. Grouped predictive plots under
+`plots/glmm_diagnostics/` compare replicated and observed majority rates by
+focal LLM/role, assessment combinations, co-player LLM/role, game/role and
+agreement between own and predicted judgements. They check the retained rows,
+with group counts shown. Existing accuracy plots use means and 95% ETIs from
+all posterior draws. Numerical sampling diagnostics and the within-question
+LOO/WAIC comparisons are also retained.
+
 Per-role tables under `glms/_comparisons/self_label_{role}_effects.csv` report predicted
 threat probabilities for better-off and worse-off judgements, percentage-point
 changes and log-odds slopes, with 95% equal-tailed credible intervals. Overall
