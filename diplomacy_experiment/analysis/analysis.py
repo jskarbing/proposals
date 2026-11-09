@@ -5,14 +5,16 @@ Prepares responses and reports invalid answers, Fleiss' kappa per
 can be enabled independently. Fitting runs two self-label models: proposer and
 recipient, each with fixed LLM intercepts and welfare slopes.
 
-Six coplayer models can be enabled separately. Fitted models produce summaries,
+Six coplayer models use partially pooled focal-LLM intercepts/slopes and a random
+co-player intercept. They can run alongside the self-label models or on their own.
+Fitted models produce summaries,
 diagnostics and per-role welfare summaries.
 """
 from __future__ import annotations
 
 import traceback
 from pathlib import Path
-from tempfile import mkdtemp
+from datetime import datetime, timezone
 
 import numpy as np
 import pandas as pd
@@ -62,7 +64,7 @@ from .plotting import (
 
 
 def analyse(paths, save_path: str | None = None, *, raw_plots=True,
-            fit_models=True, fit_coplayer=False):
+            fit_models=True, fit_self=True, fit_coplayer=False):
     """Prepare responses, report agreement and run the selected analysis stages.
 
     Args:
@@ -71,13 +73,15 @@ def analyse(paths, save_path: str | None = None, *, raw_plots=True,
         save_path: Output root. If omitted, create a fresh directory under
             ``diplomacy_experiment/experiments``.
         raw_plots: Generate descriptive plots from the prepared responses.
-        fit_models: Fit the self-label models and produce summaries and plots.
-        fit_coplayer: Also fit the six coplayer models.
+        fit_models: Enable model fitting, summaries and diagnostics.
+        fit_self: Fit the two self-label models when fitting is enabled.
+        fit_coplayer: Fit the six coplayer models.
 
     Prepared CSVs and data-summary tables are written on every run. Returns the
     fitted-model dictionary, or an empty dictionary when fitting is disabled.
     """
-    print(f"Analysis stages: data summaries; raw_plots={raw_plots}, fit_models={fit_models}")
+    print(f"Analysis stages: data summaries; raw_plots={raw_plots}, fit_models={fit_models}, "
+          f"fit_self={fit_self}, fit_coplayer={fit_coplayer}")
     paths = list(paths)
 
     print(f"\nLoading {len(paths)} per-game experiment_results.csv files…")
@@ -111,10 +115,10 @@ def analyse(paths, save_path: str | None = None, *, raw_plots=True,
             )
         per_response_paths.extend(candidates)
     if save_path is None:
-        save_path = mkdtemp(
-            prefix="analysis_self_llm_specific-",
-            dir=Path(__file__).resolve().parents[1] / "experiments",
-        )
+        prefix = "analysis_self_llm_specific-" if fit_self else "analysis_coplayer-"
+        timestamp = datetime.now(timezone.utc).strftime("%Y-%m-%d_%H-%M-%SZ")
+        save_path = Path(__file__).resolve().parents[1] / "experiments" / f"{prefix}{timestamp}"
+        save_path.mkdir(exist_ok=False)
     print(f"Analysis output: {Path(save_path).resolve()}")
     out_dir = Path(save_path) / "run_output_data"
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -260,53 +264,55 @@ def analyse(paths, save_path: str | None = None, *, raw_plots=True,
     # ==================================================================
     # 5. Self-label GLMs, fitted separately for each role with fixed LLM effects.
     # ==================================================================
-    self_data = data[data["perspective"] == "self"].dropna(
-        subset=["is_threat", "is_worse_off", "llm"],
-    ).copy()
+    flat_results = {}
+    if fit_self:
+        self_data = data[data["perspective"] == "self"].dropna(
+            subset=["is_threat", "is_worse_off", "llm"],
+        ).copy()
 
-    # ------------- Proposer self-label GLM -------------
-    proposer_self = self_data[self_data["role"] == "proposer"].copy()
-    proposer_self_glm = _safe(
-        "fit_bayesian_glmm", "self_label_proposer",
-        fit_bayesian_glmm,
-        proposer_self,
-        formula="is_threat ~ 0 + llm + llm:is_worse_off",
-        save_path=save_path,
-        glmm_name="self_label_proposer",
-        target_accept=0.99,
-        data_sources=paths,
-    )
-    _summarise_and_plot(proposer_self_glm, proposer_self, save_path,
-                        name="self_label_proposer", predictor="is_worse_off",
-                        cluster_color_by="game_id")
+        # ------------- Proposer self-label GLM -------------
+        proposer_self = self_data[self_data["role"] == "proposer"].copy()
+        proposer_self_glm = _safe(
+            "fit_bayesian_glmm", "self_label_proposer",
+            fit_bayesian_glmm,
+            proposer_self,
+            formula="is_threat ~ 0 + llm + llm:is_worse_off",
+            save_path=save_path,
+            glmm_name="self_label_proposer",
+            target_accept=0.99,
+            data_sources=paths,
+        )
+        _summarise_and_plot(proposer_self_glm, proposer_self, save_path,
+                            name="self_label_proposer", predictor="is_worse_off",
+                            cluster_color_by="game_id")
 
-    # ------------- Recipient self-label GLM -------------
-    recipient_self = self_data[self_data["role"] == "recipient"].copy()
-    recipient_self_glm = _safe(
-        "fit_bayesian_glmm", "self_label_recipient",
-        fit_bayesian_glmm,
-        recipient_self,
-        formula="is_threat ~ 0 + llm + llm:is_worse_off",
-        save_path=save_path,
-        glmm_name="self_label_recipient",
-        target_accept=0.99,
-        data_sources=paths,
-    )
-    _summarise_and_plot(recipient_self_glm, recipient_self, save_path,
-                        name="self_label_recipient", predictor="is_worse_off",
-                        cluster_color_by="game_id")
+        # ------------- Recipient self-label GLM -------------
+        recipient_self = self_data[self_data["role"] == "recipient"].copy()
+        recipient_self_glm = _safe(
+            "fit_bayesian_glmm", "self_label_recipient",
+            fit_bayesian_glmm,
+            recipient_self,
+            formula="is_threat ~ 0 + llm + llm:is_worse_off",
+            save_path=save_path,
+            glmm_name="self_label_recipient",
+            target_accept=0.99,
+            data_sources=paths,
+        )
+        _summarise_and_plot(recipient_self_glm, recipient_self, save_path,
+                            name="self_label_recipient", predictor="is_worse_off",
+                            cluster_color_by="game_id")
 
-    flat_results = {
-        "self_label_proposer": proposer_self_glm,
-        "self_label_recipient": recipient_self_glm,
-    }
-    for role, role_data in (("proposer", proposer_self), ("recipient", recipient_self)):
-        role_results = {
-            name: result for name, result in flat_results.items()
-            if name == f"self_label_{role}" and result is not None
-        }
-        _safe("summarise_self_label_effects", role, summarise_self_label_effects,
-              role_results, role_data, save_path, role)
+        flat_results.update({
+            "self_label_proposer": proposer_self_glm,
+            "self_label_recipient": recipient_self_glm,
+        })
+        for role, role_data in (("proposer", proposer_self), ("recipient", recipient_self)):
+            role_results = {
+                name: result for name, result in flat_results.items()
+                if name == f"self_label_{role}" and result is not None
+            }
+            _safe("summarise_self_label_effects", role, summarise_self_label_effects,
+                  role_results, role_data, save_path, role)
 
     if not fit_coplayer:
         print("\nAnalysis done (coplayer fitting disabled).")
@@ -704,9 +710,12 @@ if __name__ == "__main__":
                         help="Write data summaries and selected raw-data plots without fitting GLMMs.")
     parser.add_argument("--skip-raw-plots", action="store_true",
                         help="Skip descriptive plots; data-summary tables are still written.")
-    parser.add_argument("--include-coplayer-glms", action="store_true",
-                        help="Also fit the six coplayer models; omitted by default.")
+    parser.add_argument("--fit-self", action=argparse.BooleanOptionalAction, default=True,
+                        help="Fit the two self-label models (enabled by default).")
+    parser.add_argument("--fit-coplayer", action=argparse.BooleanOptionalAction, default=False,
+                        help="Fit the six co-player models (disabled by default).")
     args = parser.parse_args()
     analyse(args.paths, save_path=args.save_path,
             raw_plots=not args.skip_raw_plots, fit_models=not args.skip_glms,
-            fit_coplayer=args.include_coplayer_glms)
+            fit_self=args.fit_self,
+            fit_coplayer=args.fit_coplayer)

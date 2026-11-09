@@ -217,10 +217,29 @@ the response counts and excluded cases.
 
 - `paths`: required positional paths to one or more `experiment_results.csv` files; shell globs are supported.
 - `--save-path PATH`: output directory; when omitted, creates a fresh
-  `diplomacy_experiment/experiments/analysis_self_llm_specific-*` directory.
-- `--skip-glms`: skip model fitting, model summaries, diagnostics and comparisons; fitting is enabled by default.
+  `diplomacy_experiment/experiments/analysis_self_llm_specific-*` directory,
+  or `analysis_coplayer-*` with `--no-fit-self --fit-coplayer`.
+  The suffix is the UTC creation time, `YYYY-MM-DD_HH-MM-SSZ` (for example,
+  `analysis_coplayer-2026-11-09_14-32-07Z`). If that directory already exists,
+  the run stops rather than reusing it. An explicit `--save-path` retains its
+  existing behaviour.
+- `--skip-glms`: skip all model fitting, model summaries, diagnostics and comparisons, overriding the family flags below; fitting is enabled by default.
 - `--skip-raw-plots`: skip descriptive plots; plotting is enabled by default.
-- `--include-coplayer-glms`: also fit the six coplayer models, which are disabled by default.
+- `--fit-self` / `--no-fit-self`: enable or disable the two self-label models; enabled by default.
+- `--fit-coplayer` / `--no-fit-coplayer`: enable or disable the six co-player models; disabled by default.
+
+The co-player family uses partially pooled focal-LLM intercepts and slopes without
+a reference LLM, shared role effects and role–predictor interactions, and a random intercept
+for the actual co-player's LLM. Projection, prediction and combined models use
+the same complete-case rows within each question. Sampling settings match those
+above. To run this family alone in a fresh directory:
+
+```bash
+MPLBACKEND=Agg OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+python -u -m diplomacy_experiment.analysis.analysis \
+  diplomacy_experiment/experiments/game*/experiment_results_*/experiment_results.csv \
+  --no-fit-self --fit-coplayer --skip-raw-plots
+```
 
 Per-role tables under `glms/_comparisons/self_label_{role}_effects.csv` report predicted
 threat probabilities for better-off and worse-off judgements, percentage-point
@@ -252,7 +271,8 @@ Prepared-data CSVs, agreement tables and mismatch-rate tables are written under
 with the same output path rewrites those files.
 
 From Python, use `analyse(paths, save_path=None, raw_plots=True, fit_models=True,
-fit_coplayer=False)`; set either stage flag to `False` to disable that stage.
+fit_self=True, fit_coplayer=False)`; for co-player-only fitting, set
+`fit_self=False, fit_coplayer=True`.
 
 For saved model specifications, analysis history and data caveats, see the
 [analysis results README](experiments/analysis/README.md).
