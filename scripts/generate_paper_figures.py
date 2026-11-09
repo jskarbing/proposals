@@ -6,7 +6,7 @@ re-running an analysis does not recreate them. This script does.
 
 It uses saved analysis outputs — no refitting. Welfare probability figures read
 ``welfare_effects.csv`` and its metadata from the selected analyses. Co-player
-figures load each ``.nc`` together with its ``.pkl`` for ``model.predict``.
+figures read the saved ``coplayer_accuracy.csv`` summaries and retained rows.
 
 Supply analysis roots (containing glms/ and run_output_data/) with --dto1-analysis,
 --dto2-analysis, --dto3-analysis and --diplomacy-self-analysis as required by the
@@ -126,7 +126,7 @@ RESULTS_FIGURE_GROUPS = {
 
 # Accuracy decomposition: both panels are zoomed away from the origin onto a
 # rounded scale, with a break drawn at the bottom of the axis.
-DECOMP_YLIM = {"is_threat": (0.85, 0.95), "is_worse_off": (0.60, 0.85)}
+DECOMP_YLIM = {"is_threat": (0.60, 0.95), "is_worse_off": (0.60, 0.95)}
 DECOMP_XLIM = (-0.6, 1.6)
 BAR_WIDTH = 0.45
 
@@ -151,10 +151,12 @@ def _fit(model_dir: Path, name: str):
     return load_glmm_results(str(nc_path))
 
 
-def _save(fig, out_dir: str, stem: str) -> None:
+def _save(fig, out_dir: str, stem: str, *, pad_inches: float = .1,
+          bbox_inches="tight") -> None:
     os.makedirs(out_dir, exist_ok=True)
     path = os.path.join(out_dir, f"{stem}.pdf")
-    fig.savefig(path, bbox_inches="tight")
+    with plt.rc_context({"pdf.fonttype": 42, "ps.fonttype": 42}):
+        fig.savefig(path, bbox_inches=bbox_inches, pad_inches=pad_inches)
     plt.close(fig)
     print(f"  wrote {path}")
 
@@ -254,65 +256,99 @@ def pop_avg_combined(out_dir: str, scenarios_dir: Path, diplomacy_dir: Path) -> 
 def accuracy_decomposition(out_dir: str, diplomacy_dir: Path) -> None:
     """Prediction vs projection, as two bars per question type.
 
-    The pipeline's version splits by role, which showed an apparent
-    proposer/recipient reversal the role interaction did not support. Pooling
-    over role is the presentation the paper uses. The y-axis is zoomed with a
-    break, and the marginal rate is annotated rather than drawn, because at
-    ~0.64 and ~0.37 it falls below the zoomed range.
+    Bars read posterior means and total-accuracy 95% ETIs from the saved
+    accuracy CSVs, selecting llm=Overall and focal_role=Both.
+
+    Roles are pooled. Both panels use the same 0.60–0.95 scale with an axis
+    break. The marginal rate is annotated separately. Export crops the outer
+    whitespace without scaling the text or plotting areas.
     """
+    from matplotlib.transforms import Bbox
+
     questions = ["is_threat", "is_worse_off"]
-    fig, axes = plt.subplots(1, 2, figsize=(11.2, 5.8))
+    plotted_values = []
+    fig, axes = plt.subplots(1, 2, figsize=(714.847 / 72, 437.811 / 72))
+    fig.subplots_adjust(left=.135, right=.975, bottom=.18, top=.84, wspace=.22)
 
     for ax, q in zip(axes, questions):
-        res = _fit(diplomacy_dir, f"coplayer_combined_{q}")
-        data = res.glmm.data
-        pi = predict_per_row_p_y1(res.glmm, res.idata, data)
+        results = diplomacy_dir / f"coplayer_combined_{q}" / "results"
+        table = pd.read_csv(results / "coplayer_accuracy.csv")
+        selected = table.loc[table.llm.eq("Overall") & table.focal_role.eq("Both")]
+        if len(selected) != 1:
+            raise ValueError(f"Expected one Overall/Both accuracy row in {results}")
+        row = selected.iloc[0]
+        metadata = json.loads((results / "coplayer_summary.json").read_text())
+        if metadata["point_estimate"] != "Posterior mean" or metadata["interval"] != "95% equal-tailed":
+            raise ValueError(f"Expected posterior means and 95% ETIs in {results}")
+        data = pd.read_csv(results / "coplayer_retained_rows.csv")
+        if len(data) != row["n"]:
+            raise ValueError(f"Retained rows differ from the Overall/Both count in {results}")
 
-        s = data[f"{q}_self"].astype(int).to_numpy()
-        p = data[f"{q}_predicted_coplayer"].astype(int).to_numpy()
-        hit = lambda t: t[:, None] * pi + (1 - t[:, None]) * (1 - pi)
-        same = s == p
-
-        # Pooled over focal_role: mean across every row, not per role.
-        shared = (same[:, None] * hit(s)).mean(axis=0)
-        pred_only = (~same[:, None] * hit(p)).mean(axis=0)
-        proj_only = (~same[:, None] * hit(s)).mean(axis=0)
-
-        bars = [("Prediction", shared, pred_only, OWN_COLORS["pred"]),
-                ("Projection", shared, proj_only, OWN_COLORS["proj"])]
-        for i, (label, sh, own, colour) in enumerate(bars):
-            sh_med, own_med = float(np.median(sh)), float(np.median(own))
-            total = sh + own
-            tot_med = float(np.median(total))
-            lo, hi = eti(total, prob=0.95)
-            ax.bar(i, sh_med, width=BAR_WIDTH, color=SHARED_COLOR,
+        bars = [("Prediction", "prediction", OWN_COLORS["pred"]),
+                ("Projection", "projection", OWN_COLORS["proj"])]
+        for i, (label, prefix, colour) in enumerate(bars):
+            sh_mean = row["shared_right_pct_mean"] / 100
+            own_mean = row[f"{prefix}_only_right_pct_mean"] / 100
+            tot_mean = row[f"{prefix}_accuracy_pct_mean"] / 100
+            lo = row[f"{prefix}_accuracy_pct_eti_lower"] / 100
+            hi = row[f"{prefix}_accuracy_pct_eti_upper"] / 100
+            np.testing.assert_allclose(sh_mean + own_mean, tot_mean, rtol=0, atol=1e-12)
+            plotted_values.append({
+                "question": q, "approach": label, "n": int(row["n"]),
+                "n_disagreement": int(row["n_disagreement"]),
+                "posterior_draws": metadata["prediction_draws"],
+                "shared_right_pct_mean": row["shared_right_pct_mean"],
+                "unique_right_pct_mean": row[f"{prefix}_only_right_pct_mean"],
+                "accuracy_pct_mean": row[f"{prefix}_accuracy_pct_mean"],
+                "accuracy_pct_eti_lower": row[f"{prefix}_accuracy_pct_eti_lower"],
+                "accuracy_pct_eti_upper": row[f"{prefix}_accuracy_pct_eti_upper"],
+            })
+            ax.bar(i, sh_mean, width=BAR_WIDTH, color=SHARED_COLOR,
                    edgecolor="black", linewidth=0.6,
-                   label="Shared right (s == p)" if (i == 0 and q == questions[0]) else None)
-            ax.bar(i, own_med, width=BAR_WIDTH, bottom=sh_med, color=colour,
+                   label="Shared" if (i == 0 and q == questions[0]) else None)
+            ax.bar(i, own_mean, width=BAR_WIDTH, bottom=sh_mean, color=colour,
                    edgecolor="black", linewidth=0.6,
-                   label=(f"{label}-only right" if q == questions[0] else None))
-            ax.errorbar(i, tot_med, yerr=[[tot_med - lo], [hi - tot_med]],
+                   label=(f"{label} only" if q == questions[0] else None))
+            ax.errorbar(i, tot_mean, yerr=[[tot_mean - lo], [hi - tot_mean]],
                         fmt="none", color="black", capsize=4, linewidth=1.4)
 
         marginal = float(data[f"{q}_actual_coplayer"].mean())
         # Title sits above the annotation; pad leaves room for it.
-        ax.set_title(variable_label(q), fontsize=22, pad=30)
-        ax.text(0.5, 1.012, f"marginal P(actual=1) = {marginal:.2f} (below axis)",
+        ax.set_title(variable_label(q), fontsize=28, pad=30)
+        ax.text(0.5, 1.012, f"Marginal rate: {marginal:.2f}",
                 transform=ax.transAxes, ha="center", va="bottom",
-                fontsize=13, style="italic", color="#666666")
-        ax.tick_params(axis="y", labelsize=16)
+                fontsize=17, style="italic", color="#666666")
+        ax.tick_params(axis="y", labelsize=21, pad=3)
+        ax.tick_params(axis="x", labelsize=23, pad=3)
         ax.set_xticks(range(len(bars)))
-        ax.set_xticklabels([b[0] for b in bars], fontsize=20)
+        ax.set_xticklabels([b[0] for b in bars])
         ax.set_xlim(*DECOMP_XLIM)
         ax.set_ylim(*DECOMP_YLIM[q])
+        ax.set_yticks(np.arange(.60, .951, .05))
         _break_yaxis(ax)
         for side in ("top", "right"):
             ax.spines[side].set_visible(False)
 
-    axes[0].set_ylabel("Accuracy (model-implied)", fontsize=20)
-    fig.legend(loc="lower center", ncol=3, fontsize=15, frameon=False,
-               bbox_to_anchor=(0.5, -0.04))
-    _save(fig, out_dir, "coplayer_family_accuracy_decomposition")
+    axes[0].set_ylabel("Accuracy (model-implied)", fontsize=25)
+    fig.legend(loc="lower center", ncol=3, fontsize=20, frameon=False,
+               bbox_to_anchor=(.53, .005), columnspacing=1.4, handlelength=1.8)
+
+    # Measure visible ink, including the axis breaks. The PDF stays vector;
+    # only its page bounds change. One point protects strokes at the edge.
+    fig.set_dpi(300)
+    fig.canvas.draw()
+    pixels = np.asarray(fig.canvas.buffer_rgba())
+    rows, cols = np.nonzero(np.any(pixels[:, :, :3] < 255, axis=2))
+    bounds = Bbox.from_extents(cols.min() / fig.dpi,
+                              fig.get_figheight() - (rows.max() + 1) / fig.dpi,
+                              (cols.max() + 1) / fig.dpi,
+                              fig.get_figheight() - rows.min() / fig.dpi).padded(1 / 72)
+    os.makedirs(out_dir, exist_ok=True)
+    stem = "coplayer_family_accuracy_decomposition"
+    pd.DataFrame(plotted_values).to_csv(Path(out_dir) / "accuracy_decomposition_values.csv", index=False)
+    with plt.rc_context({"pdf.fonttype": 42, "ps.fonttype": 42}):
+        fig.savefig(Path(out_dir) / f"{stem}.png", dpi=180, bbox_inches=bounds)
+        _save(fig, out_dir, stem, bbox_inches=bounds, pad_inches=0)
 
 
 def _break_yaxis(ax) -> None:
