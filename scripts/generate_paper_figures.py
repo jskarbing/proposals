@@ -105,8 +105,7 @@ PAPER_FIGURES = {
         "fleiss_kappa_num_worse_off.pdf": "appendix/fleiss_kappa_num_worse_off.pdf",
     },
     "scenarios_fleiss_kappa": {
-        "fleiss_kappa_scenarios_num_threats.pdf": "appendix/fleiss_kappa_scenarios_num_threats.pdf",
-        "fleiss_kappa_scenarios_num_worse_off.pdf": "appendix/fleiss_kappa_scenarios_num_worse_off.pdf",
+        "fleiss_kappa_scenarios_grid.pdf": "appendix/fleiss_kappa_scenarios_grid.pdf",
     },
     "accuracy_decomposition": {
         "coplayer_family_accuracy_decomposition.pdf": "plots/coplayer_family_accuracy_decomposition.pdf",
@@ -428,58 +427,83 @@ def scenarios_fleiss_kappa(out_dir: str, dto_analyses: tuple[Path, ...]) -> None
     labels = [format_llm_name(llm) for llm in order]
     colours = llm_palette(labels)
 
-    for outcome, (_, _, total_col) in FLEISS_KAPPA_VARIABLES.items():
-        fig, axes = plt.subplots(1, 3, figsize=(16, 5.8), sharey=True)
-        rows = []
-        for ax, (title, source, data) in zip(axes, datasets):
-            max_responses = data[total_col].max()
-            retained = data[data[total_col] == max_responses] if max_responses > 0 else data.iloc[:0]
-            kappas = calculate_fleiss_kappa_for_variable(retained, outcome)
-            for llm in order:
-                rows.append({
-                    "dataset": data.dataset_id.iloc[0], "analysis_source": str(source),
-                    "outcome": outcome, "llm": llm,
-                    "n_units_total": int((data.llm == llm).sum()),
-                    "n_units_retained": int((retained.llm == llm).sum()),
-                    "n_raters_per_unit": int(max_responses),
-                    "fleiss_kappa": kappas.get(llm, np.nan),
-                    "status": "estimated" if llm in kappas else "not_elicited",
-                })
-            ax.set_title(title, fontsize=14, pad=12)
-            if max_responses == 0:
-                ax.text(0.5, 0.5, "Welfare supplied;\nno welfare judgement elicited",
-                        transform=ax.transAxes, ha="center", va="center", fontsize=13,
-                        color="#666666")
-                ax.set_xticks([])
-                for spine in ax.spines.values():
-                    spine.set_visible(False)
-                ax.tick_params(axis="y", left=False)
-                continue
-            values = [kappas.get(llm, np.nan) for llm in order]
-            bars = ax.bar(range(len(order)), values,
-                          color=[colours[label] for label in labels],
-                          edgecolor="black", linewidth=0.6)
-            for bar, value in zip(bars, values):
-                if np.isfinite(value):
-                    ax.text(bar.get_x() + bar.get_width() / 2,
-                            value + (0.02 if value >= 0 else -0.02), f"{value:.2f}",
-                            ha="center", va="bottom" if value >= 0 else "top", fontsize=8)
-            ax.set_xticks(range(len(order)), labels, rotation=50, ha="right", fontsize=9)
-            ax.set_axisbelow(True)
-            ax.yaxis.grid(True, color="lightgray", linestyle="--", linewidth=0.7)
-            for side in ("top", "right"):
-                ax.spines[side].set_visible(False)
+    from matplotlib.patches import Patch
 
-        table = pd.DataFrame(rows)
-        minimum = table.fleiss_kappa.min()
-        axes[0].set_ylim(min(0, minimum - 0.08), 1.08)
-        axes[0].set_ylabel("Fleiss' κ", fontsize=13)
-        question = "Threat/offer judgement" if outcome == "num_threats" else "Welfare judgement"
-        fig.suptitle(question, fontsize=16)
-        fig.tight_layout()
-        stem = f"fleiss_kappa_scenarios_{outcome}"
-        _save(fig, out_dir, stem)
-        table.to_csv(Path(out_dir) / f"{stem}.csv", index=False)
+    output = Path(out_dir)
+    output.mkdir(parents=True, exist_ok=True)
+    # Set panel widths in inches independently of the surrounding labels.
+    # Extra canvas space accommodates row labels and the external benchmarks.
+    with plt.rc_context({"pdf.fonttype": 42, "font.family": "DejaVu Sans"}):
+        panel_width = 2.0
+        left, gap, right = 0.66, 0.25, 0.65
+        figure_width = left + 3 * panel_width + 2 * gap + right
+        fig, axes = plt.subplots(2, 3, figsize=(figure_width, 5.0), sharey=True)
+        column_lefts = (left, left + panel_width + gap,
+                        left + 2 * panel_width + 2 * gap)
+        for row in range(2):
+            for col, column_left in enumerate(column_lefts):
+                axes[row, col].set_position((column_left / figure_width,
+                                            0.54 if row == 0 else 0.07,
+                                            panel_width / figure_width, 0.35))
+        titles = ("Full Scenarios", "Stripped Scenarios", "Stated Welfare")
+        for ax, title in zip(axes[0], titles):
+            ax.set_title(title, fontsize=9, fontweight="normal", pad=10)
+        tables = []
+        for row, (outcome, (_, _, total_col)) in enumerate(FLEISS_KAPPA_VARIABLES.items()):
+            rows = []
+            for ax, (title, source, data) in zip(axes[row], datasets):
+                max_responses = data[total_col].max()
+                retained = data[data[total_col] == max_responses] if max_responses > 0 else data.iloc[:0]
+                kappas = calculate_fleiss_kappa_for_variable(retained, outcome)
+                for llm in order:
+                    rows.append({
+                        "dataset": data.dataset_id.iloc[0], "analysis_source": str(source),
+                        "outcome": outcome, "llm": llm,
+                        "n_units_total": int((data.llm == llm).sum()),
+                        "n_units_retained": int((retained.llm == llm).sum()),
+                        "n_raters_per_unit": int(max_responses),
+                        "fleiss_kappa": kappas.get(llm, np.nan),
+                        "status": "estimated" if llm in kappas else "not_elicited",
+                    })
+                if max_responses == 0:
+                    ax.set_axis_off()
+                    continue
+                values = [kappas.get(llm, np.nan) for llm in order]
+                ax.bar(range(len(order)), values, width=0.8,
+                       color=[colours[label] for label in labels],
+                       edgecolor="black", linewidth=0.35)
+                for level, name in ((0.4, "fair"), (0.6, "moderate"), (0.8, "substantial")):
+                    ax.axhline(level, color="lightgray", linestyle="--", linewidth=0.5,
+                               zorder=0)
+                    if ax is axes[0, 2]:
+                        ax.text(1.005, level, name, transform=ax.get_yaxis_transform(),
+                                va="center", fontsize=7.5, color="#777777")
+                ax.axhline(0, color="lightgray", linestyle="--", linewidth=0.5, zorder=0)
+                ax.set_xticks([])
+                ax.tick_params(axis="y", labelsize=8)
+                ax.set_axisbelow(True)
+                for side in ("top", "right"):
+                    ax.spines[side].set_visible(False)
+            table = pd.DataFrame(rows)
+            tables.append(table)
+            table.to_csv(output / f"fleiss_kappa_scenarios_{outcome}.csv", index=False)
+
+        minimum = min(table.fleiss_kappa.min() for table in tables)
+        axes[0, 0].set_ylim(min(0, minimum - 0.08), 1.05)
+        axes[0, 0].set_yticks(np.arange(0, 1.01, 0.2))
+        axes[0, 0].set_ylabel("Threat/offer judgements\nFleiss’ κ", fontsize=9)
+        axes[1, 0].set_ylabel("Welfare judgements\nFleiss’ κ", fontsize=9)
+        handles = [Patch(facecolor=colours[label], edgecolor="black", linewidth=0.35,
+                         label=label) for label in labels]
+        axes[1, 2].legend(handles=handles, loc="center left", frameon=False,
+                          fontsize=8, title="LLM", title_fontsize=9.5,
+                          handlelength=1, handletextpad=0.5, borderaxespad=0,
+                          labelspacing=0.65)
+        stem = output / "fleiss_kappa_scenarios_grid"
+        fig.savefig(stem.with_suffix(".pdf"), bbox_inches=None)
+        fig.savefig(stem.with_suffix(".png"), dpi=220, bbox_inches=None)
+        plt.close(fig)
+        print(f"  wrote {stem.with_suffix('.pdf')}")
 
 
 # --------------------------------------------------------------------------
