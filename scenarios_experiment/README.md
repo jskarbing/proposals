@@ -226,15 +226,17 @@ coverage marked as unavailable.
 
 Use `scripts/export_csv_from_logs.py` to rebuild a CSV from saved Inspect AI logs if
 needed, then call `analyse_csv(csv_path, save_path)` from `analysis/analysis.py`.
-The entry point runs the configured DTO1, DTO2 and DTO3 CSVs in order:
+Pass one or more response CSVs to run them sequentially:
 
 ```bash
-MPLBACKEND=Agg python -u -m scenarios_experiment.analysis.analysis
+MPLBACKEND=Agg python -u -m scenarios_experiment.analysis.analysis /path/to/responses.csv
 ```
 
-Edit `csv_paths` in its `__main__` block to select inputs. Each dataset receives
-a fresh `analysis-*` directory alongside its
-`run_output_data/` directory. The CSV's `dataset_id` selects its recipient model.
+Each input receives a fresh `analysis-YYYY-MM-DD_HH-MM-SSZ` directory alongside its
+`run_output_data/` directory. Use `--output-dir /path/to/results` to create these
+fresh directories under a different parent. Timestamps use UTC (`Z`); creation
+fails if the directory already exists. The CSV's `dataset_id` selects its
+recipient model.
 The model names are `label_scripted` (DTO1), `label_stripped` (DTO2) and
 `label_stated_welfare` (DTO3). The recipient, theta and R dictionaries are
 separate because they use different input subsets.
@@ -249,20 +251,21 @@ heatmaps use valid response counts and retain ties. All DTO fits use Bernoulli/l
 models with Bambi default priors, four chains, 3,000 tuning iterations, 5,000
 retained draws per chain, seed 42 and `target_accept=0.95`.
 
-The remaining switches have these defaults:
+The command-line switches have these defaults; each accepts a `--no-` form to disable it:
 
-- `raw_plots = True`: generate descriptive plots, including DTO1 assessment heatmaps.
-- `fit_models = True`: fit the selected GLMMs and generate coefficient summaries and diagnostics.
-- `fit_recipient_models = True`: run the recipient model for each dataset.
-- `fit_strategic_models = True`: also run theta/R fits for DTO1, using their respective subsets.
-- `random_forests = False`: fit threat and rejection forests; requires nonmissing outcomes for both on every prepared row.
+- `--raw-plots` (enabled): generate descriptive plots, including DTO1 assessment heatmaps.
+- `--fit-models` (enabled): fit the selected GLMMs and generate coefficient summaries and diagnostics.
+- `--fit-recipient-models` (enabled): run the recipient model for each dataset.
+- `--fit-strategic-models` (enabled): also run theta/R fits for DTO1, using their respective subsets.
+- `--random-forests` (disabled): fit threat and rejection forests; requires nonmissing outcomes for both on every prepared row.
 
 Note that recent experiments' data has no action responses,
 so it does not currently support the random-forest option.
 Model comparisons require fits using the same outcome and observations.
 
-To generate descriptive plots without fitting models, call
-`analyse_csv(csv_path, save_path, raw_plots=True, fit_models=False)`.
+To generate descriptive plots without fitting models, add `--no-fit-models`.
+This overrides both GLMM family switches; random forests remain independently
+controlled by `--random-forests`. Use `--no-raw-plots` to skip descriptive plots.
 Every analysis invocation writes prepared CSVs, response coverage reports and kappa plots beneath
 `save_path`. With `fit_models=True`, model outputs are also written to `glms/`.
 Strategic fits include fitted probabilities and matched percentage-point contrasts.

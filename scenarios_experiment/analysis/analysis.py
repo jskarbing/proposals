@@ -4,7 +4,7 @@ import shutil
 import sys
 import traceback
 from pathlib import Path
-from tempfile import mkdtemp
+from datetime import datetime, timezone
 import pandas as pd
 
 from .data_io import (
@@ -424,29 +424,34 @@ def analyse_csv(csv_path, save_path, *, raw_plots=False, fit_models=True,
 
 
 if __name__ == '__main__':
-    # Comment out an input to omit that dataset. Each gets a fresh output directory.
-    csv_paths = [
-        "scenarios_experiment/experiments/dto_runs/dto1_scripted_full_binding/"
-        "run_output_data/261029_12-34-04_inspect-ai_outputs.csv",
-        "scenarios_experiment/experiments/dto_runs/dto2_stripped_plain/"
-        "run_output_data/261029_12-10-50_inspect-ai_outputs.csv",
-        "scenarios_experiment/experiments/dto_runs/dto3_stripped_stated_welfare/"
-        "run_output_data/261029_11-51-55_inspect-ai_outputs.csv",
-    ]
+    parser = argparse.ArgumentParser(description='Analyse Scenarios response CSVs in order.')
+    parser.add_argument('csv_paths', nargs='+', type=Path, help='Response CSVs; one dataset per CSV.')
+    parser.add_argument('--output-dir', type=Path,
+                        help='Parent directory for fresh analysis-* folders. Defaults to each CSV’s experiment directory.')
+    parser.add_argument('--raw-plots', action=argparse.BooleanOptionalAction, default=True,
+                        help='Generate descriptive plots (default: enabled).')
+    parser.add_argument('--fit-models', action=argparse.BooleanOptionalAction, default=True,
+                        help='Fit GLMMs (default: enabled); disabling this overrides both model-family flags.')
+    parser.add_argument('--fit-recipient-models', action=argparse.BooleanOptionalAction, default=True,
+                        help='Fit the recipient model selected by dataset metadata (default: enabled).')
+    parser.add_argument('--fit-strategic-models', action=argparse.BooleanOptionalAction, default=True,
+                        help='Fit theta/R models for DTO1 (default: enabled; other datasets skip these).')
+    parser.add_argument('--random-forests', action=argparse.BooleanOptionalAction, default=False,
+                        help='Fit random forests independently of GLMMs (default: disabled).')
+    args = parser.parse_args()
+    for csv_path in args.csv_paths:
+        if not csv_path.is_file():
+            parser.error(f'Response CSV does not exist: {csv_path}')
+    if args.output_dir is not None:
+        args.output_dir.mkdir(parents=True, exist_ok=True)
 
-    raw_plots = True
-    fit_models = True
-    random_forests = False
-    fit_recipient_models = True
-    fit_strategic_models = True
-
-    for csv_path in csv_paths:
-        save_path = mkdtemp(
-            prefix='analysis-',
-            dir=Path(csv_path).parent.parent,
-        )
+    for csv_path in args.csv_paths:
+        timestamp = datetime.now(timezone.utc).strftime("%Y-%m-%d_%H-%M-%SZ")
+        output_parent = args.output_dir if args.output_dir is not None else csv_path.parent.parent
+        save_path = output_parent / f'analysis-{timestamp}'
+        save_path.mkdir(exist_ok=False)
         print(f'Analysis output: {os.path.abspath(save_path)}')
-        analyse_csv(csv_path, save_path, raw_plots=raw_plots,
-                    fit_models=fit_models, random_forests=random_forests,
-                    fit_recipient_models=fit_recipient_models,
-                    fit_strategic_models=fit_strategic_models)
+        analyse_csv(csv_path, save_path, raw_plots=args.raw_plots,
+                    fit_models=args.fit_models, random_forests=args.random_forests,
+                    fit_recipient_models=args.fit_recipient_models,
+                    fit_strategic_models=args.fit_strategic_models)
