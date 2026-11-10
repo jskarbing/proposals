@@ -1,19 +1,13 @@
-"""Remove the ``log_likelihood`` group from saved posteriors before committing them.
+"""Reduce saved-posterior size by removing the ``log_likelihood`` group.
 
-That group is the pointwise log-likelihood, one value per observation per draw. It is
-**93.9%** of a typical ``.nc`` here and is the only thing in the file that is a pure
-function of what remains: ``bambi.Model.compute_log_likelihood`` rebuilds it from the
-posterior draws and the pickled model to within 1e-13, and ``az.loo`` then returns the same
-elpd. Nothing else reads it — summaries, BLUP tables, predictions, posterior predictive
-checks, residuals and every figure are computed from the draws.
-
-So the committed files carry ``posterior``, ``sample_stats`` and ``observed_data``, and
-model comparison is recomputed on demand. The recovery routes are written up in
-``diplomacy_experiment/experiments/analysis/README.md`` under "log_likelihood is stripped
-from the committed .nc files".
+The group stores pointwise log-likelihoods, one value per observation per draw.
+Keep the adjacent pickled model: ``bambi.Model.compute_log_likelihood`` can
+rebuild this group from the posterior draws and model when model comparison
+requires it. The script checks that retained posterior values and attributes
+are preserved and, where saved LOO results exist, checks the recomputed elpd.
 
     # what would change, writing nothing
-    python -m scripts.strip_log_likelihood diplomacy_experiment/experiments/analysis/glms_5
+    python -m scripts.strip_log_likelihood /path/to/analysis/glms
 
     # write stripped copies to a scratch tree and check them against the originals
     python -m scripts.strip_log_likelihood <run_dir> --out /tmp/stripped
@@ -198,7 +192,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("run_dirs", nargs="+", type=Path,
-                    help="Run directories, e.g. .../analysis/glms_5")
+                    help="Directories containing model/results/*_results.nc, e.g. /path/to/analysis/glms")
     ap.add_argument("--out", type=Path,
                     help="Write stripped copies here. Without it this is a dry run.")
     ap.add_argument("--apply", action="store_true",
