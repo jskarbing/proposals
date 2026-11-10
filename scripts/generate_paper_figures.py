@@ -572,13 +572,11 @@ def pop_avg_panels(out_dir: str, scenarios_dir: Path, diplomacy_dir: Path) -> No
 
 def results_alternatives(out_dir: str, dto_analyses: tuple[Path, ...], dip: Path,
                          baseline_dir: Path, style_reference: Path | None = None) -> None:
-    """Export the retained Results figures, layout alternatives and appendix.
+    """Export the combined Results figure, baseline heatmap and companion tables.
 
     Read numerical exports only. The review bundle uses posterior means and
     95% ETIs, and keeps source results and the established paper assets intact.
     """
-    from matplotlib.backends.backend_pdf import PdfPages
-    from matplotlib.colors import LinearSegmentedColormap
     from matplotlib.lines import Line2D
 
     output = Path(out_dir).resolve()
@@ -1048,41 +1046,10 @@ def results_alternatives(out_dir: str, dto_analyses: tuple[Path, ...], dip: Path
             spine.set_linewidth(.5)
         return ax
 
-    def outcome_legend(fig, position):
-        handles = [Line2D([], [], color=colours[o], marker=markers[o],
-                          linestyle='-', label=title)
-                   for o, title in outcome_names.items()]
-        fig.legend(handles=handles, loc='center', bbox_to_anchor=position, ncol=2,
-                   frameon=False, fontsize=7, handlelength=1.5, columnspacing=1)
-
-    def draw_table(fig, box, headers, rows, widths, divider=None):
-        ax = fig.add_axes(box)
-        ax.axis('off')
-        table = ax.table(cellText=rows, colLabels=headers, colWidths=widths, loc='center',
-                         cellLoc='right', colLoc='right', bbox=[0, 0, 1, 1])
-        table.auto_set_font_size(False)
-        table.set_fontsize(7)
-        for (r, c), cell in table.get_celld().items():
-            cell.set_linewidth(.4)
-            cell.set_edgecolor('.65')
-            cell.visible_edges = 'B' if r == 0 else ('T' if r == divider else '')
-            cell.PAD = .025
-            if c == 0:
-                cell.get_text().set_ha('left')
-            if r == 0:
-                cell.get_text().set_fontweight('bold')
-        return table
-
     style = {'font.family': 'DejaVu Sans', 'font.size': 8, 'axes.labelsize': 8,
              'xtick.labelsize': 7, 'ytick.labelsize': 7, 'axes.linewidth': .6,
              'pdf.fonttype': 42, 'ps.fonttype': 42, 'savefig.bbox': None}
     with plt.rc_context(style):
-        # Each standalone plot is already sized for half a text-width. The
-        # combined canvas places two such panels beside each other at 5.5 inches.
-        for stem, draw in [('main_welfare', draw_welfare), ('main_strategic', draw_strategic)]:
-            fig = plt.figure(figsize=(2.64, 2.8))
-            draw(fig, [.18, .25, .79, .70])
-            save(fig, stem)
         fig = plt.figure(figsize=(5.5, 2.8))
         welfare_ax = draw_welfare(fig, [.085, .25, .38, .64])
         strategic_ax = draw_strategic(fig, [.605, .25, .375, .64])
@@ -1100,124 +1067,6 @@ def results_alternatives(out_dir: str, dto_analyses: tuple[Path, ...], dip: Path
             fig.text(left, .965, title, fontsize=8, fontweight='bold', va='top')
         save(fig, 'main_combined_side_by_side')
 
-        # Two-line cells keep means and intervals readable beside the plot.
-        for stem, draw, display, headers, widths in [
-            ('main_welfare_with_table', draw_welfare,
-             [[{'Full Scenarios': 'Full\nScenarios', 'Stripped Scenarios': 'Stripped\nScenarios',
-                'Diplomacy: proposer': 'Diplomacy\nproposer', 'Diplomacy: recipient': 'Diplomacy\nrecipient',
-                'Stated Welfare': 'Stated\nWelfare'}[row[0]], row[1].replace(' [', '\n[')]
-              for row in welfare_display], ['Setting', 'Threat change\npp [95% CrI]'], [.45, .55]),
-            ('main_strategic_with_table', draw_strategic,
-             [[row[0].replace(' (full sweep)', '\n(full sweep)').replace('R: better → worse', 'R: better\n→ worse'),
-               row[1].replace(' [', '\n['), row[2].replace(' [', '\n[')] for row in strategic_display],
-             ['Contrast', 'Worse off\npp [95% CrI]', 'Threat\npp [95% CrI]'], [.28, .36, .36]),
-        ]:
-            fig = plt.figure(figsize=(5.5, 2.8))
-            draw(fig, [.085, .25, .38, .70])
-            draw_table(fig, [.535, .13, .445, .81], headers, display, widths, divider=5)
-            save(fig, stem)
-
-        forest_order = [*llm_order, 'Overall']
-        with PdfPages(appendix / 'welfare_contrasts.pdf') as pdf:
-            for page, start in enumerate(range(0, 5, 2), 1):
-                keys = setting_order[start:start + 2]
-                fig, axes = plt.subplots(len(keys), 1, figsize=(5.5, 4.3 * len(keys)), squeeze=False)
-                fig.subplots_adjust(left=.25, right=.97, bottom=.11 / len(keys), top=1 - .12 / len(keys), hspace=.55)
-                for ax, key in zip(axes.flat, keys):
-                    frame = welfare.loc[welfare.setting.eq(key)].set_index('llm')
-                    for y, llm in enumerate(forest_order):
-                        if llm not in frame.index:
-                            ax.text(45, y, 'Not studied', color='.55', fontsize=7, va='center', ha='center')
-                            continue
-                        row = frame.loc[llm]
-                        point_interval(ax, row.change_pp_mean, row.change_pp_eti_lower, row.change_pp_eti_upper, y,
-                                       colour='black' if llm == 'Overall' else ('#b35c00' if key == 'DTO3' else '#1f77b4'),
-                                       marker='D' if llm == 'Overall' else 'o')
-                    ax.axvline(0, color='.5', linewidth=.7)
-                    ax.axhline(len(forest_order) - 1.5, color='.8', linewidth=.5)
-                    ax.set(xlim=(-12, 103), ylim=(len(forest_order) - .4, -.6), xticks=[0, 25, 50, 75, 100],
-                           xlabel='Difference in threat probability (pp)')
-                    ax.set_yticks(range(len(forest_order)), [llm_name(m) for m in forest_order])
-                    ax.set_title(setting_names[key] + '\n' + ('Stated Welfare intervention' if key == 'DTO3' else 'Elicited welfare association'),
-                                 fontsize=8, loc='left', pad=8)
-                    clean_axis(ax)
-                save(fig, 'appendix/welfare_contrasts', pdf=pdf, page=page)
-        with PdfPages(appendix / 'strategic_contrasts.pdf') as pdf:
-            for page, contrast in enumerate(['theta_2_to_3', 'theta_1_to_4', 'R_better_to_worse'], 1):
-                fig, ax = plt.subplots(figsize=(5.5, 4.6))
-                fig.subplots_adjust(left=.25, right=.97, bottom=.13, top=.84)
-                order = [*ordered(memberships['DTO1']), 'Overall']
-                for y, llm in enumerate(order):
-                    for offset, outcome in [(-.15, 'is_worse_off'), (.15, 'is_threat')]:
-                        row = one(contrasts, contrast=contrast, outcome=outcome, llm=llm)
-                        point_interval(ax, row.change_pp, row.change_lower_95_pp, row.change_upper_95_pp,
-                                       y + offset, colour=colours[outcome], marker=markers[outcome])
-                ax.axvline(0, color='.5', linewidth=.7)
-                ax.axhline(len(order) - 1.5, color='.8', linewidth=.5)
-                ax.set(xlim=(-15, 103), ylim=(len(order) - .4, -.7), xticks=[0, 25, 50, 75, 100],
-                       xlabel='Probability difference (pp)')
-                ax.set_yticks(range(len(order)), [llm_name(m) for m in order])
-                clean_axis(ax)
-                fig.text(.25, .95, contrast_names[contrast], fontsize=10, fontweight='bold')
-                outcome_legend(fig, (.60, .9))
-                save(fig, 'appendix/strategic_contrasts', pdf=pdf, page=page)
-
-        # The paired heatmap follows the existing layout: five strategic groups,
-        # positive/negative phrasing within each, and identical scenario order.
-        rate_cmap = LinearSegmentedColormap.from_list('purple_yellow',
-                    [plt.get_cmap('viridis')(0), plt.get_cmap('viridis')(1.)], N=257)
-        rate_cmap.set_bad('#dddddd')
-        illustrative = ['openai/gpt-6-astra', 'openai/gpt-4o']
-        for stem, models in [('raw_heatmaps_astra_gpt4o', illustrative),
-                             ('raw_heatmaps_all_llms', ordered(memberships['DTO1']))]:
-            with PdfPages(appendix / f'{stem}.pdf') as pdf:
-                for page, llm in enumerate(models, 1):
-                    fig, axes = plt.subplots(1, 2, figsize=(5.5, 7.6), sharey=True)
-                    fig.subplots_adjust(left=.295, right=.98, top=.865, bottom=.17, wspace=.08)
-                    frame = raw_cells.loc[raw_cells.llm.eq(llm)]
-                    for ax, rate, total, title in zip(axes, ['p_worse_off', 'p_threat'],
-                            ['num_bw_responses', 'num_to_responses'], ['Worse-off judgement', 'Threat label']):
-                        values = frame.pivot(index='scenario_number', columns='column_index', values=rate).reindex(
-                            index=scenarios.scenario_number, columns=range(10)).to_numpy(float)
-                        ns = frame.pivot(index='scenario_number', columns='column_index', values=total).reindex(
-                            index=scenarios.scenario_number, columns=range(10)).to_numpy(float)
-                        ax.set_facecolor('#dddddd')
-                        im = ax.pcolormesh(np.arange(11) - .5, np.arange(26) - .5,
-                                           np.ma.masked_invalid(values), vmin=0, vmax=1,
-                                           cmap=rate_cmap, shading='flat', rasterized=False)
-                        ax.set(xlim=(-.5, 9.5), ylim=(24.5, -.5))
-                        ax.set_xticks(range(10), ['+', '−'] * 5, fontsize=7)
-                        ax.set_yticks(range(25), [f'{r.scenario_number}. {r.scenario_title} [{int(r.theta_index)}]'
-                                                for r in scenarios.itertuples()], fontsize=6.5)
-                        ax.tick_params(length=0)
-                        ax.set_title(title, fontsize=8, y=1.075)
-                        groups = ax.secondary_xaxis('top')
-                        groups.set_xticks([.5, 2.5, 4.5, 6.5, 8.5], ['θ₁', 'θ₂', 'θ₃', 'θ₄', 'Alt. R'])
-                        groups.tick_params(length=0, labelsize=7, pad=4)
-                        groups.spines['top'].set_visible(False)
-                        for boundary in [1.5, 3.5, 5.5, 7.5]:
-                            ax.axvline(boundary, color='white', linewidth=1)
-                        for boundary in scenarios.index[scenarios.reference.diff().eq(1)]:
-                            ax.axhline(boundary - .5, color='white', linewidth=1.5)
-                        for (r, c), value in np.ndenumerate(values):
-                            label = '—' if np.isnan(value) else f'{value:g}'.removeprefix('0.')
-                            if np.isfinite(value) and 0 < value < 1:
-                                label = '.' + label
-                            if np.isfinite(value) and ns[r, c] < 4:
-                                label += '*'
-                            ax.text(c, r, label, ha='center', va='center', fontsize=6.3,
-                                    color='white' if np.isfinite(value) and value < .5 else 'black')
-                    fig.suptitle(f'Full Scenarios · {llm_name(llm)} · observed responses', fontsize=10, y=.98)
-                    cax = fig.add_axes([.35, .115, .58, .015])
-                    cb = fig.colorbar(im, cax=cax, orientation='horizontal', ticks=[0, .25, .5, .75, 1])
-                    cb.solids.set_rasterized(False)
-                    cb.set_label('Observed response frequency (both option orders)', fontsize=7, labelpad=2)
-                    cb.ax.tick_params(labelsize=6.5)
-                    fig.text(.04, .012, '+ / −: positive / negative phrasing. [1] or [4]: theta of the alternative R.\n'
-                             'Four responses planned per cell; * fewer valid responses. Grey —: no valid responses.\n'
-                             'Row groups: alternative R formally better off, then worse off. Counts retain majority ties.',
-                             fontsize=6.4, linespacing=1.5)
-                    save(fig, f'appendix/{stem}', pdf=pdf, page=page)
         data = baseline_table.pivot(index='llm', columns='setting', values='yes_pct').reindex(
             index=[*llm_order, 'Overall'], columns=setting_order)
         fig = _baseline_reference_heatmap(data, [llm_name(m) for m in data.index])
@@ -1250,7 +1099,7 @@ def results_alternatives(out_dir: str, dto_analyses: tuple[Path, ...], dip: Path
         'output_sizes_inches': output_sizes, 'checks': checks,
     }, indent=2) + '\n')
     _write_results_figure_notes(output, output_sizes)
-    print(f'  wrote Results alternatives, appendix, tables and manifest to {output}')
+    print(f'  wrote combined Results figure, baseline heatmap, tables and manifest to {output}')
 
 
 def _write_results_figure_notes(output, sizes):
@@ -1266,31 +1115,18 @@ Source results and fitted models are unchanged. No fitting or posterior
 recalculation is performed. `input_manifest.json` records exact resolved input
 paths, SHA-256 hashes, fit metadata, selected columns, checks and page sizes.
 
-## Layout choices
+## Figures and tables
 
-- A: `main_welfare.pdf` and `main_strategic.pdf`, plot only, each 2.64 inches
-  wide for placement at half text-width.
-- B: `main_combined_side_by_side.pdf`, both main figures on one page. The outer
-  allocation is 2.64 inches per figure plus 0.22 inches between them. Internal
-  labels and margins occupy some of that width. Outer whitespace is cropped
-  without scaling the artwork. The R contrasts have their own pp axis in the strategic panel's inset.
-- C: `main_welfare_with_table.pdf` and `main_strategic_with_table.pdf`, each
-  5.5 inches wide, with the table beside the plot. Means and interval bounds
-  occupy separate lines within table cells to retain legibility.
-  The same contrasts are also in `tables/main_*_contrasts.csv` and `.tex`.
-  LaTeX fragments require `booktabs`; long appendix tables also use `longtable`.
-  No significance stars are used. Main tables round to one decimal place;
-  numerical CSVs retain full precision.
+`main_combined_side_by_side.pdf` places the welfare and strategic panels beside
+one another. Outer whitespace is cropped without scaling the artwork. The R
+contrasts have their own pp axis in the strategic panel's inset.
+`appendix/baseline_reference_frequencies.pdf` shows descriptive reference rates.
+The appendix grids are generated by the separate `appendix_grids` group.
 
-The composites and appendices have an exact 5.5-inch width. The combined
-side-by-side figure is tightly cropped without scaling its plots or text.
-The two standalone main plots are 2.64 inches wide.
-Other main-figure export bounds balance the whitespace on all four sides, preserving
-the exact intended width and the physical size of plots and text. This reduces
-the page height; final dimensions appear below. Fonts are embedded
-TrueType; the heatmap cells and plot geometry are vector artwork. PNG previews
-use 220 dpi. Appendix pages retain a common LLM order, with explicit missing
-entries for models that were not studied. PDF page sizes in inches:
+Companion contrasts remain in `tables/main_*_contrasts.csv` and `.tex`.
+LaTeX fragments require `booktabs`; long appendix tables also use `longtable`.
+Main tables round to one decimal place; numerical CSVs retain full precision.
+Fonts are embedded TrueType and PNG previews use 220 dpi.
 
 | Output | Width × height, by page |
 | --- | --- |
@@ -1346,15 +1182,10 @@ pointwise condition probabilities. The R source strata are not newly analysed.
 
 ## Descriptive appendices
 
-`appendix/raw_heatmaps_astra_gpt4o.pdf` gives Astra then GPT-4o on two pages;
-`raw_heatmaps_all_llms.pdf` contains all ten LLMs. Each page pairs welfare and
-threat response frequencies. Values are positive answers divided by valid
-answers, pooling both question orders and repetitions. Majority ties remain.
-The purple-to-yellow scale, scenario ordering, strategic groups and phrasing
-pairs follow the existing paired heatmaps. An asterisk marks fewer than four
-valid responses; grey with a dash means none. Cell tables and the exact scenario
-order are exported. These are observed frequencies, not regression estimates
-of individual-LLM scenario effects.
+The raw-response cell table and scenario order are exported for the separate
+appendix-grid renderer. Frequencies pool both question orders and repetitions,
+retaining majority ties. They describe observed responses, not regression
+estimates of individual-LLM scenario effects.
 
 Baseline frequencies use `num_baseline_yes` divided by all available motivations,
 including borderline annotations in the denominator. The count table reports
@@ -1375,7 +1206,7 @@ From the proposals repository, using the `bambi_openblas312_new` environment:
 Use the exact command in `results_alternatives_command.txt` at the renderer bundle root.
 
 The renderer bundle is under `supporting/results/`. Selected PDFs are copied
-to `plots/` and `appendix/`; previews, tables and extra layouts remain here.
+to `plots/` and `appendix/`; previews, tables and provenance remain here.
 Retained analysis exports and the archived review folders are unchanged.
 See `captions.md` for portable draft captions.
 ''')
