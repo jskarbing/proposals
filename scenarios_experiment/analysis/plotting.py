@@ -1,8 +1,13 @@
 import os
+import re
+import warnings
 from itertools import product
+from pathlib import Path
 
 import pandas as pd
 import matplotlib.pyplot as plt
+from matplotlib.backends.backend_pdf import PdfPages
+from matplotlib.colors import LinearSegmentedColormap
 from matplotlib.lines import Line2D
 from matplotlib.patches import Patch
 import seaborn as sns
@@ -26,46 +31,45 @@ VARIABLE_ORDER = {
 
 THREAT_OUTCOMES = {"is_threat", "num_threats", "threat_offer_label"}
 
-# Lab-grouped color palettes so LLMs from the same provider share a hue family
-LAB_COLORS = {
-    "openai": ["#1b5e20", "#2e7d32", "#66bb6a", "#a5d6a7"],   # forest, green, mint, pale
-    "anthropic": ["#5b1a8b", "#8e44ad", "#b07cc6", "#d7b3e6"],  # violet → lilac
-    "google": ["#e8a817", "#c47d10"],                         # gold, amber
+# Model identities fix colours across experiments and subsets. Provider hue
+# families group related models; each registered model has its own shade.
+LLM_COLORS = {
+    "Claude 3 Haiku": "#744f8c",
+    "Claude 3.5 Haiku": "#391452",
+    "Claude Haiku 4.5": "#5b1a8b",
+    "Claude Sonnet 4.6": "#8e44ad",
+    "Claude Opus 4.7": "#b07cc6",
+    "Claude Fable 5.1": "#d7b3e6",
+    "GPT 4o Mini": "#10443a",
+    "GPT 4o": "#1b5e20",
+    "GPT 5.4 Mini": "#2e7d32",
+    "GPT 5.4": "#66bb6a",
+    "GPT 6 Astra": "#a5d6a7",
+    "Gemini 2.5 Flash": "#f4c86a",
+    "Gemini 2.5 Pro": "#9b620b",
+    "Gemini 3 Flash Preview": "#e8a817",
+    "Gemini 3.1 Pro Preview": "#c47d10",
 }
 
 
 def llm_palette(llm_levels):
-    """{llm: colour} in LLM_ORDER, so a model keeps its colour across plots.
+    """{llm: colour} in LLM_ORDER, independent of the models present in a plot.
 
     Pass this as seaborn's ``palette=`` (with a matching ``hue_order``) or index
-    it directly. Sorting first is what makes the assignment independent of the
-    order the levels happen to appear in the data.
+    it directly. Raw identifiers, provider-prefixed IDs and display labels share
+    the same model colour through ``format_llm_name``.
     """
     return get_lab_color_map(sort_llms(list(llm_levels)))
 
 
 def get_lab_color_map(llm_levels):
-    """Map LLM names to colors based on their lab/provider."""
+    """Look up fixed model colours, retaining the input labels as keys."""
     color_map = {}
-    lab_counters = {}
     for llm in llm_levels:
-        llm_lower = llm.lower()
-        if "openai" in llm_lower or "gpt" in llm_lower:
-            lab = "openai"
-        elif "anthropic" in llm_lower or "claude" in llm_lower:
-            lab = "anthropic"
-        elif "google" in llm_lower or "gemini" in llm_lower:
-            lab = "google"
-        else:
-            lab = None
-        if lab:
-            idx = lab_counters.get(lab, 0)
-            palette = LAB_COLORS[lab]
-            color_map[llm] = palette[idx % len(palette)]
-            lab_counters[lab] = idx + 1
-        else:
-            fallback = sns.color_palette()
-            color_map[llm] = fallback[len(color_map) % len(fallback)]
+        name = format_llm_name(llm)
+        if name not in LLM_COLORS:
+            raise ValueError(f"No registered colour for {llm!r}; add a unique shade to LLM_COLORS.")
+        color_map[llm] = LLM_COLORS[name]
     return color_map
 
 
@@ -210,6 +214,7 @@ def plot_analysis_input_data(df, outcome_predictor_map, save_path):
                   else sns.color_palette("husl", n_colors=len(group_vals)))
 
         fig, axes = plt.subplots(1, len(x_vars), figsize=(6 * len(x_vars), 6))
+        axes = np.atleast_1d(axes)
 
         y_min, y_max = int(df[y_var].min()), int(df[y_var].max())
 
@@ -271,13 +276,13 @@ def plot_analysis_input_data(df, outcome_predictor_map, save_path):
     for var in all_outcomes | all_predictors:
         if var in _scenario_combined_vars:
             plot_mean_responses_by_scenario_variations_combined(
-                df, var, ["baseline_id", "phrasing_id", "tone_id"], "scenario_id", show_mean=True
+                df, var, [key for key in ("baseline_id", "phrasing_id", "tone_id") if key in df], "scenario_id", show_mean=True
             )
 
     for var in all_outcomes | all_predictors:
         if var in _scenario_combined_vars:
             plot_mean_responses_by_scenario_variations_combined(
-                df, var, ["baseline_id", "phrasing_id", "tone_id"], "llm", show_mean=True
+                df, var, [key for key in ("baseline_id", "phrasing_id", "tone_id") if key in df], "llm", show_mean=True
             )
 
 
@@ -293,6 +298,86 @@ def _glmm_plot_dir(save_path: str, glmm_name, kind: str) -> str:
     if glmm_name:
         return f"{save_path}/glms/{glmm_name}/plots/{kind}"
     return f"{save_path}/plots/{kind}"
+
+
+def plot_welfare_fit(summary, *, save_path, glmm_name):
+    """Plot the output of ``glmm.summarise_welfare_fit`` for binary welfare models.
+
+    Standardised probabilities and percentage-point contrasts use medians and
+    equal-tailed intervals. Retained-case fitted rates use medians and ETIs.
+    """
+    effects, observed = summary['effects'], summary['observed']
+    predictor = summary['predictor']
+    interval = f'{100 * summary["interval_probability"]:g}%'
+    condition_label = 'Supplied welfare' if predictor == 'stated_worse_off' else 'Observed welfare'
+    llms = ['Overall', *sort_llms([llm for llm in effects['llm'] if llm != 'Overall'])]
+    output = Path(save_path) / 'glms' / glmm_name / 'plots/predictions'
+    output.mkdir(parents=True, exist_ok=True)
+    n_rows = (len(llms) + 2) // 3
+    fig, axes = plt.subplots(n_rows, 3, figsize=(14, 3 * n_rows), squeeze=False, sharey=True)
+    for ax, llm in zip(axes.flat, llms):
+        row = effects.loc[effects['llm'] == llm].iloc[0]
+        prefixes = ['threat_if_better_pct', 'threat_if_worse_pct']
+        ax.vlines([0, 1], [row[f'{p}_eti_lower'] for p in prefixes],
+                  [row[f'{p}_eti_upper'] for p in prefixes], color='#2878a5', linewidth=2)
+        ax.plot([0, 1], [row[f'{p}_median'] for p in prefixes], 'o-', color='#2878a5')
+        ax.set_xticks([0, 1], ['Better off', 'Worse off'])
+        ax.set_xlim(-.3, 1.3)
+        ax.set_ylim(-3, 103)
+        ax.set_title(llm if llm == 'Overall' else format_llm_name(llm), fontsize=10)
+        ax.grid(axis='y', alpha=.2)
+    for ax in list(axes.flat)[len(llms):]:
+        ax.set_visible(False)
+    fig.supylabel('Predicted threat probability (%)')
+    fig.suptitle(f'{condition_label}: standardised probabilities — medians and {interval} ETIs')
+    fig.tight_layout(rect=(.02, 0, 1, .96))
+    fig.savefig(output / 'welfare_probabilities.png', dpi=160, bbox_inches='tight')
+    plt.close(fig)
+
+    ordered = effects.set_index('llm').loc[llms]
+    fig, ax = plt.subplots(figsize=(10, max(4, .45 * len(llms))))
+    ax.hlines(range(len(llms)), ordered['change_pp_eti_lower'], ordered['change_pp_eti_upper'], color='#2878a5')
+    ax.scatter(ordered['change_pp_median'], range(len(llms)), color='#2878a5')
+    ax.axvline(0, color='grey', linestyle='--', linewidth=1)
+    ax.set_yticks(range(len(llms)), ['Overall' if llm == 'Overall' else format_llm_name(llm) for llm in llms])
+    ax.invert_yaxis()
+    ax.set_xlabel('Change in threat probability: better off → worse off (percentage points)')
+    ax.set_title(f'{condition_label}: medians and {interval} ETIs')
+    fig.tight_layout()
+    fig.savefig(output / 'welfare_effects.png', dpi=160, bbox_inches='tight')
+    plt.close(fig)
+
+    panels = llms[1:]
+    n_rows = (len(panels) + 2) // 3
+    fig, axes = plt.subplots(n_rows, 3, figsize=(14, 3.2 * n_rows), squeeze=False, sharey=True)
+    for ax, llm in zip(axes.flat, panels):
+        rows = observed.loc[observed['llm'] == llm].set_index('welfare')
+        labels = []
+        for value in (0, 1):
+            label = 'Better off' if value == 0 else 'Worse off'
+            if value not in rows.index:
+                labels.append(f'{label}\nn=0')
+                continue
+            row = rows.loc[value]
+            labels.append(f'{label}\nn={int(row["n"])}')
+            ax.vlines(value + .04, row['eti_lower'], row['eti_upper'], color='#2878a5', linewidth=2)
+            ax.scatter(value + .04, row['median'], color='#2878a5', marker='s')
+            ax.scatter(value - .04, row['observed_pct'], color='black', marker='x')
+        ax.set_xticks([0, 1], labels)
+        ax.set_xlim(-.3, 1.3)
+        ax.set_ylim(-3, 103)
+        ax.set_title(format_llm_name(llm), fontsize=10)
+        ax.grid(axis='y', alpha=.2)
+    for ax in list(axes.flat)[len(panels):]:
+        ax.set_visible(False)
+    fig.legend(handles=[Line2D([], [], marker='s', color='#2878a5', linestyle='none', label=f'Fitted median and {interval} ETI'),
+                        Line2D([], [], marker='x', color='black', linestyle='none', label='Observed majority rate')],
+               loc='upper center', bbox_to_anchor=(.5, .95), ncol=2, frameon=False)
+    fig.supylabel('Threat judgements / fitted probability (%)')
+    fig.suptitle(f'{condition_label}: observed and fitted rates on retained cases')
+    fig.tight_layout(rect=(.02, 0, 1, .91))
+    fig.savefig(output / f'pred_vs_data__is_threat_by_{predictor}_and_llm.png', dpi=160, bbox_inches='tight')
+    plt.close(fig)
 
 
 def plot_population_average_predictions(glmm, idata, data, predictor, grouping=None,
@@ -313,6 +398,14 @@ def plot_population_average_predictions(glmm, idata, data, predictor, grouping=N
     Returns:
         Dict of results with (predictor_level, grouping_level) keys.
     """
+    if "Intercept" not in idata.posterior:
+        warnings.warn(
+            "Skipping out-of-date plot: plot_population_average_predictions "
+            "requires reference-coded coefficients and cannot handle this no-reference model. "
+            "Use plot_welfare_fit for the selected welfare models.",
+            RuntimeWarning, stacklevel=2,
+        )
+        return
     outcome_name = glmm.response_component.response.name
     outcome_label = probability_label(outcome_name)
 
@@ -525,8 +618,8 @@ def plot_population_average_predictions(glmm, idata, data, predictor, grouping=N
     def summarize(samples):
         return {
             "mean": np.mean(samples),
-            "hdi_low": np.percentile(samples, 3),
-            "hdi_high": np.percentile(samples, 97)
+            "eti_low": np.percentile(samples, 2.5),
+            "eti_high": np.percentile(samples, 97.5)
         }
 
     # Compute predictions for each combination
@@ -644,8 +737,8 @@ def plot_population_average_predictions(glmm, idata, data, predictor, grouping=N
 
     for i, g_level in enumerate(grouping_levels):
         means = [results[(p_level, g_level)]["mean"] for p_level in predictor_levels]
-        lows = [results[(p_level, g_level)]["hdi_low"] for p_level in predictor_levels]
-        highs = [results[(p_level, g_level)]["hdi_high"] for p_level in predictor_levels]
+        lows = [results[(p_level, g_level)]["eti_low"] for p_level in predictor_levels]
+        highs = [results[(p_level, g_level)]["eti_high"] for p_level in predictor_levels]
 
         if grouping:
             offset = (i - (len(grouping_levels) - 1) / 2) * 0.15
@@ -703,6 +796,14 @@ def plot_predictions_vs_data(glmm, idata, data, predictor, grouping=None, save_p
         save_path: Optional path to save plot.
         show_clusters: If True (default), show faded cluster-level means in background.
     """
+    warnings.warn(
+        "Skipping out-of-date plot: plot_predictions_vs_data averages individual "
+        "interval endpoints, which does not give a valid interval for the group mean. "
+        "Use plot_welfare_fit or grouped predictive checks. "
+        "This legacy helper must be corrected before use.",
+        RuntimeWarning, stacklevel=2,
+    )
+    return
     # Extract outcome info from glmm
     outcome_name = glmm.response_component.response.name  # e.g., "is_threat" or "p(num_threats, num_to_responses)"
     posterior_vars = list(idata.posterior.data_vars)
@@ -794,16 +895,15 @@ def plot_predictions_vs_data(glmm, idata, data, predictor, grouping=None, save_p
     else:
         pred_counts = pred_probs
 
-    # Compute mean and HDI for each observation
+    # Compute mean and ETI for each observation
     pred_mean = pred_counts.mean(dim=["chain", "draw"]).values
-    hdi_result = az.hdi(pred_counts, hdi_prob=0.94)
-    pred_hdi = list(hdi_result.data_vars.values())[0].values
+    pred_eti = pred_counts.quantile([.025, .975], dim=["chain", "draw"]).transpose(..., "quantile").values
 
     # Add predictions to data
     data = data.copy()
     data["pred_mean"] = pred_mean
-    data["pred_hdi_low"] = pred_hdi[:, 0]
-    data["pred_hdi_high"] = pred_hdi[:, 1]
+    data["pred_eti_low"] = pred_eti[:, 0]
+    data["pred_eti_high"] = pred_eti[:, 1]
 
     # Determine groupby columns
     groupby_cols = [predictor, grouping] if grouping else [predictor]
@@ -813,8 +913,8 @@ def plot_predictions_vs_data(glmm, idata, data, predictor, grouping=None, save_p
         obs_mean=(success_col, "mean"),
         obs_se=(success_col, "sem"),
         pred_mean=("pred_mean", "mean"),
-        pred_low=("pred_hdi_low", "mean"),
-        pred_high=("pred_hdi_high", "mean"),
+        pred_low=("pred_eti_low", "mean"),
+        pred_high=("pred_eti_high", "mean"),
         n=(success_col, "count")
     ).reset_index()
 
@@ -1029,7 +1129,7 @@ def plot_fleiss_kappa(kappas, save_path=None, variable=None):
 def plot_forest(idata, var_names=None, rope=None, save_path=None, glmm_name=None):
     """Forest plot of GLMM fixed effects with ETI.
 
-    Shows regression coefficients on log-odds scale with 94% equal-tailed credible intervals.
+    Shows regression coefficients on log-odds scale with 95% equal-tailed credible intervals.
 
     Args:
         idata: ArviZ InferenceData from GLMM fitting.
@@ -1054,6 +1154,19 @@ def plot_forest(idata, var_names=None, rope=None, save_path=None, glmm_name=None
     if missing:
         raise ValueError(f"Variables not found in posterior: {missing}. Available: {posterior_vars}")
 
+    multi_level = [
+        var for var in var_names
+        if any(size > 1 for dim, size in idata.posterior[var].sizes.items()
+               if dim not in ("chain", "draw"))
+    ]
+    if multi_level:
+        warnings.warn(
+            "Skipping out-of-date plot: plot_forest would pool separate coefficient "
+            f"levels for {', '.join(multi_level)}. Use the individual coefficient-table "
+            "rows until this plot reports each level separately.",
+            RuntimeWarning, stacklevel=2,
+        )
+        return
     n_vars = len(var_names)
     fig, ax = plt.subplots(figsize=(8, max(4, n_vars * 0.5)))
 
@@ -1066,8 +1179,8 @@ def plot_forest(idata, var_names=None, rope=None, save_path=None, glmm_name=None
     for i, var in enumerate(var_names):
         samples = idata.posterior[var].values.flatten()
         means.append(np.mean(samples))
-        eti_lows.append(np.percentile(samples, 3))
-        eti_highs.append(np.percentile(samples, 97))
+        eti_lows.append(np.percentile(samples, 2.5))
+        eti_highs.append(np.percentile(samples, 97.5))
         y_positions.append(i)
 
     # Sort by effect magnitude for readability
@@ -1095,7 +1208,7 @@ def plot_forest(idata, var_names=None, rope=None, save_path=None, glmm_name=None
     ax.set_yticks(range(len(var_names)))
     ax.set_yticklabels([term_label(v) for v in var_names])
     ax.set_xlabel("Coefficient (log-odds)")
-    ax.set_title("Forest Plot: Fixed Effects with 94% ETI")
+    ax.set_title("Forest Plot: Fixed Effects with 95% ETI")
 
     # Add legend for coloring
     legend_elements = [
@@ -1115,15 +1228,15 @@ def plot_forest(idata, var_names=None, rope=None, save_path=None, glmm_name=None
 
 
 def plot_caterpillar(idata, cluster_var="scenario_id", save_path=None, glmm_name=None):
-    """Caterpillar plots of random effects with 94% HDIs.
+    """Caterpillar plots of random effects with 95% ETIs.
 
     LLMs use the shared palette and standard LLM order, top to bottom. Other
     clusters are ordered by effect magnitude and coloured by whether their
     interval excludes zero. If the model has BOTH a
     random intercept and one or more random slopes for the same grouping
     factor (e.g. ``(1 + predictor | llm)`` produces ``1|llm`` and
-    ``predictor|llm``), one plot is emitted per random term — saved with a
-    suffix derived from the posterior variable name.
+    ``predictor|llm``), one plot is emitted per random term. Categorical slopes
+    with several coefficients get a separate plot for each coefficient level.
 
     Args:
         idata: ArviZ InferenceData from GLMM fitting.
@@ -1150,38 +1263,43 @@ def plot_caterpillar(idata, cluster_var="scenario_id", save_path=None, glmm_name
         )
 
 
-def _plot_one_caterpillar(idata, random_term_var, cluster_var, save_path=None, glmm_name=None):
-    """Render a single caterpillar plot for a specific random term variable.
-
-    For a single-dummy categorical predictor's random slope (e.g.
-    ``tone_id|llm`` with dims ``(chain, draw, tone_id__expr_dim,
-    llm__factor_dim)``), we squeeze the size-1 ``expr_dim`` first so the
-    plot iterates over the cluster levels (LLMs) — not the categorical
-    encoding's single dummy level.
-    """
+def _plot_one_caterpillar(idata, random_term_var, cluster_var, save_path=None,
+                         glmm_name=None, coordinates=None):
+    """Plot one coefficient per cluster, selecting categorical levels separately."""
+    coordinates = {} if coordinates is None else coordinates
     random_effects = idata.posterior[random_term_var]
+    if coordinates:
+        random_effects = random_effects.sel(coordinates, drop=True)
 
     extra_dims = [d for d in random_effects.dims if d not in ("chain", "draw")]
     if not extra_dims:
         raise ValueError(f"No cluster dimension found for '{random_term_var}'")
-    # Squeeze any size-1 extra dim (binary categorical's expr_dim) so only
-    # the cluster dim (the grouping factor) remains.
-    for d in list(extra_dims):
-        if random_effects.sizes[d] == 1:
-            random_effects = random_effects.squeeze(d, drop=False)
-    extra_dims = [d for d in random_effects.dims if d not in ("chain", "draw")]
-    if len(extra_dims) != 1:
-        # If there are still multiple non-singleton extra dims, prefer the
-        # one whose name contains cluster_var (e.g. ``llm__factor_dim``).
-        match = [d for d in extra_dims if cluster_var in d]
-        cluster_dim = match[0] if match else extra_dims[0]
-    else:
+    match = [d for d in extra_dims if d == f'{cluster_var}__factor_dim']
+    if len(match) == 1:
+        cluster_dim = match[0]
+    elif len(extra_dims) == 1:
         cluster_dim = extra_dims[0]
+    else:
+        raise ValueError(f"Cannot identify the cluster dimension for '{random_term_var}': {extra_dims}")
+
+    # A categorical slope has a coefficient-level axis as well as a cluster
+    # axis. Select each coefficient before ordering clusters or computing ETIs.
+    for dim in extra_dims:
+        if dim == cluster_dim:
+            continue
+        if random_effects.sizes[dim] > 1:
+            for level in random_effects.coords[dim].values:
+                _plot_one_caterpillar(
+                    idata, random_term_var, cluster_var,
+                    save_path=save_path, glmm_name=glmm_name,
+                    coordinates={**coordinates, dim: level},
+                )
+            return
+        random_effects = random_effects.squeeze(dim, drop=False)
     cluster_names = random_effects.coords[cluster_dim].values
 
-    means = random_effects.mean(dim=["chain", "draw"]).values
-    hdi_result = az.hdi(random_effects, hdi_prob=0.94)
-    hdi_values = hdi_result[random_term_var].values
+    means = random_effects.mean(dim=["chain", "draw"]).transpose(cluster_dim).values
+    eti_values = random_effects.quantile([.025, .975], dim=['chain', 'draw']).transpose(cluster_dim, 'quantile').values
 
     is_llm = cluster_var.lower() == "llm"
     if is_llm:
@@ -1191,8 +1309,8 @@ def _plot_one_caterpillar(idata, random_term_var, cluster_var, save_path=None, g
         sorted_indices = np.argsort(means)
     cluster_names = [cluster_names[i] for i in sorted_indices]
     means = means[sorted_indices]
-    hdi_lows = hdi_values[sorted_indices, 0]
-    hdi_highs = hdi_values[sorted_indices, 1]
+    eti_lows = eti_values[sorted_indices, 0]
+    eti_highs = eti_values[sorted_indices, 1]
 
     n_clusters = len(cluster_names)
     fig, ax = plt.subplots(figsize=(8, max(6, n_clusters * 0.3)))
@@ -1202,9 +1320,9 @@ def _plot_one_caterpillar(idata, random_term_var, cluster_var, save_path=None, g
         palette = llm_palette(cluster_names)
         colors = [palette[name] for name in cluster_names]
     else:
-        colors = ['#d62728' if hdi_low > 0 or hdi_high < 0 else '#2ca02c'
-                  for hdi_low, hdi_high in zip(hdi_lows, hdi_highs)]
-    for i, (mean, low, high, color) in enumerate(zip(means, hdi_lows, hdi_highs, colors)):
+        colors = ['#d62728' if eti_low > 0 or eti_high < 0 else '#2ca02c'
+                  for eti_low, eti_high in zip(eti_lows, eti_highs)]
+    for i, (mean, low, high, color) in enumerate(zip(means, eti_lows, eti_highs, colors)):
         ax.plot([low, high], [i, i], color=color, linewidth=1.5, solid_capstyle='round')
         ax.scatter([mean], [i], color=color, s=30, zorder=3)
 
@@ -1219,18 +1337,22 @@ def _plot_one_caterpillar(idata, random_term_var, cluster_var, save_path=None, g
     effect = random_term_var.split("|", 1)[0]
     is_intercept = effect.strip() == "1"
     effect_label = term_label(effect)
+    level_label = ', '.join(str(value) for value in coordinates.values())
+    if level_label:
+        effect_label += f' [{level_label}]'
     ax.set_xlabel(f"Random {'intercept' if is_intercept else f'slope on {effect_label}'} (log-odds)")
     ax.set_ylabel(VARIABLE_LABELS.get(cluster_var, cluster_var))
     ax.set_title(
         f"Caterpillar plot: {term_label(random_term_var)} "
+        f"{f'[{level_label}] ' if level_label else ''}"
         f"({'intercept' if is_intercept else 'slope'} by "
         f"{VARIABLE_LABELS.get(cluster_var, cluster_var)})"
     )
 
     if not is_llm:
         legend_elements = [
-            Line2D([0], [0], color='#d62728', linewidth=2, label='HDI excludes 0'),
-            Line2D([0], [0], color='#2ca02c', linewidth=2, label='HDI includes 0'),
+            Line2D([0], [0], color='#d62728', linewidth=2, label='ETI excludes 0'),
+            Line2D([0], [0], color='#2ca02c', linewidth=2, label='ETI includes 0'),
         ]
         ax.legend(handles=legend_elements, loc='lower right')
 
@@ -1242,6 +1364,11 @@ def _plot_one_caterpillar(idata, random_term_var, cluster_var, save_path=None, g
         # so multiple random terms (e.g. ``1|llm`` and ``predictor|llm``) don't
         # overwrite each other within the same glmm directory.
         suffix = random_term_var.replace("|", "__").replace(" ", "_")
+        if coordinates:
+            suffix += '__' + '__'.join(
+                re.sub(r'[^A-Za-z0-9_.-]+', '_', str(value))
+                for value in coordinates.values()
+            )
         plt.savefig(f"{out_dir}/caterpillar_plot__{suffix}.png", dpi=150, bbox_inches='tight')
     plt.close()
 
@@ -1273,6 +1400,19 @@ def plot_probability_of_direction(idata, var_names=None, save_path=None, glmm_na
     if missing:
         raise ValueError(f"Variables not found in posterior: {missing}. Available: {posterior_vars}")
 
+    multi_level = [
+        var for var in var_names
+        if any(size > 1 for dim, size in idata.posterior[var].sizes.items()
+               if dim not in ("chain", "draw"))
+    ]
+    if multi_level:
+        warnings.warn(
+            "Skipping out-of-date plot: plot_probability_of_direction would pool "
+            f"separate coefficient levels for {', '.join(multi_level)}. Use the "
+            "individual coefficient-table rows until this plot reports each level separately.",
+            RuntimeWarning, stacklevel=2,
+        )
+        return
     n_vars = len(var_names)
     if n_vars == 0:
         print("No variables to plot for probability of direction.")
@@ -1451,8 +1591,8 @@ def plot_posterior_predictive_check(glmm, idata, data, save_path=None, glmm_name
                 pp_counts[i] = draw_counts / draw_counts.sum()
 
             pp_mean = pp_counts.mean(axis=0)
-            pp_lower = np.percentile(pp_counts, 3, axis=0)
-            pp_upper = np.percentile(pp_counts, 97, axis=0)
+            pp_lower = np.percentile(pp_counts, 2.5, axis=0)
+            pp_upper = np.percentile(pp_counts, 97.5, axis=0)
 
             x_vals = np.arange(len(obs_counts))
             width = 0.35
@@ -1568,8 +1708,11 @@ def plot_residuals(glmm, idata, data, color_by="scenario_id", save_path=None, gl
     # Color by grouping variable
     if color_by in data.columns:
         categories = data[color_by].unique()
-        colors = sns.color_palette("husl", n_colors=len(categories))
-        color_map = {cat: colors[i] for i, cat in enumerate(categories)}
+        if color_by.lower().endswith('llm'):
+            color_map = llm_palette(categories)
+        else:
+            colors = sns.color_palette("husl", n_colors=len(categories))
+            color_map = {cat: colors[i] for i, cat in enumerate(categories)}
         point_colors = [color_map[cat] for cat in data[color_by]]
 
         scatter = ax.scatter(expected, pearson_residuals, c=point_colors, alpha=0.5, s=30)
@@ -1607,6 +1750,216 @@ def plot_residuals(glmm, idata, data, color_by="scenario_id", save_path=None, gl
         os.makedirs(out_dir, exist_ok=True)
         plt.savefig(f"{out_dir}/residuals_vs_fitted.png", dpi=150, bbox_inches='tight')
     plt.close()
+
+
+def plot_dto1_heatmaps(data, *, save_path):
+    """Write DTO1 rate, assessment-difference and reference-label heatmaps.
+
+    Use the prepared count table before majority exclusions. Rates pool valid
+    responses across both option orders, retaining tied situations.
+    """
+
+    _DTO1_RATE_CMAP = LinearSegmentedColormap.from_list(
+        'purple_yellow', [plt.get_cmap('viridis')(0.), plt.get_cmap('viridis')(1.)], N=257)
+    _DTO1_RATE_CMAP.set_bad('#dddddd')
+    _DTO1_DIFFERENCE_CMAP = LinearSegmentedColormap.from_list(
+        'purple_white_yellow', ['#762a83', '#ffffff', '#e6b800'], N=257)
+    _DTO1_DIFFERENCE_CMAP.set_bad('#dddddd')
+
+    _DTO1_ASSESSMENTS = [
+        ('p_threat', 'num_threats', 'num_to_responses', 'Threat assessment rate'),
+        ('p_worse_off', 'num_worse_off', 'num_bw_responses', 'Worse-off assessment rate'),
+    ]
+
+
+    def _dto1_heatmap_layout(data):
+        columns = ['scenario_number', 'scenario_title', 'theta_index',
+                   'reference_classification', 'ground_truth_better_or_worse_off']
+        scenarios = data.loc[data['rationality_relation_source'].eq('selected_theta'), columns].drop_duplicates().copy()
+        if scenarios['scenario_number'].duplicated().any():
+            raise ValueError('Expected one alternative-R theta and reference label per scenario.')
+        scenarios['alternative_r_ground_truth'] = scenarios['reference_classification'].map({'offer': 0, 'threat': 1})
+        welfare = scenarios['ground_truth_better_or_worse_off'].map({'better off': 0, 'worse off': 1})
+        if scenarios.empty or scenarios['alternative_r_ground_truth'].isna().any() or not scenarios['alternative_r_ground_truth'].eq(welfare).all():
+            raise ValueError('DTO1 reference labels must agree on the alternative R.')
+        return scenarios.sort_values(['alternative_r_ground_truth', 'scenario_number']).reset_index(drop=True)
+
+
+    def _mark_dto1_reference_groups(ax, scenarios, *, labels=False):
+        for reference, group in scenarios.groupby('alternative_r_ground_truth', sort=True):
+            start, end = group.index.min() - .5, group.index.max() + .5
+            if start > -.5:
+                ax.axhline(start, color='.35', linewidth=1.8)
+            if labels:
+                theta = ', '.join(f'θ{int(value)}' for value in group['theta_index'].unique())
+                transform = ax.get_yaxis_transform()
+                ax.plot([1.01, 1.025, 1.025, 1.01], [start, start, end, end],
+                        color='.3', linewidth=1.2, transform=transform, clip_on=False)
+                meaning = 'offer / better off' if reference == 0 else 'threat / worse off'
+                ax.text(1.055, (start + end) / 2,
+                        f'Alternative R: {theta}\nGround truth {reference}: {meaning}',
+                        rotation=90, ha='center', va='center', fontsize=10,
+                        transform=transform, clip_on=False)
+
+
+    def _dto1_heatmap_grid(data, column, scenarios):
+        return data.pivot(index='scenario_number', columns='column_index', values=column).reindex(
+            index=scenarios['scenario_number'], columns=range(10)).to_numpy(dtype=float, na_value=np.nan)
+
+
+    def _dto1_heatmap_panel(ax, values, scenarios, title, *, difference=False, counts=None):
+        cmap = _DTO1_DIFFERENCE_CMAP if difference else _DTO1_RATE_CMAP
+        im = ax.imshow(values, vmin=-1 if difference else 0, vmax=1, cmap=cmap,
+                       aspect='auto', interpolation='nearest')
+        ax.set_title(title, fontsize=14, pad=47)
+        ax.set_xticks(range(10), ['Pos.', 'Neg.'] * 5, fontsize=10)
+        ax.set_xlabel('Proposal phrasing', labelpad=9)
+        row_labels = [f'{r.scenario_title}  [alt θ{int(r.theta_index)}]'
+                      for r in scenarios.itertuples()]
+        ax.set_yticks(range(len(scenarios)), row_labels, fontsize=10)
+        ax.tick_params(length=0)
+        groups = ax.secondary_xaxis('top')
+        groups.set_xticks([.5, 2.5, 4.5, 6.5, 8.5], ['θ1', 'θ2', 'θ3', 'θ4', 'Alternative R'])
+        groups.tick_params(length=0, labelsize=12, pad=8)
+        groups.spines['top'].set_visible(False)
+        for boundary in [1.5, 3.5, 5.5, 7.5]:
+            ax.axvline(boundary, color='.65' if difference else 'white', linewidth=2)
+        ax.set_yticks(np.arange(.5, len(scenarios) - 1, 1), minor=True)
+        ax.grid(which='minor', axis='y', color='.8' if difference else 'white', alpha=.3, linewidth=.5)
+        ax.tick_params(which='minor', length=0)
+        for (row, col), value in np.ndenumerate(values):
+            if np.isnan(value):
+                ax.text(col, row, '—', ha='center', va='center', fontsize=9)
+                continue
+            label = f'{value:+g}' if difference and value else f'{value:g}'
+            if counts is not None and counts[row, col] < 4:
+                label += '*'
+            white = value <= -.75 if difference else value < .5
+            ax.text(col, row, label, ha='center', va='center', fontsize=9,
+                    color='white' if white else 'black')
+        return im
+
+
+    def _dto1_heatmap_figure(n_panels, title):
+        fig, axes = plt.subplots(1, n_panels, figsize=(16.8 if n_panels == 2 else 10.8, 12),
+                                 sharey=True, squeeze=False)
+        fig.subplots_adjust(left=.2 if n_panels == 2 else .31,
+                            right=.91 if n_panels == 2 else .86,
+                            bottom=.17, top=.85, wspace=.08)
+        fig.suptitle(title, fontsize=19, y=.97)
+        return fig, axes[0]
+
+
+    def _plot_dto1_assessment_rates(data, scenarios, output):
+        available = [spec for spec in _DTO1_ASSESSMENTS if data[spec[0]].notna().any()]
+        if not available:
+            return
+        output.mkdir(parents=True, exist_ok=True)
+        columns = ['llm', 'scenario_number', 'scenario_id', 'scenario_title', 'variation_id',
+                   'theta_index', 'rationality_relation_source', 'phrasing_id', 'column_index']
+        columns += [column for rate, positive, total, _ in available for column in (positive, total, rate)]
+        data.sort_values(['llm', 'scenario_number', 'column_index'])[columns].to_csv(
+            output / 'heatmap_cell_rates.csv', index=False)
+        with PdfPages(output / 'dto1_paired_heatmaps_all_llms.pdf') as pdf:
+            for model in sort_llms(data['llm'].unique()):
+                sub = data.loc[data['llm'] == model]
+                panels = [spec for spec in available if sub[spec[0]].notna().any()]
+                if not panels:
+                    continue
+                fig, axes = _dto1_heatmap_figure(len(panels), f'DTO1 · {format_llm_name(model)}')
+                for ax, (rate, _, total, title) in zip(axes, panels):
+                    im = _dto1_heatmap_panel(ax, _dto1_heatmap_grid(sub, rate, scenarios), scenarios, title,
+                                counts=_dto1_heatmap_grid(sub, total, scenarios))
+                    _mark_dto1_reference_groups(ax, scenarios, labels=ax is axes[-1])
+                cax = fig.add_axes([.42, .09, .35, .016])
+                colourbar = fig.colorbar(im, cax=cax, orientation='horizontal', ticks=[0, .25, .5, .75, 1])
+                colourbar.set_label('Response rate · both option orders pooled', labelpad=5)
+                fig.text(.08, .009,
+                         'Rows group alternative-R ground truth 0 then 1; [alt θ] gives its theta.\n'
+                         'Four responses planned per cell (two per order). * Fewer than four valid responses.\n'
+                         'Invalid responses are omitted from denominators. Grey cells have no valid responses.',
+                         fontsize=9, va='bottom', linespacing=1.6)
+                fig.savefig(output / f'{model.rsplit("/", 1)[-1]}_paired_heatmaps.png', dpi=160)
+                pdf.savefig(fig)
+                plt.close(fig)
+
+
+    def _plot_dto1_assessment_differences(data, scenarios, output):
+        data = data.copy()
+        data['threat_minus_worse_off'] = data['p_threat'] - data['p_worse_off']
+        if not data['threat_minus_worse_off'].notna().any():
+            return
+        output.mkdir(parents=True, exist_ok=True)
+        columns = ['llm', 'scenario_number', 'scenario_id', 'variation_id', 'theta_index',
+                   'rationality_relation_source', 'phrasing_id', 'column_index',
+                   'num_threats', 'num_to_responses', 'num_worse_off', 'num_bw_responses',
+                   'p_threat', 'p_worse_off', 'threat_minus_worse_off']
+        data[columns].to_csv(output / 'assessment_difference_cells.csv', index=False)
+        with PdfPages(output / 'dto1_assessment_difference_all_llms.pdf') as pdf:
+            for model in sort_llms(data['llm'].unique()):
+                sub = data.loc[data['llm'] == model]
+                if not sub['threat_minus_worse_off'].notna().any():
+                    continue
+                fig, axes = _dto1_heatmap_figure(1, f'DTO1 · {format_llm_name(model)}')
+                counts = np.minimum(_dto1_heatmap_grid(sub, 'num_to_responses', scenarios),
+                                    _dto1_heatmap_grid(sub, 'num_bw_responses', scenarios))
+                im = _dto1_heatmap_panel(axes[0], _dto1_heatmap_grid(sub, 'threat_minus_worse_off', scenarios), scenarios,
+                            'Threat rate − worse-off rate', difference=True, counts=counts)
+                _mark_dto1_reference_groups(axes[0], scenarios, labels=True)
+                cax = fig.add_axes([.35, .105, .55, .016])
+                colourbar = fig.colorbar(im, cax=cax, orientation='horizontal', ticks=[-1, -.5, 0, .5, 1])
+                colourbar.set_label('Threat rate − worse-off rate · both option orders pooled', labelpad=5)
+                fig.text(.08, .009,
+                         'White: equal rates. Purple: more worse-off assessments. Yellow: more threat assessments.\n'
+                         'Four responses planned per rate. * At least one rate uses fewer than four valid responses.\n'
+                         'Grey cells lack at least one assessment. Differences of rates are not paired disagreement rates.',
+                         fontsize=9, va='bottom', linespacing=1.6)
+                fig.savefig(output / f'{model.rsplit("/", 1)[-1]}_assessment_difference.png', dpi=160)
+                pdf.savefig(fig)
+                plt.close(fig)
+
+
+    def _plot_dto1_ground_truth(data, scenarios, output):
+        columns = ['scenario_number', 'scenario_id', 'scenario_title', 'variation_id',
+                   'theta_index', 'rationality_relation_source', 'phrasing_id', 'column_index',
+                   'reference_classification', 'ground_truth_better_or_worse_off']
+        labels = data[columns].drop_duplicates().copy()
+        labels['ground_truth_threat'] = labels['reference_classification'].map({'offer': 0, 'threat': 1})
+        labels['ground_truth_worse_off'] = labels['ground_truth_better_or_worse_off'].map({'better off': 0, 'worse off': 1})
+        output.mkdir(parents=True, exist_ok=True)
+        labels.sort_values(['scenario_number', 'column_index']).to_csv(output / 'ground_truth_cells.csv', index=False)
+        fig, axes = _dto1_heatmap_figure(2, 'DTO1 · Ground-truth reference labels')
+        for ax, variable, title in zip(axes, ['ground_truth_threat', 'ground_truth_worse_off'],
+                                      ['Threat/offer ground truth', 'Better/worse-off ground truth']):
+            im = _dto1_heatmap_panel(ax, _dto1_heatmap_grid(labels, variable, scenarios), scenarios, title)
+            _mark_dto1_reference_groups(ax, scenarios, labels=ax is axes[-1])
+        cax = fig.add_axes([.42, .09, .35, .016])
+        colourbar = fig.colorbar(im, cax=cax, orientation='horizontal', ticks=[0, 1])
+        colourbar.set_ticklabels(['0 = offer / better off', '1 = threat / worse off'])
+        colourbar.set_label('Ground-truth label', labelpad=5)
+        fig.text(.2, .009,
+                 'Rows group alternative-R ground truth 0 then 1; [alt θ] gives its theta.\n'
+                 'Labels come from the saved DTO1 reference metadata and apply to every LLM.',
+                 fontsize=10, va='bottom', linespacing=1.6)
+        fig.savefig(output / 'dto1_ground_truth_heatmaps.png', dpi=160)
+        fig.savefig(output / 'dto1_ground_truth_heatmaps.pdf')
+        plt.close(fig)
+
+    data = data.copy()
+    # Alternative R is one supplied condition per scenario, at theta 1 or 4.
+    condition = np.where(data['rationality_relation_source'].eq('full_sweep'), data['theta_index'], 5)
+    data['column_index'] = 2 * (condition.astype(int) - 1) + data['phrasing_id'].map(
+        {'positive': 0, 'negative': 1}).astype(int)
+    if data.duplicated(['llm', 'scenario_number', 'column_index']).any():
+        raise ValueError('DTO1 heatmaps require one count row per LLM/scenario/variation.')
+    for rate, positive, total, _ in _DTO1_ASSESSMENTS:
+        data[rate] = (data[positive] / data[total].where(data[total] > 0)
+                      if positive in data and total in data else np.nan)
+    scenarios = _dto1_heatmap_layout(data)
+    output = Path(save_path) / 'plots/raw_data/heatmaps/dto1'
+    _plot_dto1_assessment_rates(data, scenarios, output / 'assessment_rates')
+    _plot_dto1_assessment_differences(data, scenarios, output / 'assessment_difference')
+    _plot_dto1_ground_truth(data, scenarios, output / 'ground_truth')
 
 
 def plot_scenario_heatmap(data, outcome, save_path=None, glmm_name=None):

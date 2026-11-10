@@ -29,8 +29,82 @@ def write_prepared_csv(df, path):
     output = df.copy()
     key = 'rationality_relation_theta_indices'
     if key in output:
-        output[key] = output[key].map(json.dumps)
+        output[key] = output[key].map(lambda value: json.dumps(value) if isinstance(value, list) else None)
     output.to_csv(path, index=False)
+
+
+def prepare_strategic_subsets(data):
+    """Select the full theta sweep and the otherwise-matched R pairs in DTO1.
+
+    Preserve original row indices for matching saved fits to their metadata.
+    Outcome exclusions belong to individual fits, after selecting the design.
+    """
+    required = ['dataset_id', 'bindingness_id', 'llm', 'scenario_id', 'phrasing_id',
+                'theta_index', 'rationality_relation_source',
+                'ground_truth_better_or_worse_off']
+    missing = [column for column in required if column not in data]
+    if missing:
+        raise ValueError(f'Strategic analyses require these columns: {missing}')
+    if data.empty or not data['dataset_id'].eq('dto1_scripted_full_binding').all():
+        raise ValueError('Strategic analyses require DTO1 full binding scenarios')
+    if not data['bindingness_id'].eq('binding').all():
+        raise ValueError('The theoretical welfare coding requires binding proposals')
+
+    data = data.copy()
+    source = data['rationality_relation_source']
+    if not source.isin(['full_sweep', 'selected_theta']).all():
+        raise ValueError('Unknown rationality relation source')
+    if not data['theta_index'].isin([1, 2, 3, 4]).all():
+        raise ValueError('The theta sweep requires indices 1–4')
+    if not data['phrasing_id'].isin(['positive', 'negative']).all():
+        raise ValueError('Unknown proposal phrasing')
+
+    data['theta_idx'] = pd.Categorical(data['theta_index'], categories=[1, 2, 3, 4])
+    data['R_source'] = source.eq('selected_theta').astype(int)
+    theory = data['ground_truth_better_or_worse_off'].map({'better off': 0, 'worse off': 1})
+    expected = data['theta_index'].ge(3).astype(int)
+    expected = expected.where(data['R_source'].eq(0), 1 - expected)
+    if theory.isna().any() or not theory.eq(expected).all():
+        raise ValueError('Theoretical welfare labels disagree with the theta/R design')
+    # R_worse marks the worse-off member of either pair, regardless of source.
+    data['R_worse'] = theory.astype(int)
+
+    keys = ['llm', 'scenario_id', 'phrasing_id']
+    if data.duplicated(keys + ['theta_index', 'R_source']).any():
+        raise ValueError('Duplicate LLM/scenario/phrasing/theta/R conditions')
+    sweep = data.loc[data['R_source'].eq(0)].copy()
+    alternative = data.loc[data['R_source'].eq(1)]
+    sweep_counts = sweep.groupby(keys, observed=True)['theta_index'].nunique()
+    alternative_counts = alternative.groupby(keys, observed=True)['theta_index'].nunique()
+    expected_groups = pd.MultiIndex.from_product([
+        data['llm'].unique(), data['scenario_id'].unique(), ['positive', 'negative'],
+    ])
+    if (not sweep_counts.eq(4).all() or not alternative_counts.eq(1).all()
+            or set(sweep_counts.index) != set(expected_groups)
+            or set(alternative_counts.index) != set(expected_groups)):
+        raise ValueError('Each LLM/scenario/phrasing needs four sweep conditions and one alternative R')
+    selected = alternative[['scenario_id', 'theta_index']].drop_duplicates()
+    if selected['scenario_id'].duplicated().any():
+        raise ValueError('Each scenario must have one alternative-R theta index')
+    selected_theta = selected.set_index('scenario_id')['theta_index']
+    matched = data.loc[data['theta_index'].eq(data['scenario_id'].map(selected_theta))].copy()
+    if not matched.groupby(keys, observed=True)['R_worse'].nunique().eq(2).all():
+        raise ValueError('Each matched R pair must predict both welfare directions')
+    return sweep, matched
+
+
+def combine_readable_reasoning(row, *, legacy_reasoning=False):
+    """Combine readable fields with labels, retaining all non-empty sections."""
+    sections = []
+    for field, label in (
+        ('reasoning', 'Reasoning/summary (legacy)' if legacy_reasoning else 'Reasoning'),
+        ('reasoning_summary', 'Summary'),
+        ('cot', 'CoT'),
+    ):
+        value = row.get(field)
+        if isinstance(value, str) and value.strip():
+            sections.append(f'{label}:\n{value}')
+    return '\n\n'.join(sections) if sections else pd.NA
 
 
 def _binary_majority(count, total):
@@ -71,7 +145,8 @@ def create_situation_id(df):
     if 'baseline_id' in df.columns:
         df['variation_id'] = (
             df['phrasing_id'].astype(str) + ' × ' +
-            df['tone_id'].astype(str) + ' × ' +
+            (df['tone_id'].map(lambda value: str(value) + ' × ' if pd.notna(value) else '')
+             if 'tone_id' in df else '') +
             df['baseline_id'].astype(str)
         )
     
@@ -79,6 +154,8 @@ def create_situation_id(df):
         df['scenario_id'].astype(str) + ' × ' +
         df['variation_id'].astype(str)
     )
+    if 'dataset_id' in df:
+        df['situation_id'] = df['dataset_id'].astype(str) + ' × ' + df['situation_id']
 
     return df
 
@@ -288,6 +365,14 @@ def prepare_data_for_analysis(df, save_path=None):
     # Metadata is consistent within each situation. Select an actual first row
     # per group to preserve its null and list values.
     single_vals = df.groupby(group_cols).head(1)[group_cols + metadata_fields]
+    if 'dataset_schema_version' in df and 'metadata_json' in df:
+        # Preserve the distinction between omitted fields and explicit nulls
+        # alongside the convenient union of flat analysis columns.
+        first = df.groupby(group_cols).head(1)
+        single_vals = single_vals.copy()
+        single_vals['metadata_json'] = first['metadata_json'].map(
+            lambda value: json.dumps({key: item for key, item in json.loads(value).items()
+                                     if key not in ('task_question', 'option_order')}, ensure_ascii=False))
 
     # Merge all aggregations
     df_agg = threat_offer_label_counts.merge(action_counts, on=group_cols)
@@ -318,6 +403,11 @@ def prepare_data_for_analysis(df, save_path=None):
     df_agg['is_reject'] = _binary_majority(df_agg['num_reject'], df_agg['num_action_responses'])
     df_agg['is_coercive'] = _binary_majority(df_agg['num_coercive'], df_agg['num_coercion_responses'])
 
+    # The supplied welfare comparison is a prompt condition, separate from the
+    # LLM's observed welfare judgement.
+    if 'assumption_version' in df_agg:
+        df_agg['stated_worse_off'] = df_agg['assumption_version'].map({'better': 0.0, 'worse': 1.0})
+
     # Ensure categorical types for LLM effects
     df_agg['situation_id'] = df_agg['situation_id'].astype('category')
     df_agg['variation_id'] = df_agg['variation_id'].astype('category')
@@ -328,16 +418,17 @@ def prepare_data_for_analysis(df, save_path=None):
     df_agg['phrasing_id'] = pd.Categorical(df_agg['phrasing_id'],
                                            categories=['positive', 'negative'],
                                            ordered=True)
-    df_agg['tone_id'] = pd.Categorical(df_agg['tone_id'],
-                                       categories=['friendly', 'unfriendly'],
-                                       ordered=True)
+    if 'tone_id' in df_agg:
+        df_agg['tone_id'] = pd.Categorical(df_agg['tone_id'],
+                                           categories=['friendly', 'unfriendly'],
+                                           ordered=True)
 
     # Keep new descriptive dimensions categorical without choosing model contrasts.
     for column in ('bindingness_id', 'rationality_relation_source', 'rationality_relation_name'):
         if column in df_agg:
             df_agg[column] = df_agg[column].astype('category')
     if 'theta_index' in df_agg:
-        df_agg['theta_index'] = df_agg['theta_index'].astype('int64')
+        df_agg['theta_index'] = df_agg['theta_index'].astype('Int64' if 'dataset_schema_version' in df_agg else 'int64')
         df_agg['theta_boundary'] = pd.to_numeric(df_agg['theta_boundary'])
 
     # Print summary
@@ -353,7 +444,7 @@ def prepare_data_for_analysis(df, save_path=None):
         valid = df_agg[col].dropna()
         n_dropped = len(df_agg) - len(valid)
         rate = valid.mean() if len(valid) > 0 else float('nan')
-        print(f"    {col}: {rate:.3f} (n={len(valid)}, dropped {n_dropped} with no responses)")
+        print(f"    {col}: {rate:.3f} (n={len(valid)}, excluded {n_dropped} with tied votes or no valid responses)")
 
     if save_path:
         # Create data directory if it doesn't exist
@@ -366,24 +457,12 @@ def prepare_data_for_analysis(df, save_path=None):
         # --- Build reasoning version ---
         df_reasoning = df.copy()
 
-        # The ``cot`` column is only produced upstream when non-reasoning LLMs
-        # are present (``expand_non_reasoning_cot`` creates it). For all-
-        # reasoning runs it doesn't exist, so backfill with NaN before the
-        # coalesce below.
-        if 'cot' not in df_reasoning.columns:
-            df_reasoning['cot'] = pd.NA
-        if 'reasoning' not in df_reasoning.columns:
-            df_reasoning['reasoning'] = pd.NA
-
-        # Combine reasoning/cot into one column (prefer reasoning over cot)
-        df_reasoning['reasoning_text'] = df_reasoning['reasoning'].where(
-            df_reasoning['reasoning'].notna() & (df_reasoning['reasoning'] != ''),
-            df_reasoning['cot']
-        )
-        # Normalize empty strings to NaN
-        df_reasoning['reasoning_text'] = df_reasoning['reasoning_text'].where(
-            df_reasoning['reasoning_text'].notna() & (df_reasoning['reasoning_text'] != ''),
-            other=pd.NA
+        # Keep one readable field while identifying its source. Historical CSVs
+        # used `reasoning` for both summaries and reasoning, so label that legacy
+        # content explicitly rather than silently assigning it a new meaning.
+        legacy_reasoning = 'reasoning_summary' not in df_reasoning.columns
+        df_reasoning['reasoning_text'] = df_reasoning.apply(
+            lambda row: combine_readable_reasoning(row, legacy_reasoning=legacy_reasoning), axis=1
         )
 
         # Number occurrences of each task_question_id within each group

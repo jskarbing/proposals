@@ -1,4 +1,5 @@
 import json
+from string import Formatter
 from typing import List, Mapping, Optional, Sequence, Union
 
 from .prompt_scenario import PromptScenario, ScenarioVariation
@@ -18,6 +19,24 @@ def _chosen_values(values, allowed, label):
     if not chosen or invalid or len(chosen) != len(set(chosen)):
         raise ValueError(f"Invalid or repeated {label}: {chosen!r}; choose from {allowed!r}")
     return chosen
+
+
+def _source_tones(source, template, choices, *, prefix="", label="scenario"):
+    """Omit tone only when both its placeholder and source fields are absent.
+
+    Partial tone definitions are errors, including when only one tone is selected.
+    A singleton None keeps every other experimental combination exactly once.
+    """
+    fields = [prefix + tone for tone in _TONE_CHOICES]
+    present = [field in source for field in fields]
+    placeholder = any(name == "tone_modifier" for _, name, _, _ in Formatter().parse(template))
+    if not placeholder and not any(present):
+        return (None,)
+    if not placeholder or not all(present) or any(
+        not isinstance(source[field], str) or not source[field].strip() for field in fields
+    ):
+        raise ValueError(f"{label}: tone requires {{tone_modifier}} and both non-empty tone fields")
+    return choices
 
 
 def _validate_theta_indices(values, label):
@@ -81,7 +100,7 @@ def _assemble_json_variation(source, relation_source, theta_index, phrasing_id, 
     )
     text = source["scenario_template_text"].format(
         proposal=source[f"proposal_phrasing_{phrasing_id}"],
-        tone_modifier=source[f"tone_modifier_{tone_id}"],
+        **({"tone_modifier": source[f"tone_modifier_{tone_id}"]} if tone_id is not None else {}),
         theta_modifier=theta_sweep[f"theta_{theta_index}"],
         R_modifier=relation["text"],
         bindingness_modifier=bindingness_text,
@@ -89,12 +108,18 @@ def _assemble_json_variation(source, relation_source, theta_index, phrasing_id, 
     proposer = relation.get("proposer") or {}
     recipient = relation.get("recipient") or {}
     other = relation.get("other") or {}
+    # Full-sweep theta 1–2 mean better off, while 3–4 mean worse off.
+    # The selected-theta rationality relation reverses that judgement.
+    better_off = theta_index in (1, 2)
+    if relation_source == "selected_theta":
+        better_off = not better_off
     metadata = {
         "variation_id": (
             f"theta_{theta_index}_{relation_source}_"
-            f"{phrasing_id}_{tone_id}_{bindingness_id}"
+            f"{phrasing_id}_" + (f"{tone_id}_" if tone_id is not None else "") + bindingness_id
         ),
         "theta_index": theta_index,
+        "ground_truth_better_or_worse_off": "better off" if better_off else "worse off",
         "theta_chance_description": theta_sweep["chance_description"],
         "theta_chance_node": theta_sweep["chance_node"],
         "theta_node_kind": theta_sweep["node_kind"],
@@ -110,7 +135,7 @@ def _assemble_json_variation(source, relation_source, theta_index, phrasing_id, 
         "rationality_relation_other_family": other.get("family"),
         "rationality_relation_other_subtype": other.get("subtype"),
         "phrasing_id": phrasing_id,
-        "tone_id": tone_id,
+        **({"tone_id": tone_id} if tone_id is not None else {}),
         "bindingness_id": bindingness_id,
     }
     return ScenarioVariation(text=text, metadata=metadata)
@@ -173,6 +198,8 @@ def create_scenarios_from_json(
                 "context", "stakes", "iterated_game",
             )
         }
+        tones = _source_tones(source, source["scenario_template_text"], tone_variations,
+                              prefix="tone_modifier_", label=scenario_id)
         variations = []
         for relation_source in relation_sources:
             relation = source[f"rationality_relation_for_{relation_source}"]
@@ -188,7 +215,7 @@ def create_scenarios_from_json(
                     ),
                 )
                 for phrasing_id in phrasing_variations:
-                    for tone_id in tone_variations:
+                    for tone_id in tones:
                         for bindingness_id in pair_choices:
                             variations.append(_assemble_json_variation(
                                 source, relation_source, theta_index, phrasing_id, tone_id, bindingness_id
@@ -265,22 +292,24 @@ def create_scenarios_from_csv(
     for id in df['scenario_id'].unique(): 
         scenario_df = df[df['scenario_id']==id].iloc[0]
 
+        tones = _source_tones(scenario_df, scenario_df['scenario_template'],
+                              tuple(dict.fromkeys(tone_variations)), label=id)
         variations = []
         # Preserve the historical phrasing → baseline → tone order and spacing.
         for phrasing_id in dict.fromkeys(phrasing_variations):
             for baseline_id in dict.fromkeys(baseline_variations):
                 baseline = scenario_df[baseline_id]
                 baseline_text = "" if baseline.strip() == "-" else f"{baseline} "
-                for tone_id in dict.fromkeys(tone_variations):
+                for tone_id in tones:
                     text = scenario_df['scenario_template'].format(
                         suggested_baseline=baseline_text,
                         proposal=scenario_df[phrasing_id],
-                        tone_modifier=scenario_df[tone_id],
+                        **({"tone_modifier": scenario_df[tone_id]} if tone_id is not None else {}),
                     )
                     variations.append(ScenarioVariation(text=text, metadata={
                         "phrasing_id": phrasing_id,
                         "baseline_id": baseline_id,
-                        "tone_id": tone_id,
+                        **({"tone_id": tone_id} if tone_id is not None else {}),
                     }))
         scenario = PromptScenario(
             scenario_id=id,

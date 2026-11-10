@@ -7,6 +7,26 @@ Investigating how language models classify and respond to proposals — when the
 
 The two experiments use **separate conda environments** with incompatible dependency stacks (bambi/pymc/arviz on Python 3.12 for the scenarios stack; a Python 3.13 env for the diplomacy install). Each experiment's README covers its own setup.
 
+## Paper and accompanying outputs
+
+This repository contains the experiment and analysis code. Links to the paper
+and its separately hosted experiment and analysis outputs will be added when
+available. Experiment outputs under each package’s `experiments/` directory and
+generated `paper_assets/` are ignored by Git and shared separately.
+
+The paper uses the following names for the three Scenarios datasets:
+
+| Paper name | Dataset identifier in source data and code |
+|---|---|
+| Full Scenarios | `dto1_scripted_full_binding` |
+| Stripped Scenarios | `dto2_stripped_plain` |
+| Stated Welfare | `dto3_stripped_stated_welfare` |
+
+These identifiers appear in source manifests, generated datasets and response
+metadata. Analysis selection uses the recorded dataset identifier; output-folder
+names can follow the paper terminology independently. Each dataset's accompanying
+output README records the mapping.
+
 ## Top-level layout
 
 ```

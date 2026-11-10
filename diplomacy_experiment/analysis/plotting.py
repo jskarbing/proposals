@@ -32,6 +32,7 @@ from scenarios_experiment.analysis.plotting import (  # noqa: F401
     plot_probability_of_direction,
     plot_posterior_predictive_check,
     plot_residuals,
+    plot_welfare_fit,
     llm_palette,
     THREAT_OUTCOMES,
 )
@@ -448,11 +449,84 @@ def predict_per_row_p_y1(model, idata, data):
     return out
 
 
-def eti(samples, prob=0.94):
-    """Equal-tailed credible interval (3rd / 97th percentile by default)."""
+def eti(samples, prob=0.95):
+    """Equal-tailed credible interval (2.5th / 97.5th percentiles by default)."""
     lo, hi = np.percentile(samples, [(1 - prob) / 2 * 100,
                                      (1 + prob) / 2 * 100])
     return float(lo), float(hi)
+
+
+def plot_coplayer_fit(summary, *, save_path, glmm_name):
+    """Plot adjusted associations and replicated group rates from shared summaries."""
+    from pathlib import Path
+
+    root = Path(save_path) / 'glms' / glmm_name / 'plots'
+    predictions = root / 'predictions'
+    diagnostics = root / 'glmm_diagnostics'
+    predictions.mkdir(parents=True, exist_ok=True)
+    diagnostics.mkdir(exist_ok=True)
+    effects, checks = summary['effects'], summary['checks']
+    roles = ['proposer', 'recipient', 'Both']
+    llms = [*sort_llms(effects.loc[effects.llm.ne('Overall'), 'llm'].unique()), 'Overall']
+    names = [format_llm_name(llm) if llm != 'Overall' else 'Overall' for llm in llms]
+    colours = llm_palette(llms[:-1])
+    colours['Overall'] = '#222222'
+    fig, axes = plt.subplots(len(summary['predictors']), 3,
+                             figsize=(14, 4.5 * len(summary['predictors'])), squeeze=False)
+    for row, predictor in enumerate(summary['predictors']):
+        for column, role in enumerate(roles):
+            ax = axes[row, column]
+            selected = effects.loc[effects.predictor.eq(predictor) & effects.focal_role.eq(role)].set_index('llm')
+            for y, llm in enumerate(llms):
+                if llm not in selected.index:
+                    continue
+                item = selected.loc[llm]
+                ax.hlines(y, item.change_pp_eti_lower, item.change_pp_eti_upper, color=colours[llm])
+                ax.plot(item.change_pp_mean, y, 'o', color=colours[llm], markersize=4)
+            ax.axvline(0, color='.6', linewidth=.7)
+            ax.set_yticks(range(len(llms)), names)
+            ax.invert_yaxis()
+            ax.set_title(f'{role.capitalize()} · {"Own judgement" if predictor.endswith("_self") else "Predicted judgement"}')
+            ax.set_xlabel('Change in P(other player labels 1), pp\nMean and 95% ETI')
+            ax.spines[['top', 'right']].set_visible(False)
+    fig.suptitle(variable_label(summary['outcome']))
+    fig.tight_layout()
+    fig.savefig(predictions / 'coplayer_effects.png', dpi=150, bbox_inches='tight')
+    plt.close(fig)
+
+    for view, frame in checks.groupby('view', sort=False):
+        role_frames = [(role, frame.loc[frame.focal_role.eq(role)]) for role in roles[:2]]
+        height = max(4, .27 * max(len(rows) for _, rows in role_frames) + 1.5)
+        fig, axes = plt.subplots(1, 2, figsize=(14, height), squeeze=False)
+        for ax, (role, rows) in zip(axes[0], role_frames):
+            labels = []
+            for y, (_, item) in enumerate(rows.iterrows()):
+                parts = []
+                for column in ('llm', 'coplayer_llm', 'game_id'):
+                    if column in rows and pd.notna(item[column]):
+                        value = item[column]
+                        parts.append(format_llm_name(value) if column.endswith('llm') else str(value))
+                if view == 'llm_role_assessments':
+                    question = summary['outcome'].removesuffix('_actual_coplayer')
+                    parts.append(f'S={int(item[question + "_self"])} P={int(item[question + "_predicted_coplayer"])}')
+                if view == 'agreement_role':
+                    parts.append('Self = prediction' if item.prediction_agrees_with_self else 'Self ≠ prediction')
+                labels.append(' · '.join(parts) + f' (n={int(item.n)})')
+                ax.hlines(y, item.predictive_lower_95_pct, item.predictive_upper_95_pct,
+                          color='#6cb4ee', linewidth=2)
+                ax.plot(item.fitted_pct_mean, y, 'o', color='#2878a5', markersize=3)
+                ax.plot(item.observed_pct, y, 'x', color='black', markersize=4)
+            ax.set_yticks(range(len(rows)), labels, fontsize=8)
+            ax.invert_yaxis()
+            ax.set_xlim(-2, 102)
+            ax.set_title(role.capitalize())
+            ax.set_xlabel('Other-player positive judgements (%)')
+            ax.spines[['top', 'right']].set_visible(False)
+        fig.suptitle(f'{variable_label(summary["outcome"])}\n'
+                     'Blue: fitted mean and 95% predictive interval; ×: observed rate', fontsize=11)
+        fig.tight_layout()
+        fig.savefig(diagnostics / f'coplayer_predictive_{view}.png', dpi=150, bbox_inches='tight')
+        plt.close(fig)
 
 
 def _save_path_glmm_comparison(save_path, filename):
@@ -539,21 +613,21 @@ def plot_accuracy_decomposition(model, idata, data, question, save_path,
             continue
         is_pred_bar = label.startswith("Prediction")
         own_color = OWN_COLORS["pred"] if is_pred_bar else OWN_COLORS["proj"]
-        shared_med = float(np.median(shared))
-        own_med = float(np.median(own))
+        shared_mean = float(np.mean(shared))
+        own_mean = float(np.mean(own))
         total = shared + own
-        total_med = float(np.median(total))
-        lo, hi = eti(total, prob=0.94)
+        total_mean = float(np.mean(total))
+        lo, hi = eti(total, prob=0.95)
 
-        ax.bar(i, shared_med, color=SHARED_COLOR, edgecolor="black",
+        ax.bar(i, shared_mean, color=SHARED_COLOR, edgecolor="black",
                linewidth=0.6,
                label="Shared right (s == p)" if i == 0 else None)
-        ax.bar(i, own_med, bottom=shared_med, color=own_color,
+        ax.bar(i, own_mean, bottom=shared_mean, color=own_color,
                edgecolor="black", linewidth=0.6,
                label=("Prediction-only right" if i == 0 else
                       ("Projection-only right" if i == 2 else None)))
-        ax.errorbar(i, total_med,
-                    yerr=[[total_med - lo], [hi - total_med]],
+        ax.errorbar(i, total_mean,
+                    yerr=[[total_mean - lo], [hi - total_mean]],
                     fmt="none", color="black", capsize=4, linewidth=1.2)
 
     marginal_rate = float(data[outcome_var].mean())
@@ -625,10 +699,10 @@ def plot_disagreement_accuracy(model, idata, data, question, save_path,
             continue
         # Per-draw mean accuracy on the deviation subset
         acc_per_draw = p_a_eq_p[slice_mask, :].mean(axis=0)
-        med = float(np.median(acc_per_draw))
-        lo, hi = eti(acc_per_draw, prob=0.94)
+        mean = float(np.mean(acc_per_draw))
+        lo, hi = eti(acc_per_draw, prob=0.95)
         bar_data.append({
-            "role": r, "med": med, "lo": lo, "hi": hi,
+            "role": r, "mean": mean, "lo": lo, "hi": hi,
             "n_dev": n_dev, "n_total": n_total,
             "dev_rate": n_dev / n_total,
         })
@@ -642,9 +716,9 @@ def plot_disagreement_accuracy(model, idata, data, question, save_path,
     BAR_COLOR = "#7878c0"
     xs = np.arange(len(bar_data))
     for i, b in enumerate(bar_data):
-        ax.bar(i, b["med"], color=BAR_COLOR, edgecolor="black", linewidth=0.6)
-        ax.errorbar(i, b["med"],
-                    yerr=[[b["med"] - b["lo"]], [b["hi"] - b["med"]]],
+        ax.bar(i, b["mean"], color=BAR_COLOR, edgecolor="black", linewidth=0.6)
+        ax.errorbar(i, b["mean"],
+                    yerr=[[b["mean"] - b["lo"]], [b["hi"] - b["mean"]]],
                     fmt="none", color="black", capsize=4, linewidth=1.2)
         annotation = (f"deviated {b['dev_rate']*100:.1f}% of trials\n"
                       f"(n={b['n_dev']}/{b['n_total']})")

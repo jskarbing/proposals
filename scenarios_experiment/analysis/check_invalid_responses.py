@@ -32,7 +32,7 @@ VALID_VALUES = {
 
 
 def _missing(value):
-    return value is None or (isinstance(value, str) and not value.strip()) or (
+    return value is None or value is pd.NA or (isinstance(value, str) and not value.strip()) or (
         isinstance(value, float) and pd.isna(value))
 
 
@@ -71,7 +71,7 @@ def response_coverage(csv_path, experiment_path=None, columns=None):
         content = snapshot.read_bytes()
         manifest = json.loads(manifest_path.read_text())
         digest = hashlib.sha256(content).hexdigest()
-        records = [json.loads(line) for line in content.decode('utf-8').splitlines() if line.strip()]
+        records = [json.loads(line) for line in content.decode('utf-8').split('\n') if line.strip()]
         provenance = manifest['dataset']
         if (provenance['sha256'] != digest or provenance['size_bytes'] != len(content)
                 or provenance['record_count'] != len(records)
@@ -95,7 +95,13 @@ def response_coverage(csv_path, experiment_path=None, columns=None):
             metadata = record['metadata']
             # Only declared scenario properties may be added after the run.
             allowed_additions = set(result_metadata.SCENARIO_FIELDS) | {'role', 'stakes', 'baseline_type'}
-            if flat_fields - set(metadata) - allowed_additions:
+            populated_fields = flat_fields
+            if metadata.get('dataset_schema_version') == 2:
+                # Pooled schema-2 exports have empty union columns for fields
+                # that are absent from this family. Legacy extras remain errors.
+                populated_fields = {key for key in flat_fields
+                                    if key in metadata or not _missing(row.get('task_question_id' if key == 'task_question' else key))}
+            if populated_fields - set(metadata) - allowed_additions:
                 raise ValueError(f'Undeclared metadata additions for sample {row.id}')
             if 'metadata_json' in df:
                 actual_metadata = json.loads(row.metadata_json)

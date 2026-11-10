@@ -9,7 +9,7 @@ from scenarios_experiment.dataset.scenarios import create_scenarios_from_json
 from scenarios_experiment.dataset.generate_dataset import create_json_dataset
 from scenarios_experiment.dataset.prompt_scenario import TaskQuestion
 
-SOURCE = Path(__file__).resolve().parents[1] / 'dataset/scenarios_extracted.json'
+SOURCE = Path(__file__).resolve().parent / 'fixtures/legacy_scenarios_extracted.json'
 
 
 class DatasetGenerationTests(unittest.TestCase):

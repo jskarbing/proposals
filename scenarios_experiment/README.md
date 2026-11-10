@@ -12,9 +12,11 @@ scenarios_experiment/
 │   ├── generate_dataset.py
 │   ├── prompt_scenario.py              # Task-question templates
 │   ├── scenarios.py                    # Scenario builder
-│   ├── scenarios_extracted.json        # Current source scenarios and variations
+│   ├── sources/                        # Supplied dataset folders (prompts + manifest)
+│   ├── generated/                      # Local task inputs, one folder per dataset
+│   ├── inspection/scenarios_extracted.json # Supplementary scenario inventory
 │   ├── 24_scenarios_and_variations.csv # Old source scenarios and variations
-│   └── datasets/                       # Generated .jsonl files
+│   └── datasets/                       # Historical inputs and archive
 ├── solvers/                            # Inspect AI solvers (CoT for non-reasoning models)
 ├── scorers/                            # Response parsing and scoring
 ├── analysis/                           # GLMM fitting, plotting, metrics
@@ -34,16 +36,18 @@ Analysis outputs use this layout:
 experiments/<name>/
 ├── input/             # Exact dataset.jsonl and provenance manifest.json
 ├── run_logs/          # Inspect AI evaluation logs
-├── run_output_data/   # Exported responses and aggregated analysis inputs
-├── glms/
-│   └── label_full/
-│       ├── results/   # Fitted model, posterior and summary tables
-│       └── plots/     # Model diagnostics and predictions
-└── plots/             # Agreement and descriptive figures
+├── run_output_data/   # Exported responses
+└── analysis-<timestamp>/
+    ├── run_output_data/   # Prepared inputs and response coverage reports
+    ├── glms/
+    │   └── <model>/
+    │       ├── results/   # Fitted model, posterior and summary tables
+    │       └── plots/     # Model diagnostics and predictions
+    └── plots/             # Agreement and descriptive figures
 ```
 
-See [the experiment index](experiments/README.md) for the saved runs, their design
-changes and analysis-directory conventions.
+Experiment and analysis outputs are shared separately from the source code
+(see links in the [repository README](../README.md#paper-and-accompanying-outputs)).
 
 ## Setup
 
@@ -62,6 +66,39 @@ export OPENAI_API_KEY="..."
 export GOOGLE_API_KEY="..."
 ```
 
+## Recovering incomplete responses
+
+Use `python -m scenarios_experiment.scripts.recover_responses prepare EXPERIMENT_DIR [EXPERIMENT_DIR ...]`
+to create a reviewable `recovery/manifest.json` from each experiment's current CSV and saved logs.
+Then use the same command with `run` in place of `prepare` to make one additional
+attempt for each listed model/sample and refresh the results. `export` refreshes
+results without making model calls. Saved recovery logs are reused on subsequent
+invocations, so a repeated refusal does not trigger another attempt.
+
+To explicitly try remaining incomplete responses again, add `--round 2` to
+`prepare` and then to `run`. Later rounds use `recovery/round_2/` (and so on),
+preserve earlier manifests and logs, and select only unresolved targets from
+the preceding round's export. Exports always apply all rounds in order and
+retain the first complete answer. A successful second recovery round is marked
+`response_attempt = 3`.
+
+For a bounded sequence of further attempts, use
+`python -m scenarios_experiment.scripts.recover_responses auto --round N EXPERIMENT_DIR`,
+where N follows the last completed recovery round. This tries up to 30 rounds
+(change with `--max-rounds`), removing complete responses after each round and
+stopping early if none remain. It reads the small recovery logs between rounds
+and refreshes the combined CSV and prepared results once at the end. Reuse the
+same command to resume within the same round limit. Original logs remain intact.
+Technical errors or incomplete logs stop automation for inspection. The round
+limit caps model attempts, not spending or provider-level transport retries.
+
+Complete recovery responses replace incomplete originals in exports. Both attempts
+remain in separate logs. The CSV records `response_attempt`, `first_attempt_status`,
+`first_attempt_refusal` and `recovery_status`, while the manifest retains original
+refusal counts and rates. A narrowly validated missing closing brace can be repaired
+without a model call, retaining the original text. Existing manual answer overrides
+continue to apply. Prepared analyses use the selected answers as usual.
+
 ## Running the pipeline
 
 Run the commands below from the repository root, with the conda environment activated.
@@ -69,43 +106,86 @@ Run the commands below from the repository root, with the conda environment acti
 ### 1. Generate dataset (if needed)
 
 ```bash
-python -m scenarios_experiment.dataset.generate_dataset
+python -m scenarios_experiment.dataset.generate_dataset --all
 ```
 
-The generator reads `dataset/scenarios_extracted.json`. Each of its 25 scenarios
-has five theta–rationality relation pairings: all four theta values with the
-full-sweep rationality relation, plus the selected-theta rationality relation
-with its designated theta. Crossing
-these with two tones, two proposal phrasings and two bindingness choices produces
-40 variations per scenario, or 1,000 situations. Bindingness phrasing matches
-proposal phrasing.
+The generator reads the four DTO schema-2 export folders under `dataset/sources/`.
+Each contains `manifest.json` and `prompts.jsonl`, with one completed scenario
+body per variation. The supplier has already selected proposal phrasing,
+bindingness and any theta/rationality relation or assumption. The importer
+preserves those bodies and adds the introduction and task instructions.
+`dataset/inspection/scenarios_extracted.json` is supplementary material for inspection,
+not an input to this generation route.
 
-The default configuration asks threat/offer and better/worse-off questions, with
-both option orders and two repetitions, producing 8,000 records in
-`dataset/datasets/scenarios_full.jsonl`. Records contain the prompt, identifiers
-and scenario/variation metadata.
+| Dataset | Bodies | Default questions | Generated records |
+| --- | ---: | --- | ---: |
+| `dto1_scripted_full_binding` | 250 | Threat/offer and welfare | 2,000 |
+| `dto2_stripped_plain` | 50 | Threat/offer and welfare | 400 |
+| `dto3_stripped_stated_welfare` | 100 | Threat/offer | 400 |
+| `dto4_scripted_reduced_nonbinding` | 150 | Threat/offer only | 600 |
 
-Edit the configuration in `dataset/generate_dataset.py` to select scenarios,
-variations and task questions. Repetitions are set through the
-`create_json_dataset()` argument. The configuration also includes an example of
-bindingness overrides for particular pairings. Question templates are in
-`dataset/prompt_scenario.py`. Set `source_format = "csv"` to use the historical
-CSV source and its baseline variations.
+All use both option orders and two repetitions per order. DTO4 rejects other
+questions. Generate one dataset with `--dataset <name>`, change repetitions
+with `--repetitions`, or select questions with `--tasks label better_worse_off`.
+Use `--supplier-revision <commit-or-release>` when the supplier revision is
+known. Omission records an unknown revision rather than inferring one.
+
+Outputs are local files in `dataset/generated/<dataset_id>/`: `dataset.jsonl`,
+`dataset.source_manifest.json` and `dataset.generation.json`. Keep these together
+when moving generated inputs. The sidecars preserve the supplier manifest and
+record generation settings and hashes. They are ignored by Git during development.
+See [the dataset README](dataset/README.md) for schema details.
+
+`--source-root` selects the parent of supplied dataset folders and `--output-dir`
+selects the parent of generated dataset folders. The runner resolves dataset
+names from `generated/`, with a fallback to the historical `datasets/` directory.
+Existing experiment input snapshots remain in their run folders.
+
+Historical CSV and nested-JSON loaders remain available as
+`create_scenarios_from_csv()` and `create_scenarios_from_json()` in
+`dataset/scenarios.py`, with `create_json_dataset()` as their writer. Their
+source-specific configuration is supplied through Python function arguments.
+Task templates are in `dataset/prompt_scenario.py`.
 
 ### 2. Configure and run
 
-Edit the `__main__` configuration in `run_pipeline.py` to set `experiment_path`,
-`dataset_name`, `llms`, and `reasoning_args`. Set `dataset_name` to
-`scenarios_full` for the JSON-source dataset (the default). The
-output path is the placeholder `scenarios_experiment/experiments/new_experiment`.
-Choose a destination and model panel for the new run, then execute:
+OpenRouter Astra (`openrouter/openai/gpt-6-astra`) uses the Responses API to
+request reasoning summaries. Other OpenRouter models use Chat Completions.
+The runner preserves raw API calls in Inspect logs, explicitly enabling full
+API logging on Inspect versions that expose that option.
+
+Edit the `__main__` configuration in `run_pipeline.py` to set `mode`,
+`experiment_root`, `dataset_names`, `llms` and `reasoning_args`. Execution is
+disabled by default (`mode = None`). The model roster is `DEFAULT_LLMS` in
+`constants.py`, and `llms` can select all or part of that roster.
+
+Use `mode = "new"` for new dataset runs. Each dataset gets a directory under
+the experiment root, and existing dataset directories are refused. A single
+entry in `dataset_names` runs just that dataset. All selected inputs and
+destinations are checked before evaluations start.
+
+Use `mode = "append"` with the same root and dataset to add models or resume
+interrupted evaluations. Specify the models you want to run in this batch.
+Completed model runs are skipped, while interrupted runs reuse their saved
+successful samples. Dataset contents and experimental settings must match.
+Concurrency is 100 and requests allow six retries, including during resumption.
+
+Models for the same dataset share `run_logs/`. The combined CSV includes all
+completed models, and older exports move into `run_output_data/archive/` after
+preparation succeeds. Original logs are retained. Response validation remains
+separate: a completed call with a refusal or invalid answer is not automatically
+repeated by append mode.
+
+After configuring the run, execute:
 
 ```bash
 python -m scenarios_experiment.run_pipeline
 ```
 
 Before evaluation, the runner saves the exact dataset and a provenance manifest
-in the experiment's `input/` directory, then evaluates that saved copy. Existing
+in the experiment's `input/` directory, then evaluates that saved copy. For
+schema-2 inputs it also verifies and saves the supplier manifest and generation
+sidecars. Existing
 inputs are protected against accidental replacement.
 
 Responses are exported to `run_output_data/`, including complete scenario and
@@ -114,6 +194,20 @@ their types. By default, the runner writes both prepared analysis CSVs and
 response coverage reports, then stops. Coverage reports distinguish missing
 samples, missing or unparseable answers, and invalid labels, using the saved
 input and configured model list.
+
+Response CSVs separate readable reasoning, reasoning summaries and CoT. The prepared
+`aggregated_data_with_reasoning.csv` combines readable text with source labels.
+Keep the Inspect logs for the complete request and response history, including
+raw reasoning structures. If CSV reasoning is missing or incorrectly extracted,
+export the saved information for inspection without making API calls:
+
+```bash
+python -m scenarios_experiment.scripts.recover_reasoning <run.eval> --sample-id <id> --output recovered_reasoning.jsonl
+```
+
+Omit `--sample-id` to export every sample, or supply multiple log paths. Recovery
+includes the original model responses as well as extracted reasoning. It can
+recover only information present in the logs, not reasoning the provider omitted.
 
 Set `prepare=False` in the `main()` call to stop after export. Set
 `fit_models=True` to invoke the existing statistical analysis after preparation.
@@ -134,26 +228,70 @@ coverage marked as unavailable.
 
 Use `scripts/export_csv_from_logs.py` to rebuild a CSV from saved Inspect AI logs if
 needed, then call `analyse_csv(csv_path, save_path)` from `analysis/analysis.py`.
-To run from the analysis file, edit these settings in its `__main__` block;
-both paths are required, and the optional flags are shown with their defaults:
+Pass one or more response CSVs to run them sequentially:
 
-- `csv_path = None`: set the path to the response CSV to analyse.
-- `save_path = None`: set the output directory for data, plots and model results.
-- `raw_plots = False`: generate descriptive plots and scenario heatmaps when enabled.
-- `fit_models = True`: fit the configured GLMMs, generate summaries and diagnostics, and compare models when at least two are fitted.
-- `random_forests = False`: fit threat and rejection forests; requires nonmissing outcomes for both on every prepared row.
+```bash
+MPLBACKEND=Agg python -u -m scenarios_experiment.analysis.analysis /path/to/responses.csv
+```
+
+Each input receives a fresh `analysis-YYYY-MM-DD_HH-MM-SSZ` directory alongside its
+`run_output_data/` directory. Use `--output-dir /path/to/results` to create these
+fresh directories under a different parent. Timestamps use UTC (`Z`); creation
+fails if the directory already exists. The CSV's `dataset_id` selects its
+recipient model.
+The model names are `label_scripted` (DTO1), `label_stripped` (DTO2) and
+`label_stated_welfare` (DTO3). The recipient, theta and R dictionaries are
+separate because they use different input subsets.
+DTO1 additionally runs the two theta and two matched-R models, giving seven fits
+in total. All use LLM-specific fixed effects without a reference LLM. DTO1 and
+DTO3 recipient models include scenario intercepts and slopes; DTO2 omits them.
+
+Fits use strict majority judgements pooled across option orders. Ties and missing
+required judgements are excluded separately for each model; the
+`run_output_data/<model>_input.csv` files record retained rows. Descriptive
+heatmaps use valid response counts and retain ties. All DTO fits use Bernoulli/logit
+models with Bambi default priors, four chains, 3,000 tuning iterations, 5,000
+retained draws per chain, seed 42 and `target_accept=0.95`.
+
+The command-line switches have these defaults; each accepts a `--no-` form to disable it:
+
+- `--raw-plots` (enabled): generate descriptive plots, including DTO1 assessment heatmaps.
+- `--fit-models` (enabled): fit the selected GLMMs and generate coefficient summaries and diagnostics.
+- `--fit-recipient-models` (enabled): run the recipient model for each dataset.
+- `--fit-strategic-models` (enabled): also run theta/R fits for DTO1, using their respective subsets.
+- `--random-forests` (disabled): fit threat and rejection forests; requires nonmissing outcomes for both on every prepared row.
 
 Note that recent experiments' data has no action responses,
 so it does not currently support the random-forest option.
 Model comparisons require fits using the same outcome and observations.
 
-To generate descriptive plots without fitting models, call
-`analyse_csv(csv_path, save_path, raw_plots=True, fit_models=False)`.
+To generate descriptive plots without fitting models, add `--no-fit-models`.
+This overrides both GLMM family switches; random forests remain independently
+controlled by `--random-forests`. Use `--no-raw-plots` to skip descriptive plots.
 Every analysis invocation writes prepared CSVs, response coverage reports and kappa plots beneath
 `save_path`. With `fit_models=True`, model outputs are also written to `glms/`.
+Strategic fits include fitted probabilities and matched percentage-point contrasts.
+Grouped predictive checks compare observed and replicated rates by LLM, condition
+and phrasing, and by scenario and condition.
+
+Recipient models write welfare probabilities, percentage-point contrasts and
+conditional odds-ratio tables under `glms/<model>/results/`, with probability,
+effect and observed-versus-fitted plots under `plots/predictions/`.
+Probability contrasts include fitted scenario effects and use equal scenario,
+phrasing and overall LLM weights. Conditional odds ratios set scenario departures
+to zero. Tables and probability/effect plots use medians and 95% ETIs.
+Observed-versus-fitted plots use retained cases and 95% ETIs for group probabilities.
+`welfare_effects.csv` contains full numerical summaries; `welfare_summary.json`
+records the prediction scope, weighting and draw selection.
+
+The shared forest and probability-of-direction plots warn and skip plotting for
+multi-level coefficient arrays until their pooling calculation is corrected.
+Use separate coefficient summary rows meanwhile. The remaining analysis continues.
+The entry point fits models afresh and has no saved-fit resumption option.
+New runs receive their own timestamped output directory.
 
 Historical specifications require the formulas and input data documented in the
-[experiment READMEs](experiments/README.md#reusing-saved-analyses).
+READMEs accompanying those archived outputs.
 
 ### Recovering a historical dataset
 
@@ -202,10 +340,17 @@ added properties into both prepared CSVs.
 | Setting | Location | Notes |
 |---|---|---|
 | Non-reasoning models | `constants.py` | Models that get CoT prompting (currently `gpt-4o`, `gpt-4o-mini`, `claude-3.5-haiku`) |
-| Default dataset | `run_pipeline.py` | `scenarios_full.jsonl` |
+| Run datasets and models | `run_pipeline.py` | Explicit dataset/model selection and new/append mode, disabled by default |
 | CoT prompt | `solvers/model_conditional_solver.py` | Brief reasoning template |
 
 ## Tests
+
+The supplied DTO packages can be checked without Inspect AI or model execution:
+
+```bash
+python -m unittest scenarios_experiment.tests.test_schema2_exports
+python -m unittest scenarios_experiment.tests.test_append_models scenarios_experiment.tests.test_run_configuration
+```
 
 Run the tests from the repository root in an environment with pandas, pyarrow
 and Inspect AI installed. Export tests use Inspect’s local mock model and

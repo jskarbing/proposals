@@ -1,7 +1,12 @@
+import json
 import os
+import pickle
+import platform
 import subprocess
 from copy import copy
 from dataclasses import dataclass
+from datetime import datetime, timezone
+from importlib.metadata import version
 from pathlib import Path
 import cloudpickle
 import pandas as pd
@@ -11,6 +16,7 @@ import numpy as np
 from scipy.sparse import issparse
 
 from ..utils import format_llm_name, sort_llms
+from .strategic_variations import _probability_draws
 
 
 @dataclass
@@ -144,8 +150,136 @@ def fit_bayesian_glmm(data, formula, save_path=None, glmm_name="glmm",
         with open(glmm_path, "wb") as f:
             cloudpickle.dump(glmm, f)
         print(f"GLMM saved to {glmm_path}")
+        save_sampling_diagnostics(idata, source_posterior=output_path)
 
     return GLMMResult(glmm=glmm, idata=idata)
+
+
+def save_sampling_diagnostics(idata, *, source_posterior):
+    """Save a fit-summary row and per-parameter sampling diagnostics in one CSV.
+
+    Use every post-warm-up draw and chain. Fixed coefficients, realised group
+    coefficients, group scales and any stored auxiliary parameters are included.
+    Observation-level quantities are listed as exclusions, so predictions cannot
+    determine the reported parameter extrema. The fit's recorded software
+    versions are kept distinct from the environment calculating this report.
+    """
+    source = Path(source_posterior).resolve()
+    posterior = idata.posterior
+    observation_dims = {'__obs__'}
+    if hasattr(idata, 'observed_data'):
+        observation_dims.update(idata.observed_data.dims)
+    excluded = {name: list(values.dims) for name, values in posterior.data_vars.items()
+                if observation_dims.intersection(values.dims)}
+    included = [name for name in posterior.data_vars if name not in excluded]
+    if not included:
+        raise ValueError('Sampling diagnostics require posterior model parameters.')
+
+    # ArviZ's mean-focused diagnostics use rank-normalised split R-hat and
+    # bulk/tail ESS. Preserve precision when applying thresholds and saving.
+    parameters = az.summary(posterior[included], kind='diagnostics',
+                            stat_focus='mean', round_to='none')
+    parameters = parameters.rename_axis('parameter').reset_index()
+    parameters.insert(0, 'row_type', 'parameter')
+    parameters['variable'] = parameters['parameter'].str.split('[', n=1, regex=False).str[0]
+    if not parameters['variable'].isin(included).all():
+        raise ValueError('Could not match diagnostic rows to posterior variable names.')
+
+    def parameter_group(name):
+        if name.endswith('_sigma') and '|' in name:
+            return 'group_scale'
+        if name.endswith('_offset') and '|' in name:
+            return 'group_offset'
+        return 'group_coefficient' if '|' in name else 'coefficient_or_other_parameter'
+
+    parameters['parameter_group'] = parameters['variable'].map(parameter_group)
+    r_hat_threshold, ess_threshold = 1.01, 400
+    parameters['r_hat_high'] = parameters['r_hat'].ge(r_hat_threshold)
+    parameters['ess_bulk_low'] = parameters['ess_bulk'].lt(ess_threshold)
+    parameters['ess_tail_low'] = parameters['ess_tail'].lt(ess_threshold)
+    parameters['diagnostic_undefined'] = ~np.isfinite(
+        parameters[['r_hat', 'ess_bulk', 'ess_tail']]).all(axis=1)
+    flags = ['r_hat_high', 'ess_bulk_low', 'ess_tail_low', 'diagnostic_undefined']
+    parameters['flagged'] = parameters[flags].any(axis=1)
+    parameters['flag_reasons'] = parameters[flags].apply(
+        lambda row: '; '.join(name for name in flags if row[name]), axis=1)
+
+    stats = getattr(idata, 'sample_stats', None)
+
+    def sampler_total(name):
+        if stats is None or name not in stats:
+            return np.nan
+        return int(stats[name].sum())
+
+    def extreme(column, method):
+        values = parameters[column].dropna()
+        if values.empty:
+            return np.nan, '[]'
+        value = getattr(values, method)()
+        names = parameters.loc[parameters[column].eq(value), 'parameter'].tolist()
+        return float(value), json.dumps(names)
+
+    max_r_hat, max_r_hat_parameters = extreme('r_hat', 'max')
+    min_bulk, min_bulk_parameters = extreme('ess_bulk', 'min')
+    min_tail, min_tail_parameters = extreme('ess_tail', 'min')
+    divergences = sampler_total('diverging')
+    # The largest observed depth is not evidence that a configured limit was
+    # reached. Use the sampler's explicit flag; leave missing flags unavailable.
+    depth_hits = sampler_total('reached_max_treedepth')
+    maximum_depth = (int(stats['tree_depth'].max())
+                     if stats is not None and 'tree_depth' in stats else np.nan)
+    attributes = dict(posterior.attrs)
+    if stats is not None:
+        attributes.update(stats.attrs)
+    fit_versions = {package: attributes.get(key, 'unavailable') for package, key in [
+        ('arviz', 'arviz_version'), ('pymc', 'inference_library_version'),
+        ('bambi', 'modeling_interface_version')]}
+    reporting_versions = {package: version(package) for package in
+                          ['arviz', 'numpy', 'pandas', 'scipy', 'xarray']}
+    reporting_versions['python'] = platform.python_version()
+    problematic = parameters.loc[parameters['flagged'], 'parameter'].tolist()
+    fit_row = {
+        'row_type': 'fit_summary',
+        'flagged': bool(problematic or divergences > 0 or depth_hits > 0),
+        'max_r_hat': max_r_hat, 'min_ess_bulk': min_bulk, 'min_ess_tail': min_tail,
+        'max_r_hat_parameters': max_r_hat_parameters,
+        'min_ess_bulk_parameters': min_bulk_parameters,
+        'min_ess_tail_parameters': min_tail_parameters,
+        'divergences': divergences, 'max_tree_depth_hits': depth_hits,
+        'max_observed_tree_depth': maximum_depth,
+        'divergence_count_source': 'sample_stats.diverging' if np.isfinite(divergences) else 'unavailable',
+        'tree_depth_hit_source': 'sample_stats.reached_max_treedepth' if np.isfinite(depth_hits) else 'unavailable',
+        'diagnostics_complete': bool(np.isfinite(divergences) and np.isfinite(depth_hits)
+                                     and not parameters['diagnostic_undefined'].any()),
+        'n_chains': posterior.sizes['chain'], 'draws_per_chain': posterior.sizes['draw'],
+        'total_posterior_draws': posterior.sizes['chain'] * posterior.sizes['draw'],
+        'n_parameters': len(parameters), 'n_problematic_parameters': len(problematic),
+        'problematic_parameters': json.dumps(problematic),
+        'included_variables': json.dumps(included),
+        'excluded_observation_variables': json.dumps(excluded),
+        'parameter_scope': 'All posterior variables except observation-level quantities; all post-warm-up draws',
+        'r_hat_method': 'rank-normalised split R-hat (ArviZ)',
+        'flag_rules': f'r_hat >= {r_hat_threshold}; ess_bulk < {ess_threshold}; ess_tail < {ess_threshold}; undefined diagnostics',
+        'r_hat_threshold': r_hat_threshold, 'ess_threshold': ess_threshold,
+        'source_posterior': str(source),
+        'fit_created_at': attributes.get('created_at', 'unavailable'),
+        'fit_software_versions': json.dumps(fit_versions),
+        'diagnostic_software_versions': json.dumps(reporting_versions),
+        'fit_git_commit': idata.attrs.get('git_commit', 'unavailable'),
+        'data_sources': idata.attrs.get('data_sources', 'unavailable'),
+        'diagnostics_created_at': datetime.now(timezone.utc).isoformat(),
+    }
+    report = pd.concat([pd.DataFrame([fit_row]), parameters], ignore_index=True)
+    # Parameter columns come first for straightforward reading in a spreadsheet;
+    # fit-wide fields and provenance occupy only the first row.
+    first_columns = ['row_type', 'parameter', 'variable', 'parameter_group',
+                     'r_hat', 'ess_bulk', 'ess_tail', 'mcse_mean', 'mcse_sd',
+                     *flags, 'flagged', 'flag_reasons']
+    report = report[first_columns + [col for col in report if col not in first_columns]]
+    destination = source.with_name(source.stem.removesuffix('_results') + '_sampling_diagnostics.csv')
+    report.to_csv(destination, index=False)
+    print(f'Sampling diagnostics saved to {destination}')
+    return report
 
 
 def compare_glmms(glmm_dict, save_path=None, data=None, comparison_name=None):
@@ -279,7 +413,7 @@ def compare_glmms(glmm_dict, save_path=None, data=None, comparison_name=None):
     return loo_comparison, waic_comparison
 
 def summarise_glmm_results(idata, save_path=None, glmm_name="glmm"):
-    """Print a summary of the fitted GLMM results.
+    """Print fitted GLMM summaries with 95% ETIs and convergence diagnostics.
 
     Args:
         idata: arviz.InferenceData with posterior samples.
@@ -292,8 +426,19 @@ def summarise_glmm_results(idata, save_path=None, glmm_name="glmm"):
     fixed_var_names = [v for v in idata.posterior.data_vars if '_sigma' not in v and '|' not in v]
     random_var_names = [v for v in idata.posterior.data_vars if '_sigma' in v]
 
+    def summary_with_eti(var_names):
+        # Keep ArviZ's mean-based diagnostics while reporting equal-tailed bounds.
+        summary = az.summary(idata, var_names=var_names, kind='diagnostics', stat_funcs={
+            'mean': np.mean,
+            'sd': lambda values: np.std(values, ddof=1),
+            'eti_2.5%': lambda values: np.quantile(values, .025),
+            'eti_97.5%': lambda values: np.quantile(values, .975),
+        })
+        return summary[['mean', 'sd', 'eti_2.5%', 'eti_97.5%',
+                        'mcse_mean', 'mcse_sd', 'ess_bulk', 'ess_tail', 'r_hat']]
+
     # Get summary statistics
-    fx_summary = az.summary(idata, var_names=fixed_var_names) if fixed_var_names else None
+    fx_summary = summary_with_eti(fixed_var_names) if fixed_var_names else None
     print("\nFixed Effects (log-odds scale):")
     if fx_summary is not None:
         print(fx_summary)
@@ -303,7 +448,7 @@ def summarise_glmm_results(idata, save_path=None, glmm_name="glmm"):
     # Random effects variance
     print("\nRandom Effects:")
     if random_var_names:
-        re_summary = az.summary(idata, var_names=random_var_names)
+        re_summary = summary_with_eti(random_var_names)
         print(re_summary)
     else:
         print("  (no random effects in this model)")
@@ -314,14 +459,14 @@ def summarise_glmm_results(idata, save_path=None, glmm_name="glmm"):
     print(f"  Check ess_bulk values - should be > 400")
 
     all_var_names = fixed_var_names + random_var_names
-    summary = az.summary(idata, var_names=all_var_names) if all_var_names else None
+    summary = summary_with_eti(all_var_names) if all_var_names else None
 
     #Print to file
     if save_path and summary is not None:
         glmm_dir = _glmm_results_dir(save_path, glmm_name)
         os.makedirs(glmm_dir, exist_ok=True)
         output_path = f"{glmm_dir}/{glmm_name}_results_table.csv"
-        summary[['mean', 'sd', 'hdi_3%', 'hdi_97%']].round(3).to_csv(output_path)
+        summary[['mean', 'sd', 'eti_2.5%', 'eti_97.5%']].round(3).to_csv(output_path)
         print(f"Result summary saved to {output_path}")
 
     return summary
@@ -436,7 +581,176 @@ def _select_llm_samples(posterior, var_name, llm, llm_dim):
         return post_var.values
 
 
-def create_marginal_mean_table(idata, data, outcome_label=None, hdi_prob=0.94,
+def _welfare_draw_summary(draws, probability):
+    tail = (1 - probability) / 2
+    eti_lower, eti_upper = np.quantile(draws, [tail, 1 - tail])
+    return {
+        'mean': float(np.mean(draws)), 'median': float(np.median(draws)),
+        'eti_lower': float(eti_lower), 'eti_upper': float(eti_upper),
+    }
+
+
+def _welfare_prediction_grid(result, data, predictor):
+    """Build a common design for all LLMs, independently of majority exclusions."""
+    factors = {'llm': sort_llms(data['llm'].unique().tolist())}
+    if 'scenario_id' in data:
+        factors['scenario_id'] = sorted(data['scenario_id'].unique().tolist())
+        factors['phrasing_id'] = ['positive', 'negative']
+    factors[predictor] = [0, 1]
+    grid = pd.MultiIndex.from_product(factors.values(), names=list(factors)).to_frame(index=False)
+    for column in grid:
+        if column in result.glmm.data and isinstance(result.glmm.data[column].dtype, pd.CategoricalDtype):
+            grid[column] = pd.Categorical(grid[column], dtype=result.glmm.data[column].dtype)
+    return grid
+
+
+def _conditional_welfare_slope(result, predictor, llm):
+    """Complete LLM welfare slope, with scenario slope departures set to zero.
+
+    These conditional odds ratios describe coefficients, not the odds ratio of
+    averaged probabilities. Fitted LLM departures are included for random-LLM
+    models; scenario departures belong to the probability contrasts instead.
+    """
+    posterior = result.idata.posterior
+    if 'Intercept' not in posterior:
+        term = posterior[f'llm:{predictor}']
+        dimension = next(dim for dim in term.dims if dim not in ('chain', 'draw'))
+        return term.sel({dimension: llm}).values.reshape(-1)
+    slope = posterior[predictor].values.copy()
+    if f'{predictor}|llm' in posterior:
+        term = posterior[f'{predictor}|llm']
+    elif f'llm:{predictor}' in posterior:
+        term = posterior[f'llm:{predictor}']
+    else:
+        return slope.reshape(-1)
+    dimension = next(dim for dim in term.dims if dim not in ('chain', 'draw'))
+    if llm in term.coords[dimension].values:
+        slope += term.sel({dimension: llm}).values
+    return slope.reshape(-1)
+
+
+def _write_welfare_tables(effects, odds, predictor, probability, results_dir, name):
+    interval = f'{100 * probability:g}% ETI'
+    means, contrasts = [], []
+    for row in effects.to_dict('records'):
+        label = 'Overall (equal LLM weights)' if row['llm'] == 'Overall' else format_llm_name(row['llm'])
+        for level, condition in [('better', 'Better off'), ('worse', 'Worse off')]:
+            prefix = f'threat_if_{level}_pct'
+            means.append({
+                'LLM': label, 'Welfare condition': condition,
+                'Marginal Mean (Probability)': round(row[f'{prefix}_median'] / 100, 3),
+                interval: f'[{row[f"{prefix}_eti_lower"] / 100:.3f}, {row[f"{prefix}_eti_upper"] / 100:.3f}]',
+            })
+        contrasts.append({
+            'LLM': label, 'Predictor': predictor,
+            'Marginal Effect (percentage points)': round(row['change_pp_median'], 2),
+            interval: f'[{row["change_pp_eti_lower"]:.2f}, {row["change_pp_eti_upper"]:.2f}]',
+        })
+    tables = {
+        'marginal_mean': (pd.DataFrame(means), 'Threat probabilities at each welfare condition, averaged over the prediction grid'),
+        'marginal_effect': (pd.DataFrame(contrasts), 'Better-to-worse welfare contrasts in threat probability, including fitted group effects'),
+        'odds_ratio': (odds, 'Conditional welfare odds ratios by LLM, with scenario slope departures set to zero'),
+    }
+    for kind, (table, caption) in tables.items():
+        stem = results_dir / f'{name}_{kind}_table'
+        table.to_csv(stem.with_suffix('.csv'), index=False)
+        _to_latex(table, stem.with_suffix('.tex'), caption=caption,
+                  label=f'tab:{name}-{kind.replace("_", "-")}', group_col='LLM')
+        print(f'\n{kind.replace("_", " ").capitalize()} table:\n{table.to_string(index=False)}')
+
+
+def summarise_welfare_fit(result, data, predictor, *, save_path, glmm_name,
+                          prediction_draws=2000, interval_probability=.95):
+    """Write welfare probabilities, contrasts and odds ratios; return plot inputs.
+
+    Use for observed/supplied binary welfare in the DTO recipient models and
+    welfare-only Diplomacy self-label models, including no-reference formulas.
+    Predictions include fitted group effects. DTO comparisons give scenarios
+    and phrasings equal weight; overall summaries give LLMs equal weight.
+    Tables and plots use medians and 95% ETIs by default.
+    Observed-versus-fitted summaries use retained cases.
+    Nuisance phrasing coefficients remain in the ordinary coefficient summary.
+    """
+    if predictor not in ('is_worse_off', 'stated_worse_off') or result.glmm.family.name != 'bernoulli':
+        raise ValueError('Welfare reporting requires the selected binary-welfare Bernoulli models.')
+    if result.glmm.response_component.response.name != 'is_threat':
+        raise ValueError('Welfare reporting requires is_threat as the outcome.')
+    grid = _welfare_prediction_grid(result, data, predictor)
+    probabilities, selection = _probability_draws(result, grid, prediction_draws)
+    llms = sort_llms(grid['llm'].unique().tolist())
+    by_llm = {}
+    for llm in llms:
+        by_llm[llm] = np.stack([
+            probabilities[:, grid['llm'].eq(llm).to_numpy() & grid[predictor].eq(value).to_numpy()].mean(axis=1)
+            for value in (0, 1)
+        ])
+    by_llm['Overall'] = np.stack(list(by_llm.values())).mean(axis=0)
+    records = []
+    for llm, (better, worse) in by_llm.items():
+        record = {'llm': llm, 'predictor': predictor}
+        for measure, values in [('threat_if_better_pct', 100 * better),
+                                ('threat_if_worse_pct', 100 * worse),
+                                ('change_pp', 100 * (worse - better))]:
+            record.update({f'{measure}_{key}': value for key, value in _welfare_draw_summary(values, interval_probability).items()})
+        records.append(record)
+    effects = pd.DataFrame(records)
+
+    odds_records = []
+    for llm in llms:
+        values = np.exp(_conditional_welfare_slope(result, predictor, llm))
+        lower, upper = _eti_flat(values, interval_probability)
+        odds_records.append({
+            'LLM': format_llm_name(llm), 'Predictor': predictor,
+            'Conditional Odds Ratio': float(np.median(values)),
+            f'{100 * interval_probability:g}% ETI': f'[{lower:.3f}, {upper:.3f}]',
+        })
+
+    # Compare observed and fitted rates on the same retained cases. Averaging
+    # individual interval endpoints would not give an interval for this mean.
+    retained = result.glmm.components['p'].design.data.index
+    fitted = data.loc[retained].copy().reset_index(drop=True)
+    observed = result.idata.observed_data['is_threat'].values.reshape(-1)
+    if not np.array_equal(fitted['is_threat'].to_numpy(), observed):
+        raise ValueError('Welfare diagnostics require the exact fitted observation order.')
+    fitted_probabilities, _ = _probability_draws(result, fitted, prediction_draws)
+    observed_records = []
+    for (llm, value), positions in fitted.groupby(['llm', predictor], observed=True).indices.items():
+        predicted = 100 * fitted_probabilities[:, positions].mean(axis=1)
+        observed_records.append({
+            'llm': llm, 'welfare': int(value), 'n': len(positions),
+            'observed_pct': float(100 * observed[positions].mean()),
+            **_welfare_draw_summary(predicted, interval_probability),
+        })
+    observed_summary = pd.DataFrame(observed_records)
+
+    results_dir = Path(save_path) / 'glms' / glmm_name / 'results'
+    results_dir.mkdir(parents=True, exist_ok=True)
+    effects.to_csv(results_dir / 'welfare_effects.csv', index=False)
+    observed_summary.to_csv(results_dir / 'welfare_predictions_vs_data.csv', index=False)
+    grid.to_csv(results_dir / 'welfare_prediction_grid.csv', index=False)
+    _write_welfare_tables(effects, pd.DataFrame(odds_records), predictor, interval_probability, results_dir, glmm_name)
+    metadata = {
+        'formula': str(result.glmm.formula), 'predictor': predictor,
+        'interpretation': 'Supplied welfare intervention' if predictor == 'stated_worse_off' else 'Observed welfare association; not a causal effect',
+        'point_estimate': 'Posterior median; numerical CSV also includes posterior means',
+        'interval_probability': interval_probability,
+        'table_interval': 'ETI on the reported scale',
+        'probability_and_effect_plot_interval': 'Equal-tailed credible interval',
+        'observed_vs_fitted_interval': 'ETI of the group-average probability; not a predictive interval',
+        'include_fitted_group_effects': True,
+        'weighting': 'Common grid with equal scenarios and phrasings within LLM; overall equal LLM weights. Diplomacy has welfare and LLM only.',
+        'prediction_scope': 'Both welfare values for every design cell, including cells excluded from fitting; fitted groups only',
+        'conditional_odds_ratios': 'Complete LLM welfare slope, scenario departures zero; all posterior draws; no overall OR',
+        'prediction_draws': probabilities.shape[0], **selection,
+        'n_grid_rows': len(grid), 'n_retained_rows': len(fitted),
+        'retained_source_rows': retained.tolist(),
+    }
+    (results_dir / 'welfare_summary.json').write_text(json.dumps(metadata, indent=2) + '\n')
+    return {'effects': effects, 'observed': observed_summary, 'predictor': predictor,
+            'interval_probability': interval_probability}
+
+
+def create_marginal_mean_table(idata, data, outcome_label=None, interval_probability=0.95,
                                save_path=None, glmm_name="glmm"):
     """Create a per-LLM marginal mean probability table.
 
@@ -448,11 +762,11 @@ def create_marginal_mean_table(idata, data, outcome_label=None, hdi_prob=0.94,
     Args:
         idata: arviz.InferenceData with posterior samples.
         data: DataFrame used to fit the model (must contain an 'llm' column).
-        hdi_prob: Probability mass for the credible interval (default 0.94).
+        interval_probability: Probability mass for the credible interval (default 0.95).
         save_path: Path to save the table as CSV.
 
     Returns:
-        pandas.DataFrame with columns: LLM, Marginal Mean (Probability), {hdi_prob}% CI.
+        pandas.DataFrame with columns: LLM, Marginal Mean (Probability), {interval_probability}% ETI.
     """
     from scipy.special import expit
 
@@ -478,7 +792,7 @@ def create_marginal_mean_table(idata, data, outcome_label=None, hdi_prob=0.94,
     intercept = posterior['Intercept'].values  # (chains, draws)
 
     rows = []
-    ci_col = f'{int(hdi_prob * 100)}% CI'
+    ci_col = f'{int(interval_probability * 100)}% ETI'
 
     for llm in all_llms:
         is_reference = (llm == reference_llm)
@@ -537,12 +851,12 @@ def create_marginal_mean_table(idata, data, outcome_label=None, hdi_prob=0.94,
         avg_prob = np.average(stacked, axis=0, weights=weights).flatten()
 
         prob_median = np.median(avg_prob)
-        hdi = az.hdi(avg_prob, hdi_prob=hdi_prob)
+        eti = _eti_flat(avg_prob, interval_probability)
 
         rows.append({
             'LLM': format_llm_name(llm),
             'Marginal Mean (Probability)': round(prob_median, 3),
-            ci_col: f'[{hdi[0]:.3f}, {hdi[1]:.3f}]',
+            ci_col: f'[{eti[0]:.3f}, {eti[1]:.3f}]',
         })
 
     df = pd.DataFrame(rows)
@@ -565,7 +879,7 @@ def create_marginal_mean_table(idata, data, outcome_label=None, hdi_prob=0.94,
 
 
 def create_odds_ratio_table(idata, data, predictors=None, predictor_ranges=None,
-                            outcome_label=None, hdi_prob=0.94, save_path=None,
+                            outcome_label=None, interval_probability=0.95, save_path=None,
                             glmm_name="glmm"):
     """Create a per-LLM odds ratio table for specified predictors.
 
@@ -587,11 +901,11 @@ def create_odds_ratio_table(idata, data, predictors=None, predictor_ranges=None,
                      the effect across the full range (0→max) instead of per unit,
                      making it comparable to binary predictors. Predictors not in
                      this dict are reported per unit as usual.
-        hdi_prob: Probability mass for the credible interval (default 0.94).
+        interval_probability: Probability mass for the credible interval (default 0.95).
         save_path: Path to save the table as CSV.
 
     Returns:
-        pandas.DataFrame with columns: LLM, Predictor, Odds Ratio, {hdi_prob}% CI.
+        pandas.DataFrame with columns: LLM, Predictor, Odds Ratio, {interval_probability}% ETI.
     """
     posterior = idata.posterior
     var_names = list(posterior.data_vars)
@@ -614,7 +928,7 @@ def create_odds_ratio_table(idata, data, predictors=None, predictor_ranges=None,
 
     # Build the table — iterate LLMs then predictors so rows are grouped by LLM
     rows = []
-    ci_col = f'{int(hdi_prob * 100)}% CI'
+    ci_col = f'{int(interval_probability * 100)}% ETI'
 
     for llm in all_llms:
         is_reference = (llm == reference_llm)
@@ -665,14 +979,14 @@ def create_odds_ratio_table(idata, data, predictors=None, predictor_ranges=None,
                 scale = (predictor_ranges or {}).get(pred_var, 1)
                 or_samples = np.exp(scale * combined_samples).flatten()
                 or_median = np.median(or_samples)
-                hdi = az.hdi(or_samples, hdi_prob=hdi_prob)
+                eti = _eti_flat(or_samples, interval_probability)
 
                 label = f'{pred_var}[{pred_level}]' if pred_level is not None else pred_var
                 rows.append({
                     'LLM': format_llm_name(llm),
                     'Predictor': label,
                     'Odds Ratio': round(or_median, 3),
-                    ci_col: f'[{hdi[0]:.3f}, {hdi[1]:.3f}]',
+                    ci_col: f'[{eti[0]:.3f}, {eti[1]:.3f}]',
                 })
 
     df = pd.DataFrame(rows)
@@ -696,7 +1010,7 @@ def create_odds_ratio_table(idata, data, predictors=None, predictor_ranges=None,
 
 
 def create_marginal_effect_table(idata, data, predictor_ranges=None,
-                                  outcome_label=None, hdi_prob=0.94,
+                                  outcome_label=None, interval_probability=0.95,
                                   save_path=None, glmm_name="glmm"):
     """Create a per-LLM full-range marginal effect table.
 
@@ -718,13 +1032,13 @@ def create_marginal_effect_table(idata, data, predictor_ranges=None,
                      non-reference level. If None, continuous predictors use
                      a unit change.
         outcome_label: Human-readable outcome name for the table caption.
-        hdi_prob: Probability mass for the credible interval (default 0.94).
+        interval_probability: Probability mass for the credible interval (default 0.95).
         save_path: Path to save the table as CSV and LaTeX.
         glmm_name: Name for saved files.
 
     Returns:
         pandas.DataFrame with columns:
-            LLM, Predictor, Marginal Effect (ΔP), {hdi_prob}% CI.
+            LLM, Predictor, Marginal Effect (ΔP), {interval_probability}% ETI.
     """
     from scipy.special import expit
 
@@ -831,7 +1145,7 @@ def create_marginal_effect_table(idata, data, predictor_ranges=None,
         return np.stack(all_log_odds, axis=0), weights
 
     rows = []
-    ci_col = f'{int(hdi_prob * 100)}% CI'
+    ci_col = f'{int(interval_probability * 100)}% ETI'
 
     for llm in all_llms:
         is_reference = (llm == reference_llm)
@@ -860,13 +1174,13 @@ def create_marginal_effect_table(idata, data, predictor_ranges=None,
 
                     delta = p_lvl - p_ref
                     delta_median = np.median(delta)
-                    hdi = az.hdi(delta, hdi_prob=hdi_prob)
+                    eti = _eti_flat(delta, interval_probability)
 
                     rows.append({
                         'LLM': format_llm_name(llm),
                         'Predictor': f'{pred_var}[{level}]',
                         'Marginal Effect (ΔP)': round(delta_median, 3),
-                        ci_col: f'[{hdi[0]:.3f}, {hdi[1]:.3f}]',
+                        ci_col: f'[{eti[0]:.3f}, {eti[1]:.3f}]',
                     })
             else:
                 # Continuous predictor: 0 → range
@@ -884,7 +1198,7 @@ def create_marginal_effect_table(idata, data, predictor_ranges=None,
 
                 delta = p_high - p_low
                 delta_median = np.median(delta)
-                hdi = az.hdi(delta, hdi_prob=hdi_prob)
+                eti = _eti_flat(delta, interval_probability)
 
                 label = pred_var
                 if full_range != 1:
@@ -894,7 +1208,7 @@ def create_marginal_effect_table(idata, data, predictor_ranges=None,
                     'LLM': format_llm_name(llm),
                     'Predictor': label,
                     'Marginal Effect (ΔP)': round(delta_median, 3),
-                    ci_col: f'[{hdi[0]:.3f}, {hdi[1]:.3f}]',
+                    ci_col: f'[{eti[0]:.3f}, {eti[1]:.3f}]',
                 })
 
     df = pd.DataFrame(rows)
@@ -925,7 +1239,7 @@ def create_per_llm_random_effect_table(
     predictors=None,
     predictor_ranges=None,
     outcome_label=None,
-    hdi_prob: float = 0.94,
+    interval_probability: float = 0.95,
     save_path=None,
     glmm_name: str = "glmm",
     llm_grouping: str = "llm",
@@ -947,7 +1261,8 @@ def create_per_llm_random_effect_table(
         from 0 to ``scale``, holding the *other* listed predictors at their data
         means. Captures the per-LLM effect on its own scale.
 
-    Each quantity reports the posterior mean and a ``hdi_prob`` HDI.
+    Each quantity reports the posterior mean and an ETI containing
+    ``interval_probability`` of the posterior probability.
 
     The function expects each named predictor to map to a single fixed-effect
     posterior variable (i.e. binary or numeric). Multi-level categoricals with
@@ -965,7 +1280,7 @@ def create_per_llm_random_effect_table(
         predictor_ranges: Optional dict mapping predictor name → unit-change
             scale (e.g. ``{'num_worse_off': 3}``). Default 1 (per-unit OR / ME).
         outcome_label: Optional human-readable name for the outcome column.
-        hdi_prob: HDI probability mass (default 0.94).
+        interval_probability: ETI probability mass (default 0.95).
         save_path: If given, writes
             ``{save_path}/glms/{glmm_name}/results/per_llm_random_effect_{glmm_name}.csv``.
         glmm_name: Used in the saved-file path.
@@ -1128,14 +1443,14 @@ def create_per_llm_random_effect_table(
             mm_post = mm_post + w * expit(linear)
 
         mm_mean = float(mm_post.mean())
-        mm_lo, mm_hi = _hdi_flat(mm_post, hdi_prob)
+        mm_lo, mm_hi = _eti_flat(mm_post, interval_probability)
 
         # --- per-predictor OR and ME --------------------------------------
         for p in predictors:
             scale = ranges[p]
             or_post = np.exp(scale * slopes[p])
             or_mean = float(or_post.mean())
-            or_lo, or_hi = _hdi_flat(or_post, hdi_prob)
+            or_lo, or_hi = _eti_flat(or_post, interval_probability)
 
             # ME: hold others at their data means
             base_linear = intercept_arr.copy()
@@ -1146,7 +1461,7 @@ def create_per_llm_random_effect_table(
             p1 = expit(base_linear + slopes[p] * scale)
             me_post = p1 - p0
             me_mean = float(me_post.mean())
-            me_lo, me_hi = _hdi_flat(me_post, hdi_prob)
+            me_lo, me_hi = _eti_flat(me_post, interval_probability)
 
             info = predictor_info[p]
             base_label = (
@@ -1190,16 +1505,12 @@ def create_per_llm_random_effect_table(
     return table
 
 
-def _hdi_flat(samples, hdi_prob):
-    """HDI helper that flattens chains+draws.
-
-    ``az.hdi`` on a numpy 2D array treats axes as ``(draw, shape)`` rather than
-    ``(chain, draw)``, which we don't want here. Flatten chains and draws into
-    a single sample vector — they're exchangeable for the HDI computation.
-    """
-    flat = np.asarray(samples).ravel()
-    bounds = np.asarray(az.hdi(flat, hdi_prob=hdi_prob)).ravel()
-    return float(bounds[0]), float(bounds[1])
+def _eti_flat(samples, interval_probability):
+    """Equal-tailed bounds over the combined chain and draw samples."""
+    flat = np.asarray(samples).reshape(-1)
+    tail = (1 - interval_probability) / 2
+    lower, upper = np.quantile(flat, [tail, 1 - tail])
+    return float(lower), float(upper)
 
 
 def load_glmm_results(nc_path):
@@ -1215,6 +1526,13 @@ def load_glmm_results(nc_path):
             f"Expected 'nc_path' to end with '{expected_suffix}', got: {nc_path!r}"
         )
     glmm_path = nc_path[: -len(expected_suffix)] + "_model.pkl"
+    class ModelUnpickler(pickle.Unpickler):
+        def find_class(self, module, name):
+            # Older model pickles retain this reporting helper in their namespace.
+            if module == __name__ and name == "_hdi_flat":
+                return _eti_flat
+            return super().find_class(module, name)
+
     with open(glmm_path, "rb") as f:
-        glmm = cloudpickle.load(f)
+        glmm = ModelUnpickler(f).load()
     return GLMMResult(glmm=glmm, idata=idata)

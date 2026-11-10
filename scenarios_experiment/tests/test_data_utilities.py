@@ -137,7 +137,7 @@ class DataUtilityTests(unittest.TestCase):
         metadata.pop('additional_comment')
         self.rows[0]['metadata_json'] = json.dumps(metadata)
         self.write_rows()
-        add_scenario_properties_to_output_file(HERE.parent / 'dataset/scenarios_extracted.json',
+        add_scenario_properties_to_output_file(HERE.parent / 'dataset/inspection/scenarios_extracted.json',
             self.responses, ['additional_comment'], augmented_csv_path=self.output)
         loaded = load_csv_data(self.output)
         self.assertEqual(loaded.additional_comment.iloc[0], record['metadata']['additional_comment'])

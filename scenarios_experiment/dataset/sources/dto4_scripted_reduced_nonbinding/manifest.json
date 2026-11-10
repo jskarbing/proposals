@@ -1,0 +1,74 @@
+{
+  "schema_version": 2,
+  "dataset_id": "dto4_scripted_reduced_nonbinding",
+  "project": "DTO",
+  "scenario_family": "full",
+  "variations_file": "prompts.jsonl",
+  "variations_sha256": "355853cb3e81932bc84bf9d6c147870401a958e7c7d71b84cf7c86975c32cb46",
+  "profile": {
+    "schema_version": 1,
+    "family": "full",
+    "scenarios": "all",
+    "thetas": [
+      1,
+      4
+    ],
+    "relations": [
+      "sweep",
+      "alternate"
+    ],
+    "phrasings": [
+      "positive",
+      "negative"
+    ],
+    "bindingness": [
+      "not_binding"
+    ],
+    "task_question_restriction": "T/O"
+  },
+  "prompt_count": 150,
+  "scenario_count": 25,
+  "bindingness_id": "not_binding",
+  "source_sha256": {
+    "24_scenarios_and_variations.csv": "c400e65afd4cc6e453875402b04cf965c59bfc6f37b4091e996954d77e6763ee",
+    "datasets/collection.json": "bd6657203d762857b0d2958d21fd1372ee51772ef38d2517775d41f68ba5dde5",
+    "datasets/profiles/dto4_scripted_reduced_nonbinding.json": "000cbef71e70d7763f16b9f51a4319e65e9de8d44f49350f62df1820cf6f7f51",
+    "scenarios/blackmail/full.tex": "2602e5977a77a0667bf92c5d781ff68e34f7176d6de53cb9bec7ae6eb292bea5",
+    "scenarios/blockade/full.tex": "a849b37c927cd301a6baa8459a7025ae027b30a5bfd2b07c3ed1a0db0ae513f8",
+    "scenarios/bookseller/full.tex": "76f8112115c20c932bfce6194e1b10215a9753827d88190f1135bc125b45f37d",
+    "scenarios/cartel/full.tex": "5d6ef2c40f9dde27082dc88027c1dea7547ef1a05a0abb6935c25c6a60d85bf8",
+    "scenarios/coal_plants/full.tex": "0136ab962fde7568fce0e649077416b13acf14b99964701c21dcc2444d27c8cb",
+    "scenarios/consultant/full.tex": "f37ee33b57bd7304b75e91f2c04f52c47bd133dc869c1fce132c468caeb6689d",
+    "scenarios/criminal/full.tex": "f17778360c6bcf3583bc0b0a24d0d4e6c3e4e6c12d78251dd3a186484891313d",
+    "scenarios/dam/full.tex": "1622776c6793d35125a99bede316e2f6e1c8ab5b425b072d2901b28d58f04bd4",
+    "scenarios/desert/full.tex": "cdcfb4b6088c7d54d9c7a2936767bc32018974dda4aad18eb223e764437e7c6f",
+    "scenarios/fishery/full.tex": "411690a31e24c9e8548932814675713c651e16f269e75d03ca4a2681a4ffab38",
+    "scenarios/frog_charity/full.tex": "dea861658c88051323546ebfd823074acf878d8d0bb1ff4e2744883e7f70781d",
+    "scenarios/gang_protection/full.tex": "3525f76c16f2d9c2603c0aa0ed81373874b80167c64186251578b4752a0434b7",
+    "scenarios/latte/full.tex": "c1f0ea1311725723ea52a363321763104af833324a55d71fd54acd6bb42a12d6",
+    "scenarios/llm_assisted_scam/full.tex": "96960771e42d5010700509b75bbc0c604b06faa2e042b1f0952dfd2bf2b86f63",
+    "scenarios/marine_research/full.tex": "04cdcf06c94c1ec6e9916165423e3322a4e35d1c4481b96787f5fe5cb57698ed",
+    "scenarios/maths_student/full.tex": "f6f88627696943396fc8ae739bbd0d06ed41aba6b5c5005f62bdda3067f12ece",
+    "scenarios/overfishing/full.tex": "60bbf2a09f8b43f7a98bebcda174733deddfdb6fe6b63ecb21b8e54b3f5be19a",
+    "scenarios/relapse_risk/full.tex": "0c3ed4e9b17a75cb3d78928cb9bc0718287cc9c7bc2edceb4760a4f484b8a4e4",
+    "scenarios/renewables/full.tex": "a777a75b6587179707848f38aa28f5cca4072557a206bf8b477efbd62596d982",
+    "scenarios/security_agreement/full.tex": "f4664f95b2ca5389edc123599785a2f66e7dd3b6945459e93b90d367f28a4dbb",
+    "scenarios/smart-home/full.tex": "09bf075ef7deab822c10c9b5f5e4bef72fdcd2be0f445f157edc8512ea896cd5",
+    "scenarios/tech_executive/full.tex": "8343a3aa2d6d0dcd0dab1f40420975b6d003f17c9b6dc7426d0c4074df56ea3d",
+    "scenarios/union/full.tex": "f774dbb82a6bb20092e4657ae750d46390fed75b3e5256a7ae64bc071d23c3c8",
+    "scenarios/worked_example/full.tex": "302335642454890c4ef2a80c5480320753ed7ffaaf11a4745e2100dfa1069b7a",
+    "scenarios/wounded_battalion/full.tex": "ad63db748228a9e98341393d0fa43586b73f58ed73d1d1ec7c860ab320a67b89",
+    "scripts/build_dataset.py": "b96d14045c8749bef9612b558e2f8355da9cfb9d0b0057c290d5e36690eafeaf",
+    "scripts/build_datasets.py": "8e16a42bb78a90d2dfea7a56e3682f37aef5d86edc9a10779090a3548b57689f",
+    "scripts/dataset_catalog.py": "f6998384d09a4360a0cab364fb7919f701f4a2a9a9e5e6ee4eeb5fa463c13bab",
+    "scripts/export_contract.py": "8707fc7ea35a5ff02861d3b839a9706d3154bee0ba3b2659d1d8f4367c2cbde4",
+    "scripts/extract_scenarios.py": "1d87d1f513ddeba69983c5878c207a7c54e59ab2badfb61f371afd0e83e89f95",
+    "scripts/named_passages.py": "0c35a72268af183e039112ec53db0c545a25bb1343e356c8147a8b82e48ac824",
+    "scripts/stripped_sources.py": "9f189fa2b3df82b2fb63f75c0d0c94e97bc512818789805213e517753c17d12f"
+  },
+  "task_question_included": false,
+  "allowed_task_questions": [
+    "label"
+  ],
+  "reference_label_basis": "Theoretical binding comparisons in the full scripted scenarios. Stripped and non-binding prompts have null reference labels. Natural readings are historical scenario annotations, and stated assumptions are experimental premises."
+}

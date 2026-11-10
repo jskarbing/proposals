@@ -64,6 +64,25 @@ class ResponseCoverageTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'provenance manifest'):
             response_coverage(path, self.experiment)
 
+    def test_variation_ground_truth_survives_snapshot_validation_and_preparation(self):
+        field = 'ground_truth_better_or_worse_off'
+        expected = self.records[0]['metadata'][field]
+        with contextlib.redirect_stdout(io.StringIO()):
+            prepared = prepare_results(self.write(), self.experiment)
+        self.assertEqual(prepared[field].tolist(), [expected])
+        for name in ('aggregated_data.csv', 'aggregated_data_with_reasoning.csv'):
+            with (self.experiment / 'run_output_data' / name).open() as handle:
+                saved = list(csv.DictReader(handle))
+            self.assertEqual([row[field] for row in saved], [expected])
+        # A consistently changed annotation must still fail against the snapshot.
+        for row in self.rows:
+            metadata = json.loads(row['metadata_json'])
+            metadata[field] = 'better off' if expected == 'worse off' else 'worse off'
+            row['metadata_json'] = json.dumps(metadata)
+            row['metadata_' + field] = metadata[field]
+        with self.assertRaisesRegex(ValueError, 'Snapshot metadata conflict'):
+            response_coverage(self.write(), self.experiment)
+
     def test_unexpected_ids_models_and_prompt(self):
         for key, value, message in [('id', 'unknown', 'Unexpected sample'),
                                     ('llm', 'unknown', 'models'),

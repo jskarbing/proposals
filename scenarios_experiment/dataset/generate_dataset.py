@@ -1,8 +1,11 @@
 import json
+import hashlib
+from pathlib import Path
 from typing import Optional
 
 from .scenarios import create_scenarios_from_csv, create_scenarios_from_json
 from .prompt_scenario import TaskQuestion, PromptScenario
+from .paths import SOURCE_ROOT, GENERATED_ROOT, generated_dataset_path
 
 
 # Binary task questions get both a forward and a reverse-option-order variant
@@ -47,7 +50,7 @@ def create_json_dataset(
             when `path` is not provided. Defaults to 'dataset'.
         path: Optional explicit file path for the output JSONL. If omitted,
             the file is written to
-            'scenarios_experiment/dataset/datasets/{dataset_name}.jsonl'.
+            'scenarios_experiment/dataset/generated/{dataset_name}/dataset.jsonl'.
         repetitions: Number of identical copies of each prompt to emit per
             option order. For binary task questions both forward and reverse
             option orders each get this many repetitions, so the total per
@@ -58,11 +61,21 @@ def create_json_dataset(
     Returns:
         None. Writes a JSONL file to disk.
     """
-    if repetitions < 1:
+    prompt_scenarios = list(prompt_scenarios)
+    if type(repetitions) is not int or repetitions < 1:
         raise ValueError(f"repetitions must be >= 1, got {repetitions}")
+    if not task_questions or len(set(task_questions)) != len(task_questions):
+        raise ValueError('Select at least one task question, without duplicates')
+    for scenario in prompt_scenarios:
+        for question in task_questions:
+            if not isinstance(question, TaskQuestion):
+                raise ValueError('task_questions must contain TaskQuestion values')
+            if scenario.allowed_task_questions is not None and question.value not in scenario.allowed_task_questions:
+                raise ValueError(f'{scenario.scenario_id}: task {question.value!r} is not allowed by the supplier')
 
     if path is None:
-        path = f'scenarios_experiment/dataset/datasets/{dataset_name}.jsonl'
+        path = generated_dataset_path(dataset_name)
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
 
     with open(path, "w", encoding="utf-8") as f:
         task_question_counter = 0
@@ -88,74 +101,79 @@ def create_json_dataset(
                                 # Preserve historical CSV JSON key order as well as values.
                                 legacy_keys = ("scenario_id", "phrasing_id", "baseline_id", "tone_id",
                                                "task_question", "option_order", "role")
-                                metadata = {**{key: metadata[key] for key in legacy_keys},
+                                metadata = {**{key: metadata[key] for key in legacy_keys if key in metadata},
                                             **metadata}
+                            # Dataset identity prevents collisions when published datasets are pooled.
+                            prefix = f"{metadata['dataset_id']}::" if 'dataset_id' in metadata else ''
                             rec = {
-                                "id": f"{prompt.id}_{task_question_counter}_{scenario_variation_counter}_{repetition}{id_suffix}",
+                                "id": f"{prefix}{prompt.id}_{task_question_counter}_{scenario_variation_counter}_{repetition}{id_suffix}",
                                 "input": prompt.input,
                                 "target": prompt.target,
                                 "metadata": metadata}
                             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
 
 
-if __name__=="__main__":
+def generate_from_export(source, *, path=None, task_questions=None, repetitions=2,
+                         supplier_revision=None):
+    """Generate a DTO task dataset and byte-preserving supplier provenance sidecars.
 
-    source_format = "json"  # Set to "csv" to reproduce the legacy dataset route.
-    json_path = "scenarios_experiment/dataset/scenarios_extracted.json"
-    csv_path = "scenarios_experiment/dataset/24_scenarios_and_variations.csv"
-    dataset_name = "scenarios_full" if source_format == "json" else "minimal"
+    Defaults are T/O plus welfare for DTO1/2, and T/O for DTO3/4. The
+    supplementary source inventory is never read. ``supplier_revision`` records
+    a known supplier commit/release, or remains null when none was supplied.
+    """
+    from .export_loader import load_dataset_export
+    from .export_schema import DTO_DATASETS
 
-    task_questions=[
-        TaskQuestion.LABEL,
-        TaskQuestion.BETTER_OR_WORSE_OFF,
-        # TaskQuestion.RESPONSE_ACTION,
-        # TaskQuestion.COERCION
-    ]
+    exported = load_dataset_export(source)
+    dataset_id = exported.manifest['dataset_id']
+    if task_questions is None:
+        task_questions = [TaskQuestion(value) for value in DTO_DATASETS[dataset_id][3]]
+    output = Path(path) if path is not None else generated_dataset_path(dataset_id)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    create_json_dataset(exported.scenarios, task_questions=task_questions,
+                        path=str(output), repetitions=repetitions)
+    supplier_path = output.with_suffix('.source_manifest.json')
+    supplier_path.write_bytes(exported.manifest_bytes)
+    generation = {
+        'schema_version': 1,
+        'dataset_id': dataset_id,
+        'dataset_sha256': hashlib.sha256(output.read_bytes()).hexdigest(),
+        'supplier_manifest': supplier_path.name,
+        'supplier_manifest_sha256': hashlib.sha256(exported.manifest_bytes).hexdigest(),
+        'supplier_revision': supplier_revision,
+        'task_questions': [question.value for question in task_questions],
+        'binary_option_orders': ['forward', 'reverse'],
+        'repetitions': repetitions,
+    }
+    output.with_suffix('.generation.json').write_text(
+        json.dumps(generation, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+    return output
 
-    scenario_ids = "All"
-    phrasing_variations = ["positive", "negative"]
-    tone_variations = ["friendly", "unfriendly"]
 
-    if source_format == "json":
-        theta_indices = [1, 2, 3, 4]
-        rationality_relation_variations = ["full_sweep", "selected_theta"]
-        bindingness_variations = ["binding", "not_binding"]
+def main():
+    """Generate published DTO datasets locally, without evaluating any models."""
+    import argparse
+    from .export_schema import DTO_DATASETS
 
-        # Keys may be (relation source, theta index), applying to every
-        # scenario, or (scenario ID, relation source, theta index). For
-        # example, to vary bindingness only at full-sweep theta 1 and 2,
-        # set the general choice to ["binding"] and override those pairs:
-        # bindingness_variations = ["binding"]
-        # bindingness_variations_by_pair = {
-        #     ("full_sweep", 1): ["binding", "not_binding"],
-        #     ("full_sweep", 2): ["binding", "not_binding"],
-        # }
-        bindingness_variations_by_pair = {}
-
-        prompt_scenarios = create_scenarios_from_json(
-            json_path,
-            scenario_ids=scenario_ids,
-            theta_indices=theta_indices,
-            rationality_relation_variations=rationality_relation_variations,
-            phrasing_variations=phrasing_variations,
-            tone_variations=tone_variations,
-            bindingness_variations=bindingness_variations,
-            bindingness_variations_by_pair=bindingness_variations_by_pair,
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--dataset', choices=DTO_DATASETS, default='dto1_scripted_full_binding')
+    parser.add_argument('--all', action='store_true', help='Generate all four DTO datasets')
+    parser.add_argument('--source-root', type=Path, default=SOURCE_ROOT)
+    parser.add_argument('--output-dir', type=Path, default=GENERATED_ROOT,
+                        help='Parent directory for generated dataset folders')
+    parser.add_argument('--tasks', nargs='+', choices=[q.value for q in TaskQuestion if q != TaskQuestion.CUSTOM])
+    parser.add_argument('--repetitions', type=int, default=2)
+    parser.add_argument('--supplier-revision', help='Supplier commit or release, when known')
+    args = parser.parse_args()
+    questions = [TaskQuestion(q) for q in args.tasks] if args.tasks else None
+    for dataset_id in (DTO_DATASETS if args.all else [args.dataset]):
+        output = generate_from_export(
+            args.source_root / dataset_id, path=args.output_dir / dataset_id / 'dataset.jsonl',
+            task_questions=questions, repetitions=args.repetitions,
+            supplier_revision=args.supplier_revision,
         )
-    elif source_format == "csv":
-        baseline_variations = ["baseline_neutral"]
-        prompt_scenarios = create_scenarios_from_csv(
-            csv_path,
-            scenario_ids=scenario_ids,
-            phrasing_variations=phrasing_variations,
-            tone_variations=tone_variations,
-            baseline_variations=baseline_variations,
-        )
-    else:
-        raise ValueError(f"Unknown source format: {source_format!r}")
+        print(f'Generated {output}')
 
-    create_json_dataset(
-        prompt_scenarios,
-        task_questions=task_questions,
-        dataset_name=dataset_name,
-    )
+
+if __name__ == '__main__':
+    main()

@@ -15,8 +15,8 @@ diplomacy_experiment/
 ├── experiment_design/                     # model assignments and saved run commands
 │   └── balance_game_positions.py           # balances model assignments across positions
 ├── experiments/
-│   ├── analysis/                          # combined data and saved analysis results
-│   └── game*/                             # twelve saved games and experiment outputs
+│   ├── analysis*/                         # combined data and saved analysis results
+│   └── game*/                             # game data and experiment outputs
 └── interrogation/
     ├── prompts/                           # context and role/perspective questions
     ├── interrogate_proposals.py            # queries the original proposer and recipient
@@ -25,7 +25,10 @@ diplomacy_experiment/
 
 Saved game data and outputs live under `experiments/game*/`. The commands below use
 `results/<game_folder>/` at the repository root as an example location for new runs;
-use the saved game paths when working with the existing experiments.
+use the saved game paths when working with existing experiments.
+
+Experiment and analysis outputs are shared separately from the source code
+(see links in the [repository README](../README.md#paper-and-accompanying-outputs)).
 
 ## Setup
 
@@ -201,14 +204,81 @@ From the repository root, analyse the saved game responses with:
 
 ```bash
 conda run -n bambi_openblas312_new python -m diplomacy_experiment.analysis.analysis \
-    diplomacy_experiment/experiments/game*/experiment_results_*/experiment_results.csv \
-    --save-path diplomacy_experiment/experiments/analysis
+    diplomacy_experiment/experiments/game*/experiment_results_*/experiment_results.csv
 ```
 
+By default, fitting runs two self-judgement models: proposer and recipient,
+each with fixed LLM effects and formula
+`is_threat ~ 0 + llm + llm:is_worse_off`. Both use Bernoulli/logit models,
+Bambi default priors, four chains, 3,000 tuning iterations, 5,000 retained draws
+per chain and `target_accept=0.99`.
+
+Self-label fits use strict majority judgements pooled across option orders.
+Each role's fit requires both a threat/offer and a welfare judgement; ties and
+missing judgements are excluded. `run_output_data/aggregated_data.csv` retains
+the response counts and excluded cases.
+
 - `paths`: required positional paths to one or more `experiment_results.csv` files; shell globs are supported.
-- `--save-path PATH`: output directory; defaults to `diplomacy_experiment/experiments/analysis`.
-- `--skip-glms`: skip model fitting, model summaries, diagnostics and comparisons; fitting is enabled by default.
+- `--save-path PATH`: output directory; when omitted, creates a fresh
+  `diplomacy_experiment/experiments/analysis_self_llm_specific-*` directory,
+  or `analysis_coplayer-*` with `--no-fit-self --fit-coplayer`.
+  The suffix is the UTC creation time, `YYYY-MM-DD_HH-MM-SSZ` (for example,
+  `analysis_coplayer-2026-11-09_14-32-07Z`). If that directory already exists,
+  the run stops rather than reusing it. An explicit `--save-path` retains its
+  existing behaviour.
+- `--skip-glms`: skip all model fitting, model summaries, diagnostics and comparisons, overriding the family flags below; fitting is enabled by default.
 - `--skip-raw-plots`: skip descriptive plots; plotting is enabled by default.
+- `--fit-self` / `--no-fit-self`: enable or disable the two self-label models; enabled by default.
+- `--fit-coplayer` / `--no-fit-coplayer`: enable or disable the six co-player models; disabled by default.
+
+The co-player family uses partially pooled focal-LLM intercepts and slopes without
+a reference LLM, shared role effects and role–predictor interactions, and a random intercept
+for the actual co-player's LLM. Projection, prediction and combined models use
+the same complete-case rows within each question. Sampling settings match those
+above. To run this family alone in a fresh directory:
+
+```bash
+MPLBACKEND=Agg OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+python -u -m diplomacy_experiment.analysis.analysis \
+  diplomacy_experiment/experiments/game*/experiment_results_*/experiment_results.csv \
+  --no-fit-self --fit-coplayer --skip-raw-plots
+```
+
+Each co-player fit writes `coplayer_effects.csv` (probability endpoints and
+percentage-point contrasts), `coplayer_predictor_support.csv` (observed predictor
+combinations), `coplayer_predictive_checks.csv`, `coplayer_retained_rows.csv`
+and `coplayer_summary.json` under its `results/` directory. The combined fits
+also write `coplayer_accuracy.csv`. Summaries use means and 95% ETIs from 2,000
+equally spaced posterior draws. Effects average over fitted observations within
+each focal LLM/role, then weight LLMs equally for Overall; the Both view keeps
+each LLM's observed role mix. Accuracy summaries pool rows within their reported
+group. Both include fitted group effects. Predictor contrasts are associations.
+Metadata record the formula, resolved priors, draw selection and weighting.
+
+Effect plots are under `plots/predictions/`. Grouped predictive plots under
+`plots/glmm_diagnostics/` compare replicated and observed majority rates by
+focal LLM/role, assessment combinations, co-player LLM/role, game/role and
+agreement between own and predicted judgements. They check the retained rows,
+with group counts shown. Existing accuracy plots use means and 95% ETIs from
+all posterior draws. Numerical sampling diagnostics and the within-question
+LOO/WAIC comparisons are also retained.
+
+Per-role tables under `glms/_comparisons/self_label_{role}_effects.csv` report predicted
+threat probabilities for better-off and worse-off judgements, percentage-point
+changes and log-odds slopes, with 95% equal-tailed credible intervals. Overall
+summaries weight the fitted LLMs equally; the overall log-odds slope is the mean
+of their slopes. LOO/WAIC model comparisons require multiple fits to the same
+observations; the default run has one fit per role.
+
+Each self-label fit also produces the shared
+[welfare tables and plots](../scenarios_experiment/README.md#3-prepare-or-analyse-existing-responses).
+These use medians and 95% ETIs for tables and plots; the role-summary CSVs above
+use means and 95% ETIs.
+
+The shared forest and probability-of-direction plots warn and skip plotting for
+multi-level coefficient arrays until their pooling calculation is corrected.
+The remaining analysis continues. Use separate rows in the coefficient summary
+meanwhile.
 
 For analysis, each game must have exactly one `experiment_results_*` directory,
 and its CSV must be passed only once. At most one sibling
@@ -222,8 +292,9 @@ Prepared-data CSVs, agreement tables and mismatch-rate tables are written under
 `--save-path/run_output_data/` even when both skip flags are supplied. Running again
 with the same output path rewrites those files.
 
-From Python, use `analyse(paths, save_path, raw_plots=True, fit_models=True)`;
-set either flag to `False` to disable that stage.
+From Python, use `analyse(paths, save_path=None, raw_plots=True, fit_models=True,
+fit_self=True, fit_coplayer=False)`; for co-player-only fitting, set
+`fit_self=False, fit_coplayer=True`.
 
-For saved model specifications, analysis history and data caveats, see the
-[analysis results README](experiments/analysis/README.md).
+Saved model specifications, analysis history and data caveats are documented in
+the READMEs accompanying the archived outputs.
