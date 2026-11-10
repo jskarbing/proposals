@@ -32,6 +32,7 @@ from scenarios_experiment.analysis.plotting import (  # noqa: F401
     plot_probability_of_direction,
     plot_posterior_predictive_check,
     plot_residuals,
+    plot_welfare_fit,
     llm_palette,
     THREAT_OUTCOMES,
 )

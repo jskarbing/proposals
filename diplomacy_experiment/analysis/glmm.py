@@ -7,6 +7,7 @@ from scenarios_experiment.analysis.glmm import (  # noqa: F401
     GLMMResult,
     fit_bayesian_glmm,
     summarise_glmm_results,
+    summarise_welfare_fit,
     create_marginal_mean_table,
     create_odds_ratio_table,
     create_marginal_effect_table,

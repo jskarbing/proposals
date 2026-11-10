@@ -28,8 +28,6 @@ from .data_io import (
 from .check_invalid_responses import check_invalid_responses
 from scenarios_experiment.analysis.labels import variable_label, level_label
 from scenarios_experiment.utils import format_llm_name, sort_llms
-from scenarios_experiment.analysis.glmm import summarise_welfare_fit
-from scenarios_experiment.analysis.plotting import plot_welfare_fit
 from .metrics import (
     calculate_fleiss_kappa_per_subgroup,
     calculate_binary_mismatch_rate,
@@ -45,6 +43,7 @@ from .glmm import (
     create_per_llm_random_effect_table,
     compare_glmms,
     summarise_coplayer_fit,
+    summarise_welfare_fit,
 )
 from .plotting import (
     VARIABLE_LABELS,
@@ -62,6 +61,7 @@ from .plotting import (
     plot_accuracy_decomposition,
     plot_disagreement_accuracy,
     plot_coplayer_fit,
+    plot_welfare_fit,
 )
 
 
