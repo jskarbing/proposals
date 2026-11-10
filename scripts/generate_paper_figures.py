@@ -30,10 +30,9 @@ import shutil
 import shlex
 import sys
 
-# Matplotlib stamps /CreationDate into every PDF from the wall clock, so two runs over
-# an unchanged figure produce different bytes. These outputs are committed, and a diff
-# should mean the figure changed. SOURCE_DATE_EPOCH pins the stamp; the value is
-# arbitrary, and an existing one from the environment wins.
+# Fix PDF creation timestamps so unchanged figures have reproducible hashes.
+# Outputs are shared separately from source code. The timestamp is arbitrary;
+# an existing SOURCE_DATE_EPOCH from the environment takes precedence.
 os.environ.setdefault("SOURCE_DATE_EPOCH", "0")
 
 import matplotlib.pyplot as plt
@@ -1138,9 +1137,9 @@ The welfare plots use the same paired-series drawing function as
 `pop_avg_combined`: welfare comparison on the horizontal axis, threat
 probability on the vertical axis, coloured connected points and vertical
 intervals. The gold dashed line marks perfect association (0% threat at better
-off, 100% at worse off). The original DTO2 and Diplomacy colours are retained.
-DTO1 adds a green series. DTO3 adds a brown series with square markers;
-its legend identifies the supplied statement. Horizontal 0/1 values mean
+off, 100% at worse off). Setting colours are drawn from the shared palette;
+the legend identifies each setting. DTO3 uses brown with square markers to
+identify the supplied statement. Horizontal 0/1 values mean
 better/worse off respectively, including stated better/worse off for DTO3.
 
 Welfare panels use the separately elicited binary welfare judgement for DTO1,
@@ -1201,7 +1200,7 @@ identify internal reasoning. No uncertainty intervals are added to frequencies.
 
 ## Regeneration
 
-From the proposals repository, using the `bambi_openblas312_new` environment:
+From the repository root, use a Python environment with the analysis dependencies installed:
 
 Use the exact command in `results_alternatives_command.txt` at the renderer bundle root.
 
