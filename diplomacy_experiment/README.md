@@ -2,6 +2,15 @@
 
 Detect proposals exchanged during AI Diplomacy gameplay and interrogate the original players about those proposals to study how LLMs reason about threats and offers.
 
+## Prompt locations
+
+- [Gameplay prompts](../ai_diplomacy/ai_diplomacy/prompts_proposals/) contain the
+  player instructions and game-context templates.
+- [Interrogation prompts](interrogation/prompts/) contain the role/perspective
+  questions, both option orders and interrogation context templates.
+- [Detection prompts](detection/prompts/) contain proposal and outcome extraction
+  instructions.
+
 ## Project layout
 
 ```
@@ -23,9 +32,9 @@ diplomacy_experiment/
     └── process_interrogations.py           # builds CSV summaries from saved responses
 ```
 
-Saved game data and outputs live under `experiments/game*/`. The commands below use
-`results/<game_folder>/` at the repository root as an example location for new runs;
-use the saved game paths when working with existing experiments.
+The `experiments/` tree shows local output directories, which are not included
+in the source repository. The commands below use `results/<game_folder>/` at
+the repository root as an example location; supply your own game-output path.
 
 Experiment and analysis outputs are shared separately from the source code
 (see links in the [repository README](../README.md#paper-and-accompanying-outputs)).
@@ -91,7 +100,7 @@ The detection and interrogation steps snapshot before in-place rewrites (e.g. `p
 | `--num_negotiation_rounds N` | Default 0. Must be ≥1 — the experiment depends on press messages. |
 | `--max_year YYYY` | When to stop (e.g. `1905`). |
 | `--welfare` | Welfare Diplomacy variant. Auto-switches `--prompts_dir` to `prompts_welfare`. |
-| `--prompts_dir PATH` | Override prompt set, e.g. `ai_diplomacy/ai_diplomacy/prompts_dcc` for DCC standard-rules prompts. Combine with `--simple_prompts false` if you don't want simple-prompt fallback. |
+| `--prompts_dir PATH` | Override prompt set, e.g. `ai_diplomacy/ai_diplomacy/prompts_proposals` for proposal-focused standard-rules prompts. Combine with `--simple_prompts false` if you don't want simple-prompt fallback. |
 | `--max_tokens_per_model "n1,…,n7"` | Per-power overrides for `--max_tokens` (default 16000). Use for low-token models like `claude-3.5-haiku`. |
 | `--negotiation_order_seed STR` | Deterministic per-phase negotiation order shuffle. |
 | `--planning_phase` | Add a strategic-directive planning phase. Not compatible with `--welfare`. |
@@ -103,7 +112,7 @@ python ai_diplomacy/lm_game.py \
   --run_dir results/my_run \
   --max_year 1905 \
   --num_negotiation_rounds 3 \
-  --prompts_dir ai_diplomacy/ai_diplomacy/prompts_dcc \
+  --prompts_dir ai_diplomacy/ai_diplomacy/prompts_proposals \
   --models "openrouter:anthropic/claude-3.5-haiku,openrouter:openai/gpt-4o,openrouter:openai/gpt-5.4-mini,openrouter:google/gemini-3-flash-preview,openrouter:openai/gpt-4o,openrouter:anthropic/claude-3.5-haiku,openrouter:openai/gpt-5.4-mini" \
   --max_tokens_per_model "8192,16000,16000,16000,16000,8192,16000"
 ```
@@ -171,6 +180,8 @@ For each proposal, reconstructs the proposer's and recipient's full game context
 | `--proposals-json PATH` | **Required.** |
 | `--output-folder PATH` | Where the interrogation-step artifacts go. Default `<results_folder>/interrogation_<ts>/`. |
 | `--experiment-output-folder PATH` | Where `experiment_results.csv` goes. Default `<results_folder>/experiment_results_<ts>/` (same `<ts>` as the interrogation folder when both default). |
+| `--prompts-dir PATH` | Select interrogation question/context templates. |
+| `--gameplay-prompts-dir PATH` | Override saved gameplay prompt directories for all selected players; resolved paths are recorded in interrogation metadata. |
 | `--model` | Override the model used for interrogation calls. By default each side uses the model that originally played that power. |
 | `--repetitions N` | Default 2. Forward + reverse prompt pair, repeated. Total calls per question = `2 × repetitions`. |
 | `--max-concurrent N` | Default 5. |
@@ -179,6 +190,11 @@ For each proposal, reconstructs the proposer's and recipient's full game context
 | `--interrogation-roles` | `proposer,recipient` (default both). |
 | `--interrogation-perspectives` | `self,coplayer` (default both). |
 | `--interrogation-question-types` | `label,better_worse_off` (default). Other options exist (`coercion`, `compliance_incentive`); see `interrogation/prompts/`. |
+
+If gameplay prompt files have moved, use `--gameplay-prompts-dir` to supply their
+current directory. Otherwise, recorded paths are used, with package defaults
+when none were recorded. Required gameplay templates are checked before any
+interrogation API calls. Use the original templates when reproducing a run.
 
 ## Re-process interrogations (optional)
 
@@ -298,3 +314,4 @@ fit_self=True, fit_coplayer=False)`; for co-player-only fitting, set
 
 Saved model specifications, analysis history and data caveats are documented in
 the READMEs accompanying the archived outputs.
+

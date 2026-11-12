@@ -27,6 +27,18 @@ metadata. Analysis selection uses the recorded dataset identifier; output-folder
 names can follow the paper terminology independently. Each dataset's accompanying
 output README records the mapping.
 
+The Diplomacy games used the gameplay prompt set recorded as `prompts_dcc` in
+their configurations, now named `prompts_proposals`. Its current location,
+along with the detection and interrogation templates, is documented under
+[Diplomacy prompt locations](diplomacy_experiment/README.md#prompt-locations).
+The interrogation command supports a gameplay prompt-directory override when
+recorded paths no longer resolve; see the
+[interrogation instructions](diplomacy_experiment/README.md#interrogate-proposals).
+
+This section maps the paper's datasets and recorded prompt names to the current
+code. Accompanying output READMEs can link here for current locations while
+retaining the original run configuration and code revision as provenance.
+
 ## Top-level layout
 
 ```

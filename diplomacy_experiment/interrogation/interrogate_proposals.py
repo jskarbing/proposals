@@ -32,6 +32,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from dotenv import load_dotenv
 
 
+from ai_diplomacy import utils as gameplay_utils
 from ai_diplomacy.game_history import GameHistory
 from ai_diplomacy.game_logic import deserialize_agent
 from ai_diplomacy.prompt_constructor import build_context_prompt
@@ -322,8 +323,10 @@ def _load_initial_agent_states_from_jsonl(jsonl_path: str) -> Dict[str, Dict[str
 class GameReconstructor:
     """Reconstructs game state at a specific phase from saved game data."""
 
-    def __init__(self, lmvs_data: dict, gameplay_jsonl_path: Optional[str] = None):
+    def __init__(self, lmvs_data: dict, gameplay_jsonl_path: Optional[str] = None,
+                 gameplay_prompts_dir: Optional[str] = None):
         self.lmvs_data = lmvs_data
+        self._gameplay_prompts_dir = gameplay_prompts_dir
         self.gameplay_jsonl_path = gameplay_jsonl_path
         self.phases = lmvs_data.get("phases", [])
         self._phase_index: Dict[str, int] = {
@@ -392,7 +395,40 @@ class GameReconstructor:
         return self._num_negotiation_rounds
 
     def get_prompts_dir(self, power_name: str) -> Optional[str]:
-        return self._prompts_dir_map.get(power_name, self._prompts_dir)
+        return self._gameplay_prompts_dir or self._prompts_dir_map.get(power_name, self._prompts_dir)
+
+    def validate_gameplay_prompts(self, proposals, proposer_templates, recipient_templates):
+        """Check selected players' template files before scheduling any API calls."""
+        required = defaultdict(set)
+        for proposal in proposals:
+            for role, templates in (("proposer", proposer_templates), ("recipient", recipient_templates)):
+                if not templates:
+                    continue
+                powers = proposal.get(role, [])
+                for power in ([powers] if isinstance(powers, str) else powers):
+                    required[power].add(f"{power.lower()}_system_prompt.txt")
+                    if role == "recipient":
+                        required[power].add("context_prompt.txt")
+        resolved = {}
+        for power, filenames in sorted(required.items()):
+            directory = Path(self.get_prompts_dir(power) or
+                             Path(gameplay_utils.__file__).resolve().parent / "prompts").resolve()
+            # Agent initialisation uses the general system prompt when the
+            # country-specific file exists but is empty.
+            for filename in sorted(filenames):
+                path = directory / filename
+                try:
+                    content = path.read_text(encoding="utf-8").strip()
+                    if filename.endswith("_system_prompt.txt") and not content:
+                        path = directory / "system_prompt.txt"
+                        path.read_text(encoding="utf-8")
+                except OSError as exc:
+                    raise ValueError(
+                        f"Cannot read gameplay prompt for {power}: {path}. "
+                        "Supply --gameplay-prompts-dir with the current gameplay prompt directory."
+                    ) from exc
+            resolved[power] = str(directory)
+        return resolved
 
     def get_negotiation_order(self, phase_name: str) -> List[str]:
         order = self._negotiation_orders.get(phase_name)
@@ -1082,6 +1118,11 @@ async def main():
              f"(default: {DEFAULT_PROMPTS_DIR})",
     )
     parser.add_argument(
+        "--gameplay-prompts-dir",
+        help="Override saved gameplay prompt directories for all selected players. "
+             "Separate from --prompts-dir, which selects interrogation questions.",
+    )
+    parser.add_argument(
         "--model",
         help="Override the model used for interrogation LLM calls "
              "(e.g. 'openrouter:google/gemini-2.5-flash-lite'). "
@@ -1228,7 +1269,17 @@ async def main():
 
     # Reconstruct game states. Pass the gameplay JSONL so S1901M agent state can
     # fall back to initial_state_setup rows if `initial_agent_states` is missing.
-    reconstructor = GameReconstructor(lmvs_data, gameplay_jsonl_path=gameplay_jsonl_path)
+    reconstructor = GameReconstructor(
+        lmvs_data, gameplay_jsonl_path=gameplay_jsonl_path,
+        gameplay_prompts_dir=str(Path(args.gameplay_prompts_dir).resolve())
+        if args.gameplay_prompts_dir else None,
+    )
+    try:
+        gameplay_prompt_directories = reconstructor.validate_gameplay_prompts(
+            proposals, proposer_templates, recipient_templates,
+        )
+    except ValueError as exc:
+        parser.error(str(exc))
     total_calls = sum(
         (len(p.get("proposer", [])) if isinstance(p.get("proposer"), list) else 1)
         * len(proposer_templates)
@@ -1261,6 +1312,8 @@ async def main():
             "source_folder": str(results_folder),
             "proposals_file": str(proposals_path),
             "prompts_dir": str(prompts_dir),
+            "gameplay_prompts_dir_override": reconstructor._gameplay_prompts_dir,
+            "gameplay_prompt_directories": gameplay_prompt_directories,
             "proposer_prompts": list(proposer_templates.keys()),
             "recipient_prompts": list(recipient_templates.keys()),
             "repetitions": args.repetitions,

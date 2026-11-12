@@ -212,7 +212,7 @@ def emit_commands(perm_games, output_file):
             "--max_year 1910 \\\n"
             "--num_negotiation_rounds 3 \\\n"
             "--negotiation_order_seed 42 \\\n"
-            "--prompts_dir ai_diplomacy/ai_diplomacy/prompts_dcc \\\n"
+            "--prompts_dir ai_diplomacy/ai_diplomacy/prompts_proposals \\\n"
             f"--models \"{model_lines}\"\\\n"
             f"> game_run_game_{gid}.log 2>&1 &"
         )
