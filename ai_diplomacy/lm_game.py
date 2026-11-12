@@ -1,4 +1,6 @@
 import argparse
+from datetime import datetime, timezone
+from pathlib import Path
 import logging
 import time
 import dotenv
@@ -71,7 +73,7 @@ def parse_arguments():
         "--run_dir",
         type=str,
         default="",
-        help="Directory for results. If it exists, the game resumes. If not, it's created. Defaults to a new timestamped directory.",
+        help="Directory for results. If it exists, the game resumes. If not, it's created. Defaults to diplomacy_experiment/experiments/game_<UTC timestamp> under the repository root.",
     )
     parser.add_argument(
         "--output",            # alias for back compatibility
@@ -327,8 +329,10 @@ async def main():
     
     if not run_dir:
         # Default behavior: create a new timestamped directory
-        timestamp_str = time.strftime("%Y%m%d_%H%M%S")
-        run_dir = f"./results/{timestamp_str}"
+        timestamp_str = datetime.now(timezone.utc).strftime("%Y-%m-%d_%H-%M-%SZ")
+        run_dir = str(Path(__file__).resolve().parent.parent / "diplomacy_experiment" /
+                      "experiments" / f"game_{timestamp_str}")
+        os.makedirs(run_dir, exist_ok=False)
     
     os.makedirs(run_dir, exist_ok=True)
     logger.info(f"Using result directory: {run_dir}")

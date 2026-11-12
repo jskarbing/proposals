@@ -1,4 +1,5 @@
 from pathlib import Path
+from datetime import datetime, timezone
 import json
 from .scripts.completed_logs import completed_model_logs
 
@@ -283,8 +284,14 @@ def run_configured_experiments(*, mode, experiment_root, dataset_names, llms, re
         return
     if mode not in {'new', 'append'}:
         raise ValueError('mode must be None, "new" or "append"')
-    if not experiment_root or not dataset_names or not llms:
-        raise ValueError('Set experiment_root, dataset_names and llms before running')
+    if not dataset_names or not llms:
+        raise ValueError('Set dataset_names and llms before running')
+    if not experiment_root:
+        if mode == 'append':
+            raise ValueError('Set experiment_root to the existing run directory for append mode')
+        timestamp = datetime.now(timezone.utc).strftime('%Y-%m-%d_%H-%M-%SZ')
+        experiment_root = Path(__file__).resolve().parent / 'experiments' / f'run_{timestamp}'
+        experiment_root.mkdir(parents=True, exist_ok=False)
     if len(set(dataset_names)) != len(dataset_names) or len(set(llms)) != len(llms):
         raise ValueError('Dataset and model lists must not contain duplicates')
     paths = [Path(experiment_root) / name for name in dataset_names]
@@ -307,7 +314,7 @@ if __name__ == "__main__":
     # Explicitly configure each run here. The checked-in defaults do no work.
     # "new": fresh dataset directories. "append": add/resume models in a saved run.
     mode = None
-    experiment_root = None
+    experiment_root = None  # New mode: timestamped default; append mode: supply the existing root.
     dataset_names = []  # e.g. ["dto2_stripped_plain"]
     llms = []  # Full identifiers, listed in constants.DEFAULT_LLMS.
     reasoning_args = {"effort": "medium", "summary": "auto"}
