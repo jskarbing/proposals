@@ -34,7 +34,6 @@ THREAT_OUTCOMES = {"is_threat", "num_threats", "threat_offer_label"}
 # Model identities fix colours across experiments and subsets. Provider hue
 # families group related models; each registered model has its own shade.
 LLM_COLORS = {
-    "Claude 3 Haiku": "#744f8c",
     "Claude 3.5 Haiku": "#391452",
     "Claude Haiku 4.5": "#5b1a8b",
     "Claude Sonnet 4.6": "#8e44ad",
