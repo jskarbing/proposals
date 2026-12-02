@@ -1,7 +1,0 @@
-{
-  "description": "SHA-256 of pre-refactor CSV outputs captured before batch one. Two task questions (label, better_worse_off), both option orders, two repetitions, all scenarios. Includes byte order and whitespace.",
-  "outputs": {
-    "csv_neutral": "e62e81c4012586abe754e2ba1ac5b11aacb354eceb8005e7eab447b1741a8937",
-    "csv_all": "d7883f176e457ca47fa5a45f96d9ad4dee80b2095b335ba8a9d7b1eae65b10f8"
-  }
-}

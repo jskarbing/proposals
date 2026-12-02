@@ -7,29 +7,17 @@ import json
 from pathlib import Path
 import subprocess
 import tempfile
-from ..dataset.paths import DATASET_ROOT, generated_dataset_path
+from ..dataset.paths import generated_dataset_path
 
 
 def resolve_dataset_path(dataset_name=None, dataset_path=None):
-    """Resolve an explicit path, or prefer generated/<name>/dataset.jsonl.
-
-    Fall back to the historical flat datasets directory for older inputs.
-    Explicit paths remain authoritative, including saved experiment snapshots.
-    """
+    """Resolve an explicit path or generated/<name>/dataset.jsonl."""
     if (dataset_name is None) == (dataset_path is None):
         raise ValueError('Specify exactly one of dataset_name and dataset_path')
-    if dataset_path is not None:
-        path = Path(dataset_path)
-        if not path.is_file():
-            raise FileNotFoundError(path)
-        return path
-    candidates = [generated_dataset_path(dataset_name),
-                  Path('dataset/datasets') / f'{dataset_name}.jsonl',
-                  DATASET_ROOT / 'datasets' / f'{dataset_name}.jsonl']
-    for path in candidates:
-        if path.is_file():
-            return path
-    raise FileNotFoundError(f'Dataset {dataset_name!r} not found in {candidates}')
+    path = Path(dataset_path) if dataset_path is not None else generated_dataset_path(dataset_name)
+    if not path.is_file():
+        raise FileNotFoundError(path)
+    return path
 
 
 def _code_provenance():

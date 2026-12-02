@@ -1,4 +1,4 @@
-"""Dataset layout and legacy lookup checks, without Inspect or model calls."""
+"""Dataset layout and explicit path checks, without Inspect or model calls."""
 import json
 from pathlib import Path
 import tempfile
@@ -16,18 +16,15 @@ class DatasetPathTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
 
-    def test_new_layout_precedes_legacy_and_explicit_path_wins(self):
-        legacy = self.root / 'datasets/example.jsonl'
-        legacy.parent.mkdir()
-        legacy.write_text('legacy')
+    def test_generated_lookup_and_explicit_path(self):
+        explicit = self.root / 'selected.jsonl'
+        explicit.write_text('selected')
         current = self.root / 'generated/example/dataset.jsonl'
-        with patch.object(paths, 'GENERATED_ROOT', self.root / 'generated'), \
-             patch.object(experiment_inputs, 'DATASET_ROOT', self.root):
-            self.assertEqual(experiment_inputs.resolve_dataset_path('example'), legacy)
+        with patch.object(paths, 'GENERATED_ROOT', self.root / 'generated'):
             current.parent.mkdir(parents=True)
             current.write_text('current')
             self.assertEqual(experiment_inputs.resolve_dataset_path('example'), current)
-            self.assertEqual(experiment_inputs.resolve_dataset_path(dataset_path=legacy), legacy)
+            self.assertEqual(experiment_inputs.resolve_dataset_path(dataset_path=explicit), explicit)
             with self.assertRaises(FileNotFoundError):
                 experiment_inputs.resolve_dataset_path('missing')
 

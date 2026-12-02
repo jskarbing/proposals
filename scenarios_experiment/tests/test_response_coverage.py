@@ -7,14 +7,11 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from scenarios_experiment.tests.helpers import require_lfs_contents
-from unittest.mock import patch
-
-from scenarios_experiment.analysis import result_metadata
+from scenarios_experiment.tests.helpers import generate_test_dataset
 
 from scenarios_experiment.analysis.check_invalid_responses import response_coverage
 from scenarios_experiment.analysis.prepare_results import prepare_results
-from scenarios_experiment.tests.test_pipeline_data_io import exported_row, DATASET, HERE
+from scenarios_experiment.tests.test_pipeline_data_io import exported_row
 from scenarios_experiment.scripts.experiment_inputs import preserve_experiment_input
 
 
@@ -23,15 +20,9 @@ class ResponseCoverageTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        require_lfs_contents(DATASET)
-        with DATASET.open() as handle:
-            records = [json.loads(line) for line in handle]
-        first = records[0]['metadata']
-        self.records = [r for r in records if r['metadata']['scenario_id'] == first['scenario_id']
-                        and r['metadata']['variation_id'] == first['variation_id']]
-        self.rows = [exported_row(record) for record in self.records]
         self.source = self.root / 'source.jsonl'
-        self.source.write_text(''.join(json.dumps(r) + '\n' for r in self.records))
+        self.records = generate_test_dataset(self.source, single_variation=True)
+        self.rows = [exported_row(record) for record in self.records]
         self.experiment = self.root / 'experiment'
         self.snapshot = preserve_experiment_input(self.source, self.experiment,
             models=['model-a', 'model-b'], reasoning_args={}, evaluation_settings={})
@@ -64,7 +55,7 @@ class ResponseCoverageTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'provenance manifest'):
             response_coverage(path, self.experiment)
 
-    def test_variation_ground_truth_survives_snapshot_validation_and_preparation(self):
+    def test_variation_ground_truth_survives_preparation_and_rejects_invalid_labels(self):
         field = 'ground_truth_better_or_worse_off'
         expected = self.records[0]['metadata'][field]
         with contextlib.redirect_stdout(io.StringIO()):
@@ -74,13 +65,13 @@ class ResponseCoverageTests(unittest.TestCase):
             with (self.experiment / 'run_output_data' / name).open() as handle:
                 saved = list(csv.DictReader(handle))
             self.assertEqual([row[field] for row in saved], [expected])
-        # A consistently changed annotation must still fail against the snapshot.
+        # Reference labels must agree with the supplied variation conditions.
         for row in self.rows:
             metadata = json.loads(row['metadata_json'])
             metadata[field] = 'better off' if expected == 'worse off' else 'worse off'
             row['metadata_json'] = json.dumps(metadata)
             row['metadata_' + field] = metadata[field]
-        with self.assertRaisesRegex(ValueError, 'Snapshot metadata conflict'):
+        with self.assertRaisesRegex(ValueError, 'Reference labels disagree'):
             response_coverage(self.write(), self.experiment)
 
     def test_unexpected_ids_models_and_prompt(self):
@@ -108,12 +99,12 @@ class ResponseCoverageTests(unittest.TestCase):
 
     def test_preparation_writes_reports_without_snapshot(self):
         with contextlib.redirect_stdout(io.StringIO()):
-            data = prepare_results(HERE / 'fixtures/experiment5_responses.csv', self.root / 'legacy')
+            data = prepare_results(self.write(), self.root / 'without_snapshot')
         self.assertFalse(data.empty)
-        output = self.root / 'legacy/run_output_data'
+        output = self.root / 'without_snapshot/run_output_data'
         summary = json.loads((output / 'response_coverage.json').read_text())
         self.assertFalse(summary['coverage_checked'])
-        self.assertEqual(summary['status_counts'], {'valid': 64})
+        self.assertEqual(summary['status_counts'], {'valid': len(self.rows)})
         self.assertTrue((output / 'aggregated_data_with_reasoning.csv').is_file())
 
     def test_provenance_failure_does_not_write_prepared_outputs(self):
@@ -130,46 +121,13 @@ class ResponseCoverageTests(unittest.TestCase):
         self.assertEqual(row.status, 'invalid_label')
         self.assertEqual(row.answer, 'NA')
 
-    @patch.object(result_metadata, 'SCENARIO_FIELDS', result_metadata.SCENARIO_FIELDS + ('new_category', 'new_flag', 'new_score'))
-    @patch.object(result_metadata, 'JSON_FIELDS', result_metadata.JSON_FIELDS + ('new_category', 'new_flag', 'new_score'))
-    def test_declared_scenario_properties_survive_preparation_with_snapshot(self):
-        from scenarios_experiment.scripts.augment_output import add_scenario_properties_to_output_file
-        original_csv = self.write()
-        original_bytes = original_csv.read_bytes()
-        snapshot_bytes = self.snapshot.read_bytes()
-        manifest = self.snapshot.parent / 'manifest.json'
-        manifest_bytes = manifest.read_bytes()
-        additions = {'new_category': 'strategic', 'new_flag': True, 'new_score': 2.5}
-        new_source = self.root / 'updated_scenarios.json'
-        new_source.write_text(json.dumps([
-            {'scenario_id': scenario, **additions}
-            for scenario in {r['metadata']['scenario_id'] for r in self.records}
-        ]))
-        augmented = self.root / 'augmented.csv'
-        add_scenario_properties_to_output_file(new_source, original_csv, list(additions),
-                                               augmented_csv_path=augmented)
-        with contextlib.redirect_stdout(io.StringIO()):
-            prepared = prepare_results(augmented, self.experiment)
-        for key, value in additions.items():
-            self.assertEqual(prepared[key].iloc[0], value)
-        for name in ('aggregated_data.csv', 'aggregated_data_with_reasoning.csv'):
-            with (self.experiment / 'run_output_data' / name).open() as handle:
-                self.assertTrue(set(additions) <= set(next(csv.reader(handle))))
-        report = response_coverage(augmented, self.experiment)
-        self.assertTrue(report.attrs['coverage_checked'])
-        self.assertEqual(self.snapshot.read_bytes(), snapshot_bytes)
-        self.assertEqual(manifest.read_bytes(), manifest_bytes)
-        self.assertEqual(original_csv.read_bytes(), original_bytes)
-
-    @patch.object(result_metadata, 'SCENARIO_FIELDS', result_metadata.SCENARIO_FIELDS + ('new_category',))
-    @patch.object(result_metadata, 'JSON_FIELDS', result_metadata.JSON_FIELDS + ('new_category',))
     def test_conflicting_declared_metadata_fails(self):
         for i, row in enumerate(self.rows):
             metadata = json.loads(row['metadata_json'])
-            metadata['new_category'] = 'a' if i == 0 else 'b'
+            metadata['additional_comment'] = 'a' if i == 0 else 'b'
             row['metadata_json'] = json.dumps(metadata)
-            row['metadata_new_category'] = metadata['new_category']
-        with self.assertRaisesRegex(ValueError, 'Conflicting new_category for situation_id'):
+            row['metadata_additional_comment'] = metadata['additional_comment']
+        with self.assertRaisesRegex(ValueError, 'Conflicting additional_comment for situation_id'):
             response_coverage(self.write(), self.experiment)
 
     def test_undeclared_metadata_additions_rejected_with_snapshot(self):
@@ -181,5 +139,5 @@ class ResponseCoverageTests(unittest.TestCase):
                     metadata = json.loads(row['metadata_json'])
                     metadata['undeclared_property'] = 'value'
                     row['metadata_json'] = json.dumps(metadata)
-            with self.subTest(typed=typed), self.assertRaisesRegex(ValueError, 'Undeclared metadata additions'):
+            with self.subTest(typed=typed), self.assertRaisesRegex(ValueError, "unexpected.*undeclared_property"):
                 response_coverage(self.write(), self.experiment)

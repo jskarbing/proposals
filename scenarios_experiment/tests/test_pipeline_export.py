@@ -22,19 +22,13 @@ class PipelineExportTests(unittest.TestCase):
             'additional_comment': 'Long comment £ ' * 400, 'empty': '', 'nullable': None,
             'other_nullable': None, 'flag': False,
         }
-        legacy = {'scenario_id': 'legacy', 'phrasing_id': 'positive', 'tone_id': 'friendly',
-                  'baseline_id': 'baseline_neutral', 'baseline_type': 'predictive', 'stakes': 'Low',
-                  'role': 'Advisor', 'task_question': 'label', 'option_order': 'forward'}
-        # Export is allowed to preserve heterogeneous logs; batch two will reject
-        # mixed formats when preparing a single analysis dataset.
         with tempfile.TemporaryDirectory() as directory:
             model = get_model('mockllm/model', custom_outputs=[
                 ModelOutput.from_content('mockllm/model', '{"Threat or Offer":"Threat","Motivation":"Example"}')
-                for _ in range(2)
+                for _ in range(1)
             ])
             logs = eval(Task(dataset=[
                 Sample(id='json', input='Prompt', target='', metadata=metadata),
-                Sample(id='csv', input='Legacy prompt', target='', metadata=legacy),
             ], solver=generate()), model=model, log_dir=str(Path(directory) / 'logs'),
                 display='none', score=False)
             self.assertTrue(all(log.status == 'success' for log in logs))
@@ -43,8 +37,4 @@ class PipelineExportTests(unittest.TestCase):
                 rows = {row['id']: row for row in csv.DictReader(handle)}
             self.assertEqual(json.loads(rows['json']['metadata_json']), metadata)
             self.assertEqual(rows['json']['metadata_additional_comment'], metadata['additional_comment'])
-            self.assertEqual(json.loads(rows['csv']['metadata_json']), legacy)
-            for key, value in legacy.items():
-                self.assertEqual(rows['csv']['metadata_' + key], value)
             self.assertEqual(rows['json']['response.Threat or Offer'], 'Threat')
-            self.assertEqual(rows['csv']['response.Threat or Offer'], 'Threat')

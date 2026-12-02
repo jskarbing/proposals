@@ -78,11 +78,12 @@ class AnswerOverrideTests(unittest.TestCase):
 
     def test_export_reapplies_override_and_feeds_coverage(self):
         from scenarios_experiment.analysis.check_invalid_responses import response_coverage
-        # A minimal legacy input allows coverage to check the actual filled label.
-        self.frame['metadata_scenario_id'] = 'dam'
-        self.frame['metadata_phrasing_id'] = 'positive'
-        self.frame['metadata_baseline_id'] = 'baseline'
-        self.frame['metadata_option_order'] = 'forward'
+        from scenarios_experiment.tests.helpers import generate_test_dataset
+        records = generate_test_dataset(self.root / 'dataset.jsonl', single_variation=True)
+        record = next(r for r in records if r['metadata']['task_question'] == 'better_worse_off')
+        self.entry['sample_id'] = record['id']
+        self.frame['id'] = record['id']
+        self.frame['metadata_json'] = json.dumps(record['metadata'])
         self.apply()
         self.ns.update(samples_df=Mock(side_effect=lambda **kw: self.frame.copy()),
                        CustomColumns=[], SampleAssistantMessage=[], SampleReasoning=[],

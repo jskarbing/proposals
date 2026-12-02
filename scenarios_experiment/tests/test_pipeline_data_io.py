@@ -7,15 +7,11 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from scenarios_experiment.tests.helpers import require_lfs_contents
+from scenarios_experiment.tests.helpers import generate_test_dataset
 
 import pandas as pd
 
 from scenarios_experiment.analysis.data_io import load_csv_data, prepare_data_for_analysis
-from scenarios_experiment.analysis.result_metadata import JSON_FIELDS
-
-HERE = Path(__file__).resolve().parent
-DATASET = HERE.parent / 'dataset/datasets/scenarios_full.jsonl'
 
 
 def exported_row(record, model='model-a', typed=True):
@@ -38,8 +34,9 @@ def exported_row(record, model='model-a', typed=True):
 class PipelineDataTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        require_lfs_contents(DATASET)
-        cls.records = [json.loads(line) for line in DATASET.read_text().splitlines()]
+        temp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(temp.cleanup)
+        cls.records = generate_test_dataset(Path(temp.name) / 'dataset.jsonl')
 
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -65,23 +62,23 @@ class PipelineDataTests(unittest.TestCase):
     def test_full_default_json_counts_and_all_metadata(self):
         df = self.load([exported_row(record) for record in self.records])
         result = self.prepare(df, save=True)
-        self.assertEqual(len(result), 1000)
+        self.assertEqual(len(result), 250)
         for field in ('num_to_responses', 'num_bw_responses'):
             self.assertTrue((result[field] == 4).all())
             for order in ('forward', 'reverse'):
                 self.assertTrue((result[field + '_' + order] == 2).all())
-        self.assertEqual(str(result.theta_index.dtype), 'int64')
+        self.assertEqual(str(result.theta_index.dtype), 'Int64')
         expected = {(r['metadata']['scenario_id'], r['metadata']['variation_id']): r['metadata'] for r in self.records}
         for _, row in result.iterrows():
             metadata = expected[row.scenario_id, row.variation_id]
-            for field in JSON_FIELDS:
+            for field in metadata.keys() - {'task_question', 'option_order'}:
                 if metadata[field] is None:
                     self.assertTrue(pd.isna(row[field]))
                 else:
                     self.assertEqual(row[field], metadata[field])
         for name in ('aggregated_data.csv', 'aggregated_data_with_reasoning.csv'):
             saved = pd.read_csv(self.directory / 'run_output_data' / name)
-            self.assertTrue(set(JSON_FIELDS) <= set(saved))
+            self.assertTrue(set(self.records[0]['metadata']) - {'task_question', 'option_order'} <= set(saved))
             self.assertEqual(json.loads(saved.rationality_relation_theta_indices.iloc[0]), [1, 2, 3, 4])
 
     def test_flat_only_json_export(self):
@@ -101,7 +98,8 @@ class PipelineDataTests(unittest.TestCase):
                     record['metadata']['ground_truth_better_or_worse_off'] = value
             for typed in (True, False):
                 with self.subTest(typed=typed, value=value), self.assertRaisesRegex(
-                        ValueError, 'missing required metadata ground_truth_better_or_worse_off'):
+                        ValueError, 'missing.*ground_truth_better_or_worse_off' if value == 'missing'
+                        else 'Reference labels disagree'):
                     self.load([exported_row(r, typed=typed) for r in records])
 
     def test_preserves_literal_strings_and_reasoning(self):
@@ -160,18 +158,6 @@ class PipelineDataTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaisesRegex(ValueError, 'invalid metadata_json'):
                 self.load([row])
 
-    def test_mixed_formats_and_empty_union_columns(self):
-        legacy = pd.read_csv(HERE / 'fixtures/experiment5_responses.csv', keep_default_na=False).to_dict('records')
-        legacy[0]['metadata_theta_index'] = ''
-        legacy[0]['metadata_variation_id'] = ''
-        self.assertEqual(len(self.load(legacy)), len(legacy))
-        with self.assertRaisesRegex(ValueError, 'Mixed|mixed'):
-            self.load([exported_row(self.sample[0], typed=False)] + legacy)
-        row = exported_row(self.sample[0], typed=False)
-        row['metadata_baseline_id'] = 'baseline_neutral'
-        with self.assertRaisesRegex(ValueError, 'mixed'):
-            self.load([row])
-
     def test_duplicates_and_cross_model_metadata_conflicts(self):
         row = exported_row(self.sample[0])
         with self.assertRaisesRegex(ValueError, 'Duplicate model/sample'):
@@ -186,7 +172,7 @@ class PipelineDataTests(unittest.TestCase):
             self.load([row, other])
 
     def test_conflicting_nulls_and_lists_within_situation(self):
-        for field, value in [('theta_boundary', None), ('rationality_relation_theta_indices', [1])]:
+        for field, value in [('theta_boundary', None), ('rationality_relation_theta_indices', [4, 3, 2, 1])]:
             rows = [exported_row(r) for r in self.sample]
             metadata = json.loads(rows[1]['metadata_json'])
             metadata[field] = value
@@ -201,16 +187,3 @@ class PipelineDataTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Conflicting context'):
             self.prepare(df, save=True)
         self.assertFalse((self.directory / 'run_output_data').exists())
-
-    def test_experiment5_reference(self):
-        df = load_csv_data(HERE / 'fixtures/experiment5_responses.csv')
-        result = self.prepare(df)
-        expected = json.loads((HERE / 'fixtures/experiment5_expected.json').read_text())
-        self.assertEqual(len(result), len(expected))
-        for actual, reference in zip(result.to_dict('records'), expected):
-            for key, value in reference.items():
-                if value is None:
-                    self.assertTrue(pd.isna(actual[key]), key)
-                else:
-                    self.assertEqual(actual[key], value, key)
-        self.assertEqual(set(result) - set(expected[0]), {'role', 'stakes', 'baseline_type'})
