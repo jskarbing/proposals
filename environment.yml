@@ -1,14 +1,7 @@
-# Conda environment for proposals project
-# Created from bambi_openblas312 environment
-#
-# To recreate: conda env create -f environment.yml
-# To update:   conda env update -f environment.yml --prune
-#
-# Note: This environment uses OpenBLAS as the BLAS backend (important for
-# consistent numerical behavior). Some packages are installed via pip because
-# they are not available on conda-forge or the pip version is preferred.
+# Shared statistical analysis for Diplomacy and Scenarios.
+# From the repository root: conda env create -f environment.yml
 
-name: bambi_openblas312_new
+name: proposals-analysis
 
 channels:
   - conda-forge
@@ -24,7 +17,7 @@ dependencies:
   - scipy
   - openblas  # Explicit BLAS backend
 
-  # Bayesian modeling
+  # Bayesian modelling
   # bambi 0.15.0 imports ``arviz.plots``, which was split out of arviz in 1.0,
   # and pymc 6 requires arviz 1.x; keep both on the last compatible majors.
   - bambi=0.15.0
@@ -42,7 +35,7 @@ dependencies:
   # Machine learning
   - scikit-learn
 
-  # Serialization
+  # Serialisation
   - cloudpickle
   - h5netcdf  # For saving arviz InferenceData to netCDF
   - h5py
@@ -54,18 +47,3 @@ dependencies:
 
   # Bambi dependencies
   - formulae
-
-  # LLM API clients (minimums match what inspect-ai 0.3.266's providers target)
-  - anthropic>=1.0
-  - openai>=3.1
-
-  # Pip-installed packages
-  - pip
-  - pip:
-    # Inspect AI framework (not on conda-forge). Pinned exactly: how Inspect
-    # translates reasoning config into provider requests has changed between
-    # releases (the May 2026 runs used 0.3.154), so record the version an
-    # experiment ran on and bump it deliberately.
-    - inspect-ai==0.3.266
-    # Google GenAI SDK (not yet on conda-forge)
-    - google-genai>=2.14

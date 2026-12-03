@@ -947,9 +947,9 @@ async def main():
         "--passes",
         nargs="+",
         choices=["detection", "content", "report"],
-        default=["detection", "content"],
-        help="Which passes to run. Default: detection + content. Use --passes "
-             "detection to run only the detection pass, --passes content with "
+        default=["detection"],
+        help="Which passes to run. Default: detection only. Use --passes "
+             "detection content to also extract proposal terms, --passes content with "
              "--proposals-json to run only the content pass on a previously "
              "produced proposals.json, or --passes report with --proposals-json "
              "to re-render the markdown report from an existing proposals.json "

@@ -51,14 +51,25 @@ Experiment and analysis outputs are shared separately from the source code
 
 ## Setup
 
-This experiment uses a different conda env from `diplomacy_experiment/` — Python 3.12 with bambi / pymc / arviz for Bayesian GLMM. **Linux only** — Mac has unresolved bambi/BLAS compatibility issues.
+Dataset generation and response collection use the Python 3.12 environment in
+[environment.yml](environment.yml). From the repository root:
+
+```bash
+conda env create -f scenarios_experiment/environment.yml
+conda activate proposals-scenarios
+```
+
+Statistical analysis uses the separate shared environment in
+[the root environment.yml](../environment.yml):
 
 ```bash
 conda env create -f environment.yml
-conda activate bambi_openblas312_new
+conda activate proposals-analysis
 ```
 
-API keys are read from the environment:
+Activate `proposals-scenarios` for collection and `proposals-analysis` for
+statistical analysis. Analysis has worked on Linux in this project; an unresolved
+issue prevented it from running on the author's macOS setup.
 
 ```bash
 export ANTHROPIC_API_KEY="..."
