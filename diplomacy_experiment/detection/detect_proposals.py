@@ -43,8 +43,8 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 
-DEFAULT_PROPOSAL_DETECTION_PROMPT = DEFAULT_PROMPTS_DIR / "simple_proposal_detection_prompt.txt"
-DEFAULT_PROPOSAL_CONTENT_PROMPT = DEFAULT_PROMPTS_DIR / "simple_proposal_content_detection_prompt.txt"
+DEFAULT_PROPOSAL_DETECTION_PROMPT = DEFAULT_PROMPTS_DIR / "proposal_detection_prompt.txt"
+DEFAULT_PROPOSAL_CONTENT_PROMPT = DEFAULT_PROMPTS_DIR / "proposal_content_detection_prompt.txt"
 
 
 # ---------------------------------------------------------------------------

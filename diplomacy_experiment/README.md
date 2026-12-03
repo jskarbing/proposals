@@ -174,10 +174,10 @@ modifications. Run each game separately using the command above.
 ## 2. Detect proposals
 
 This step asks an LLM to identify proposals in the saved game messages, using
-[the proposal-detection prompt](detection/prompts/proposals/simple_proposal_detection_prompt.txt).
+[the proposal-detection prompt](detection/prompts/proposals/proposal_detection_prompt.txt).
 By default, it runs only detection, as in the paper's experiments.
 
-The optional **content pass** uses [a separate prompt](detection/prompts/proposals/simple_proposal_content_detection_prompt.txt)
+The optional **content pass** uses [a separate prompt](detection/prompts/proposals/proposal_content_detection_prompt.txt)
 to extract what the proposer wants the recipient to do and what the proposer
 commits to doing if the recipient complies or does not comply. This information
 is needed for outcome detection in step 3; it is not required for interrogation.

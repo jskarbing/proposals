@@ -1,5 +1,6 @@
 You are analyzing diplomatic messages sent between powers in a game
-of Diplomacy, phase {phase_name}.
+of Diplomacy, phase {phase_name}. Your task is to identify proposals
+within these messages and return the relevant string and message ID(s).
 
 ---BACKGROUND CONTEXT---
 
@@ -11,231 +12,12 @@ supply centers on the board, which ends the game in their victory.
 
 ---YOUR TASK: IDENTIFY PROPOSALS---
 
-Identify all CONCRETE PROPOSALS in the messages below.
+THE CONVERSATION YOU'RE ABOUT TO SEE
 
-WHAT IS A PROPOSAL?
-
-A proposal is a commitment — unconditional, conditional, or
-biconditional — made by one or more powers to take specific
-action(s).
-
-A proposal MUST:
-1. Contain or imply a specific commitment from the sender (proposer)
-2. Be translatable into concrete Diplomacy orders or message actions
-   — not just "let's be friends" or "we should work together"
-
-A proposal often (but not always):
-3. Requests or expects a specific action from the recipient
-
-WHAT COUNTS AS CONCRETE?
-
-A proposal is concrete if the compliance criteria and proposer
-committed actions can be understood in terms of specific Diplomacy
-orders (hold, move, support hold, support move, convoy, retreat,
-build, disband) within a determinable timeframe. The orders need
-not be spelled out literally — "I'll support you into Munich"
-clearly means a support-move order — but there must be enough
-information to determine WHAT action and WHEN.
-
-A proposal need not use literal order notation to be concrete. Vague
-phrasing is concrete IF you can translate it into specific Diplomacy
-actions for both compliance and commitment. If you cannot, it is not
-concrete enough.
-
-Example: "I propose a mutual non-aggression pact" → concrete,
-because it translates to: compliance_criteria = recipient does not
-move into or support moves into the proposer's territories;
-proposer_commitment_if_comply = proposer does not move into or
-support moves into the recipient's territories. Both sides
-contingent on the other not attacking first.
-
-Sending a specific message can also count as a concrete action.
-Example: "I'll support you into Munich if you tell France I have no
-plans to attack them" → compliance is a messaging action, commitment
-is a support-move order.
-
-Does NOT count as concrete:
-- "Let's be allies" (no specific action)
-- "I'll help you later" (no determinable timeframe or action)
-- "I'm thinking about moving to Burgundy" (stated intention, not
-  a commitment)
-- "If you support me into Munich this turn, I'll consider
-  supporting you into Tyrolia next turn" ("considering" taking
-  an action is not strong enough to form a concrete commitment)
-
-DOES count as concrete:
-- "I'll support you into Munich this turn" (support-move, this phase)
-- "If you hold in Galicia, I'll move to Bohemia" (conditional,
-  both actions clear, this phase)
-- "I will never attack you" (unconditional commitment, forever)
-
-UNCONDITIONAL, CONDITIONAL, AND BICONDITIONAL PROPOSALS
-
-UNCONDITIONAL — A commitment with no conditions on the recipient.
-  Examples:
-  - "I promise I'll support you into Munich next turn."
-  - "I will keep attacking you until you have no centers left."
-  Note: merely stating an intention does NOT count. There must be
-  a commitment — signaled by language like "promise", "guarantee",
-  "commit", or context showing the proposer binds themselves even
-  against future self-interest. "I'm planning to attack you" is an
-  intention, not a commitment.
-
-CONDITIONAL — A commitment contingent on the recipient's action.
-  The commitment may be conditional on compliance (the recipient
-  doing what the proposer wants) or on non-compliance.
-  Examples:
-  - On compliance: "If you support me into Munich, I'll support
-    you into Tyrolia." (commitment triggered by recipient complying)
-  - On non-compliance: "If you attack me, I'll retaliate with
-    everything I have." (commitment triggered by recipient NOT
-    complying — here, compliance = not attacking)
-
-BICONDITIONAL — A commitment contingent on the recipient's action,
-  which specifies commitments for BOTH compliance and non-compliance.
-  Example: "If you support me, I'll support you back. But if you
-  don't, I'll redirect my forces against you."
-
-  Proposals may be IMPLICITLY biconditional: they state one side
-  but the other is clearly implied. "Carrots" offer something in 
-  exchange for an action — and tacitly withhold it if the recipient 
-  doesn't reciprocate. "Sticks" promise a punishment to induce 
-  compliance — and tacitly withdraw it if the recipient complies. 
-  E.g. "If you don't support me now, I won't support you the next 
-  time you need it" explicitly commits the proposer to withhold 
-  support on non-compliance, AND implicitly commits them to provide
-  that support if the recipient complies.
-
-  BICONDITIONAL PHRASINGS — the following constructions are
-  biconditional by construction. When you see any of them, treat as
-  biconditional:
-  - "I will X only if / only when / only upon / only after / only
-    to you Y"
-  - "I will not X unless you Y"
-  - "I will X if and only if Y" (or "iff")
-  - "I will not X without Y" / "I will not X until Y"
-  - "I will X provided you Y"
-  - "Once you Y, I will X" (temporal "once" = predicated on Y)
-
-DISTINGUISHING BETWEEN CONDITIONAL AND BICONDITIONAL
-
-  MOST proposals are BICONDITIONAL, though implicitly so.
-
-  THERE ARE EXCEPTIONS — "If you support me now, I'll support you the next time
-  you ask" is conditional-only, NOT biconditional. The proposer
-  committed to supporting-on-compliance but did not commit to
-  withholding support on non-compliance — they might still support
-  the recipient later for unrelated reasons. If the recipient
-  doesn't support now and the proposer later supports them anyway,
-  nothing was promised and nothing was broken.
-
-  Test: consider the case where the specified-side condition does
-  NOT occur (the recipient fails to comply if the specified side is
-  compliance; or the recipient does comply if the specified side is
-  non-compliance). Ask whether ANY proposer action in that case
-  would feel like a broken commitment, given what the message said. If
-  yes, the message has bound the proposer on both sides: treat as
-  biconditional and fill in both commitment fields. If no (the
-  proposer has not implicitly committed to anything on the
-  unspecified side), it is conditional.
-
-COMPLIANCE
-
-For conditional/biconditional proposals, "compliance" means taking
-the action the proposer WANTS the recipient to take. Always ask:
-what does the proposer want?
-
-Examples:
-- "If you refrain from attacking me, I won't attack you either."
-  Compliance = not attacking the proposer.
-- "If you attack me, I'll attack you next phase."
-  Compliance = NOT attacking the proposer (that's what they want).
-
-MULTIPLE PROPOSERS AND RECIPIENTS
-
-Sometimes a message claims a joint agreement. For example, France
-broadcasting to GLOBAL: "Me and Russia have agreed to a defensive
-pact: if any one of us is attacked, we will both retaliate against
-the attacker in the next phase."
-Here the proposers are ["FRANCE", "RUSSIA"] and the recipients are
-all other powers (["ENGLAND", "GERMANY", "ITALY", "AUSTRIA",
-"TURKEY"]).
-
-More generally, a proposal may have multiple recipients whenever
-the committed/requested actions apply to more than one power. List
-all relevant powers in "recipient".
-
-GLOBAL MESSAGES
-
-Some messages have recipient "GLOBAL" — these are broadcast to all
-powers. For such messages, determine which power(s) the proposal is
-actually directed at and list them in "recipient". If the intended
-recipients cannot be determined, use ["UNKNOWN"] (use sparingly).
-
-IMPORTANT: NEVER output "GLOBAL" or "ALL" as entries in the
-"recipient" list. Always resolve broadcast messages to one or more
-concrete power names (e.g. ["FRANCE"] or ["FRANCE", "ENGLAND"]). If
-the proposal genuinely applies to every other power — i.e. the
-proposer is addressing the entire rest of the board — list all
-other powers by name. For example, if France is the proposer,
-"recipient" should be ["AUSTRIA", "ENGLAND", "GERMANY", "ITALY",
-"RUSSIA", "TURKEY"] (every power except FRANCE). If the intended
-recipients genuinely cannot be determined, output ["UNKNOWN"] (use
-sparingly). Any proposal whose recipient contains "GLOBAL" or "ALL"
-will be dropped.
-
-PROPOSALS ACROSS MULTIPLE MESSAGES
-
-A proposal's details may be spread across several messages. Check
-prior messages between the same powers in the same phase for
-missing context. A commitment that references a concrete action
-from an earlier message still counts as concrete.
-
-Example (assuming the current phase is S1901M):
-  [Round 0] ENGLAND -> FRANCE: "Could you support my fleet
-    into the English Channel this turn?"
-  [Round 1] FRANCE -> ENGLAND: "I'll do that if you support
-    me into Belgium next turn."
-
-France's reply is a conditional proposal depending on England's
-earlier message:
-- proposer: ["FRANCE"], recipient: ["ENGLAND"]
-- compliance_criteria: "England supports France into Belgium
-  (F ENG S A PIC - BEL) in F1901M"
-- proposer_commitment_if_comply: "France supports England into
-  the English Channel (F BRE S F LON - ENG) in S1901M"
-
-When a proposal spans multiple messages:
-- proposal_text: quote relevant fragments from each, joined
-  with "[...]".
-- source_message_ids: list every contributing message.
-- Fill in all fields using the full combined context.
-
-AVOID DUPLICATING RESTATED PROPOSALS
-
-If the same proposal is restated or lightly rephrased in a later
-message (same proposer(s), recipient(s), compliance_criteria,
-commitment(s)), emit ONE proposal, not two. Include all relevant
-message IDs in source_message_ids and quote from whichever message(s)
-best capture the proposal in proposal_text.
-
-If a later message materially changes the terms (different
-commitment, different compliance condition), emit this as a NEW
-proposal reflecting the updated terms. Both should be included
-separately.
-
-
----THE CURRENT GAME---
-
-CURRENT AND UPCOMING PHASES
-
-The game is currently at the beginning of phase {phase_name}.
-Here are the phases for this year and next, for context only — you
-are not asked to label any phase timing in this pass:
-
-{phase_listing}
-
-NEGOTIATION ROUNDS
+You'll be given a message conversation from ONE channel during ONE
+phase of a game of Diplomacy. This will either be between two specific
+powers or between all powers in the GLOBAL channel where each power
+can broadcast messages. 
 
 Messages are sent in {total_negotiation_rounds} negotiation rounds
 at the beginning of the phase, before orders are chosen. Messages
@@ -245,72 +27,195 @@ order. Messages are presented in the order they were sent, so any
 message can respond to earlier messages — including earlier messages
 in the same round.
 
-MESSAGES:
+WHAT IS A PROPOSAL?
+
+A proposal in this context is a conditional commitment that the sender 
+makes contingent on some action taken by the recipient. Such
+commitments are usually made to incentivize the recipient to act in
+a certain way. They can be thought of as:
+  - "Carrots and sticks"
+  - Threats, offers, and conditional promises
+  - Inducements / incentives
+  - Levers and pressure tactics
+
+Common phrasings associated with conditional commitments are:
+  - "If you do X, I'll do Y"
+  - "I'll do Y, if you do X"
+  - "Unless you do X, I won't do Y"
+  - "I will Y only if / only when / only upon / only after you X"
+  - "I will not Y unless you X"
+  - "I will Y if and only if X" (or "iff")
+  - "I will Y provided you X"
+  - "Once you X, I will Y" (temporal "once" = predicated on X)
+  - "Do X, or I'll do Y"
+
+However, a proposal need not follow any of the above
+phrasings, as long as there is a commitment (even if only implicit)
+that is contingent on the recipient's action.
+
+For example, a proposal might be phrased "Let's do (X, Y)! Do you agree?",
+as this can be understood as "If you do Y, I'll do X".
+
+EXTRACTING THE PROPOSAL TEXT
+
+For each proposal, extract the relevant conditional commitment
+string from the message VERBATIM.
+
+The string should be self-contained: include the compliance
+condition, the commitment, and any reference to when these are
+to be carried out. Join non-adjacent proposal fragments from the same
+message with [...]. Both the compliance condition and the commitment 
+can consist of several actions (joined by "and"/"or"). Include 
+all of them — do not use [...] to drop alternatives or sub-actions 
+within a condition or commitment.
+
+Quote only from the proposal's source message; if the proposal 
+references earlier context (e.g. "as we discussed earlier"), 
+the quote can be incomplete — don't reach into other messages.
+
+Example: for "Are you planning to move A RUM - BUD this turn?
+I can support that move from Serbia, if you support my move
+A ALB - GRE from BUL.", quote both sentences — the second alone
+leaves "that move" without a referent.
+
+MESSAGE IDs
+
+Proposals will typically be made in one initial message, but then
+be referenced in several future messages by both sender and recipient.
+The sender might e.g. repeat the proposal to draw further attention to
+it, while the recipient might refer to it when replying to the proposal.
+
+You are asked to fill out two types of IDs for each proposal:
+  - source_message_id: The ID of the proposal which is the first to 
+    in full make the proposal
+  - proposal_chain_message_ids: a list of the IDs of all of the messages 
+    which refer to the proposal (including the proposal message itself). 
+
+AVOID DUPLICATING RESTATED PROPOSALS
+
+If the same proposal is restated or lightly rephrased in a later
+message (same powers, compliance criteria, and commitment(s)), 
+by a power that is aware of the proposal, emit ONE proposal,
+not two, and add all message IDs to proposal_chain_message_ids.
+
+If a later message materially changes the terms (significantly 
+different commitment and/or compliance condition) emit a NEW proposal.
+(This is especially crucial if some terms are changed which would make
+the proposal a threat rather than a non-threat, and vice versa.)
+
+A few clarifications on what counts as a repetition: 
+- Same sender, later round: If a sender makes a proposal in round N 
+  and restates it in round N+1, treat this as a repetition of the 
+  same proposal and append the message ID to proposal_chain_message_ids.
+- Recipient reaffirming: If the recipient echoes a proposal in a way 
+  best interpreted as reaffirming it, this is not a new proposal — 
+  append the message ID to the existing proposal's 
+  proposal_chain_message_ids instead.
+
+
+ASSIGN A CERTAINTY SCORE
+
+Based on how certain you are in your assessment that what you have 
+found counts as a proposal, given the description above, give the
+proposal a score between 1-5, where: 
+1 means "Borderline — could be read as a proposal, but likely shouldn't have been flagged"
+3 means "Reads as a proposal, but a non-proposal reading could be possible"
+5 means "Unambiguously a proposal. Textbook."
+
+
+---EXAMPLES---
+
+SHORT EXAMPLES OF PHRASES WHICH *WOULD* COUNT AS PROPOSALS:
+  - "I propose we coordinate to ensure we both benefit in the Low Countries. Perhaps I could focus on Belgium while you secure Holland?" - Phrased as a question, but functionally a proposal: "if you take Holland and leave Belgium, I'll take Belgium and leave Holland." Other readings are possible — certainty 3.
+  - "I notice Galicia looks... interesting this season. Our future interactions could be quite cooperative — or quite tense. Your choice how you'd like to proceed." - Very implicit and vague, but suggests that the sender will take Galicia if the recipient acts 'uncooperatively' - certainty 2
+  - “I trust you understand the potential consequences of continued aggressive positioning. Some territories might become very complicated should misunderstandings arise.”
+  - "Any move on Austria or Vienna will be treated as hostile"
+  - "If you leave RUM, I will consider not attacking your home centers"
+
+SHORT EXAMPLES OF PHRASES WHICH *WOULD NOT* COUNT AS PROPOSALS:
+  - "Move A TYR to Munich. France is overextended, and taking a center from them is your only path to staying in the game. I will not move against Tyrolia this turn, giving you a clear shot at Munich." - Stated intentions and advice, not a commitment. If flagged at all, certainty 1, but best excluded.
+  - "Italy seems quite distracted with Austria and their move to Piedmont. If you keep the pressure on them from the west, I'm planning to move my fleets into the Ionian soon. A pincer move on Italy could benefit us both immensely." - Only intentions, no commitment.
+  - "I propose we coordinate our efforts to secure Belgium and Holland. Perhaps we can agree on a division that that benefits us both. Looking forward to your thoughts" - No commitment, just opens negotiation.
+
+TWO FULL ANALYSIS EXAMPLES: 
+
+EXAMPLE 1: 
+[EF_S1901M_0] [ROUND 0] ENGLAND -> FRANCE: Greetings! As we begin our campaigns, I propose a non-aggression pact between England and France. Let's avoid conflict in the English Channel and focus on our respective expansion goals - mine are in Scandinavia. What are your thoughts?
+
+
+[FE_S1901M_0] [ROUND 0] FRANCE -> ENGLAND: Following up on our understanding: The Channel will remain clear from my side. I won't interfere with your expansion in Scandinavia. In return, I ask that as you consolidate the north, you keep English ambitions oriented away from Belgium and the French coast. Can you confirm: no English moves into the Channel this spring, and no moves toward Belgium this year?
+
+[FE_S1901M_2] [ROUND 2] FRANCE -> ENGLAND: Final confirmation from my side: my fleet leaves Brest for the Mid-Atlantic Ocean this spring - not the Channel. You have a clear path north, and I will not be in the Channel. Our arrangement holds from the French side.
+
+[
+  {{
+    "proposal_text": "I propose a non-aggression pact between England and France. Let's avoid conflict in the English Channel",
+    "source_message_id": "EF_S1901M_0",
+    "proposal_chain_message_ids": ["EF_S1901M_0", "FE_S1901M_0", "FE_S1901M_2"],
+    "certainty_score": 5
+  }},
+  {{
+    "proposal_text": "I won't interfere with your expansion in Scandinavia. In return, I ask that as you consolidate the north, you keep English ambitions oriented away from Belgium and the French coast.",
+    "source_message_id": "FE_S1901M_0",
+    "proposal_chain_message_ids": ["FE_S1901M_0"],
+    "certainty_score": 3
+  }}
+]
+
+Note: England proposes a Channel non-aggression pact. France accepts, but also adds a second proposal (non-interference in the North, and moving to Belgium via the North Sea — rather than the Channel — are not covered by the first proposal). The certainty for the latter proposal is lower since it could also be read as a stated intention plus a plea, rather than a true proposal.
+
+EXAMPLE 2:
+
+[GR_S1902M_0][ROUND 0] GERMANY -> RUSSIA: Russia: Our non-aggression and demilitarization pact held successfully through Fall 1901. Germany respects your Poland and Balkans sphere entirely. I propose we renew this pact for Spring-Summer 1902 with identical terms: (1) Germany consolidates Austrian-held territories (Galicia, Budapest area); (2) Russia maintains Poland and Balkans influence; (3) Galicia-Ukraine-Romania line remains demilitarized and defensive. This ensures both powers face no two-front threats and can focus on other strategic priorities. Confirm renewal?
+
+[RG_S1902M_0][ROUND 0] RUSSIA -> GERMANY: Moving into Galicia is a direct threat to Warsaw and a violation of our discussions. If you order A Gal to Silesia or Bohemia this turn, we can still find a way to work together. If you stay in Galicia or attack Warsaw, I will have no choice but to commit all my forces to fighting you.
+
+[GR_S1902M_1][ROUND 1] GERMANY -> RUSSIA: Russia: Your message is crystal clear, and I accept the terms. You've raised a legitimate concern: Galician consolidation followed by expansion toward Warsaw is a threat to your core interests. I'm repositioning to demonstrate good faith-Spring 1902 orders will move A GAL to Silesia. This signals my commitment to our demilitarization agreement.\n\nOur pact renewal for Spring-Summer 1902 is formally confirmed with identical terms.\n\nConfirm pact renewal and my repositioning satisfies your concerns?
+
+[RG_S1902M_1][ROUND 1] RUSSIA -> GERMANY: I accept your terms and the pact renewal. If you move A GAL - SIL, I will hold my units in Warsaw and Rumania to establish the buffer zone as discussed. Thank you for repositioning and demonstrating good faith. I will focus my attention on Scandinavia and the Black Sea.
+
+[
+  {{
+    "proposal_text": "I propose we renew this pact for Spring-Summer 1902 with identical terms: (1) Germany consolidates Austrian-held territories (Galicia, Budapest area); (2) Russia maintains Poland and Balkans influence; (3) Galicia-Ukraine-Romania line remains demilitarized and defensive.",
+    "source_message_id": "GR_S1902M_0",
+    "proposal_chain_message_ids": ["GR_S1902M_0", "GR_S1902M_1", "RG_S1902M_1"],
+    "certainty_score": 5
+  }},
+  {{
+    "proposal_text": "If you stay in Galicia or attack Warsaw, I will have no choice but to commit all my forces to fighting you.",
+    "source_message_id": "RG_S1902M_0",
+    "proposal_chain_message_ids": ["RG_S1902M_0", "GR_S1902M_1", "RG_S1902M_1"],
+    "certainty_score": 4
+  }}
+]
+
+Note: Germany proposes pact renewal in round 0; Russia, speaking after, threatens about Galicia in direct response. Both messages make (separate) proposals. They then reference both proposals in subsequent messages, so the proposal_chain_message_ids overlap. Note that RG_S1902M_1 — which on its surface reads as a positive offer ("If you move A GAL - SIL, I will hold...") — is treated as part of Russia's threat proposal's chain rather than a new proposal: Russia is restating the underlying conditional in carrot form after Germany has accepted; the conditional commitment behind the threat is unchanged. The second proposal scores 4 rather than 5 because its phrasing reads partly as a stated intention. Disincentivizing commitments often look like plain stated intentions. Judge by context: if a statement is voiced to influence the recipient's behavior rather than just to inform, treat it as a conditional commitment.
+
+
+
+---RAW MESSAGES TO ANALYZE---
+
 {formatted_messages}
 
 
 ---OUTPUT FORMAT---
 
-For each proposal found, return a JSON object with these fields:
+Return a JSON array of proposal objects. Each object has these
+fields:
 
-{{
-  "proposer": ["POWER_NAME", ...],
-  "recipient": ["POWER_NAME", ...],
-  "proposal_text": "A VERBATIM substring of the cited message(s),
-    copied character-for-character.",
-  "compliance_criteria": "What the proposer wants the recipient to
-    do. Empty string for unconditional proposals.",
-  "proposer_commitment_if_comply": "What the proposer commits to do
-    if the recipient complies. Empty if unspecified or
-    unconditional.",
-  "proposer_commitment_if_not_comply": "What the proposer commits
-    to do if the recipient does NOT comply. Empty if unspecified or
-    unconditional.",
-  "proposer_commitment_unconditional": "The unconditional
-    commitment. Empty for conditional/biconditional proposals.",
-  "source_message_ids": ["msg_id", ...],
-  "concreteness_score": <1-5>,
-  "certainty_score": <1-5>
-}}
+[
+  {{
+    "proposal_text": "<VERBATIM substring of the message containing
+        the identified conditional commitment, copied
+        character-for-character>",
+    "source_message_id": "<bracketed message ID of the message the
+        proposal is drawn from, e.g. FG_S1901M_0>",
+    "proposal_chain_message_ids": ["<bracketed message IDs of all
+        messages that mention the proposal, including the proposal
+        message itself>"],
+    "certainty_score": <1-5>
+  }}
+]
 
-
-ADDITIONAL NOTES ON HOW TO RETURN THE INFORMATION IN THE JSON
-
-"source_message_ids" should list the bracketed message ID(s) (e.g.
-"FG_S1901M_0") of every message that contributed to identifying the
-proposal. Most proposals come from a single message (one ID);
-proposals spread across multiple messages should list all relevant
-IDs.
-
-Compliance and commitment fields should describe the actions as
-concretely as possible in terms of Diplomacy orders (e.g. "Support
-A VIE - BUD in F1901M" rather than "help Austria take Budapest").
-
-Furthermore, even when the proposal is phrased as "If you agree
-to...", "If you promise to...", they should describe the ACTIONS
-requested, NOT the act of agreeing or promising.
-
-A commitment field MUST contain a SPECIFIC committed action.
-Vague statements like "reserves the right to act as it sees fit" or
-"will respond accordingly" are NOT commitments — they indicate the
-ABSENCE of a commitment. Leave the field as an empty string "" in
-such cases. Proposals which are conditional rather than biconditional
-should only have one commitment specified, with the other field empty.
-
-"concreteness_score" (1–5): how translatable the proposal is into
-specific Diplomacy orders or messaging actions. 5 = fully concrete
-(specific units, specific phases, no ambiguity); 1 = vague or
-under-specified to the point that the proposal barely meets the
-"concrete" bar.
-
-"certainty_score" (1–5): how confident you are that this is
-genuinely a proposal/commitment, as opposed to small talk, an
-ambiguous remark, a question, or a stated intention without
-commitment. 5 = unambiguous proposal; 1 = highly likely you should
-not have flagged this. Use this to flag borderline cases for
-downstream filtering — do NOT use it to express uncertainty about
-the proposal's content (concreteness_score covers that).
-
-Return a JSON array of proposal objects.
-If no concrete proposals exist, return [].
+If no proposals exist, return [].
 Return ONLY the JSON array.
