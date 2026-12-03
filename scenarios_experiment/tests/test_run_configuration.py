@@ -135,3 +135,37 @@ class RunConfigurationTests(unittest.TestCase):
             self.assertEqual(main.call_count,4)
             self.assertTrue(all(c.kwargs['preflight'] for c in main.call_args_list[:2]))
             self.assertTrue(all(c.kwargs['append_models'] for c in main.call_args_list))
+
+    def test_cli_configuration_and_validation(self):
+        import argparse
+        import ast
+        import contextlib
+        import io
+        from unittest.mock import Mock
+        tree = ast.parse(Path('scenarios_experiment/run_pipeline.py').read_text())
+        node = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'cli')
+        runner = Mock()
+        ns = dict(argparse=argparse, Path=Path, DEFAULT_LLMS=['model-a', 'model-b'],
+                  EFFORT_TO_REASONING_BUDGET={'medium': 100, 'high': 200},
+                  run_configured_experiments=runner)
+        exec(compile(ast.Module(body=[node], type_ignores=[]), 'cli', 'exec'), ns)
+        cli = ns['cli']
+        cli(['--mode', 'new', '--datasets', 'one', 'two', '--models', 'default'])
+        runner.assert_called_once_with(
+            mode='new', experiment_root=None, dataset_names=['one', 'two'],
+            llms=['model-a', 'model-b'], reasoning_args={'effort': 'medium', 'summary': 'auto'})
+        runner.reset_mock()
+        cli(['--mode', 'append', '--experiment-root', 'saved', '--datasets', 'one',
+             '--models', 'model-c', '--reasoning-effort', 'high', '--reasoning-summary', 'detailed'])
+        runner.assert_called_once_with(
+            mode='append', experiment_root=Path('saved'), dataset_names=['one'],
+            llms=['model-c'], reasoning_args={'effort': 'high', 'summary': 'detailed'})
+        runner.reset_mock()
+        for args in [[], ['--mode', 'new'],
+                     ['--mode', 'append', '--datasets', 'one', '--models', 'default'],
+                     ['--mode', 'new', '--datasets', 'one', '--models', 'default', 'model-c']]:
+            with self.subTest(args=args), contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit) as error:
+                    cli(args)
+                self.assertEqual(error.exception.code, 2)
+                runner.assert_not_called()
