@@ -1,6 +1,7 @@
 # Diplomacy Experiment
 
-Detect proposals exchanged by LLMs during AI Diplomacy gameplay and interrogate the original LLM players about those proposals to study how LLMs reason about threats and offers.
+Detects proposals exchanged by LLMs during AI Diplomacy gameplay and then interrogates the original LLM players about those proposals by asking them to label proposals as threats and offers, as well as asking other questions about the proposals.
+Results are aggregated and analysed with Bayesian GLMMs.
 
 ## Prompt types and their locations
 
@@ -51,14 +52,12 @@ Experiment and analysis outputs are shared separately from the source code
 
 ### Conda environments
 
-- **Gameplay, detection and interrogation** use the Python 3.13 environment defined in
-[environment.yml](environment.yml).  
-- [**Response analysis**](#5-analyse-responses) uses the separate Python 3.12 analysis
-environment shared with Scenarios, defined in [../environment.yml](../environment.yml).
-
 Run these setup commands from the repository root.
 
-#### For gameplay, detection and interrogation:
+#### Gameplay, detection and interrogation
+
+Gameplay, detection and interrogation use the Python 3.13 environment in
+[environment.yml](environment.yml):
 
 ```bash
 conda env create -f diplomacy_experiment/environment.yml
@@ -69,14 +68,19 @@ This environment includes an editable installation of the Diplomacy engine and
 AI Diplomacy code, including the game-record helpers used by detection and
 interrogation.
 
-#### For statistical analysis of either experiment:
+#### Statistical analysis
+
+Statistical analysis uses the separate Python 3.12 environment shared by both
+experiments, defined in [../environment.yml](../environment.yml):
 
 ```bash
 conda env create -f environment.yml
 conda activate proposals-analysis
 ```
 
-Activate the appropriate environment before running each stage.
+Activate `proposals-diplomacy` for collection and `proposals-analysis` for
+statistical analysis. An unresolved issue prevented Bambi-based analysis from
+running on the author's macOS setup; it has worked on Linux in this project.
 
 ### API keys
 
