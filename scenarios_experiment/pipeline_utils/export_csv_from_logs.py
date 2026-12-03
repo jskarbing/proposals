@@ -384,7 +384,3 @@ def export_csv_from_logs(log_paths, experiment_path):
     df[df.columns].to_csv(csv_path, index=False)
 
     return csv_path
-
-if __name__ == '__main__':
-
-    export_csv_from_logs()

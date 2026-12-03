@@ -12,7 +12,7 @@ from scenarios_experiment.tests.helpers import generate_test_dataset
 from scenarios_experiment.analysis.check_invalid_responses import response_coverage
 from scenarios_experiment.analysis.prepare_results import prepare_results
 from scenarios_experiment.tests.test_pipeline_data_io import exported_row
-from scenarios_experiment.scripts.experiment_inputs import preserve_experiment_input
+from scenarios_experiment.pipeline_utils.experiment_inputs import preserve_experiment_input
 
 
 class ResponseCoverageTests(unittest.TestCase):

@@ -5,7 +5,7 @@ from pathlib import Path
 
 from inspect_ai.log import read_eval_log
 
-from .export_csv_from_logs import (
+from ..pipeline_utils.export_csv_from_logs import (
     get_reasoning_details_json, get_reasoning_str, get_reasoning_summary,
 )
 

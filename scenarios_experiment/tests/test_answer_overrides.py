@@ -11,7 +11,7 @@ from unittest.mock import Mock
 import pandas as pd
 
 
-SOURCE = Path(__file__).resolve().parents[1] / 'scripts/export_csv_from_logs.py'
+SOURCE = Path(__file__).resolve().parents[1] / 'pipeline_utils/export_csv_from_logs.py'
 FUNCTIONS = [n for n in ast.parse(SOURCE.read_text()).body
              if isinstance(n, ast.FunctionDef) and n.name in
              {'apply_answer_overrides', 'response_frame_from_logs', 'export_csv_from_logs'}]
@@ -35,7 +35,7 @@ class AnswerOverrideTests(unittest.TestCase):
             'response.Better or worse off': '', 'response.Motivation': '', 'cot': '',
         }])
         self.ns = dict(Path=Path, json=json, pd=pd, os=os, datetime=datetime,
-                       __package__='scenarios_experiment.scripts')
+                       __package__='scenarios_experiment.pipeline_utils')
         exec(compile(ast.Module(body=FUNCTIONS, type_ignores=[]), str(SOURCE), 'exec'), self.ns)
 
     def apply(self, entries=None, frame=None):

@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from scenarios_experiment.dataset import paths
 from scenarios_experiment.dataset.generate_dataset import generate_from_export, main
-from scenarios_experiment.scripts import experiment_inputs
+from scenarios_experiment.pipeline_utils import experiment_inputs
 
 
 class DatasetPathTests(unittest.TestCase):

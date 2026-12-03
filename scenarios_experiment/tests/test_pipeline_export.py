@@ -10,7 +10,7 @@ from inspect_ai.dataset import Sample
 from inspect_ai.model import ModelOutput, get_model
 from inspect_ai.solver import generate
 
-from scenarios_experiment.scripts.export_csv_from_logs import export_csv_from_logs
+from scenarios_experiment.pipeline_utils.export_csv_from_logs import export_csv_from_logs
 
 
 class PipelineExportTests(unittest.TestCase):

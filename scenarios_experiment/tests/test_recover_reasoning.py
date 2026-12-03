@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from inspect_ai.model import ModelOutput
 from scenarios_experiment.scripts.recover_reasoning import recover_reasoning
-from scenarios_experiment.scripts.export_csv_from_logs import SampleReasoning
+from scenarios_experiment.pipeline_utils.export_csv_from_logs import SampleReasoning
 
 
 class RecoverReasoningTests(unittest.TestCase):

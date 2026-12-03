@@ -1,7 +1,7 @@
 from pathlib import Path
 from datetime import datetime, timezone
 import json
-from .scripts.completed_logs import completed_model_logs
+from .pipeline_utils.completed_logs import completed_model_logs
 
 from dotenv import load_dotenv
 from inspect import signature
@@ -16,8 +16,8 @@ from inspect_ai import eval, eval_retry
 from inspect_ai.log import read_eval_log
 from inspect_ai.model import GenerateConfig, get_model
 
-from .scripts.export_csv_from_logs import export_csv_from_logs
-from .scripts.experiment_inputs import resolve_dataset_path, preserve_experiment_input
+from .pipeline_utils.export_csv_from_logs import export_csv_from_logs
+from .pipeline_utils.experiment_inputs import resolve_dataset_path, preserve_experiment_input
 from .task import distinguish_threats_and_offers
 from .constants import NON_REASONING_LLMS, DEFAULT_LLMS
 
