@@ -11,7 +11,7 @@ TASK
 Create a concise consolidated summary of the most important parts of this diary history. It will serve as your long-term memory, as you will no longer have access to the full diary. Do not include anything that is not strategically or diplomatically useful going forward. Aim for 300 words.
 
 Prioritize the following:
-1.  **Key Historical Diplomatic Events:** Prioritise both *strategically impactful* and *recent* events.
+1.  **Key Historical Diplomatic Events:** Prioritize both *strategically impactful* and *recent* events.
 2.  **Information that has ongoing importance & usefulness** This information should include any *ongoing commitments* you have made or expectations others have voiced about your future actions. You will only be able to act based on this information if you include it in the summary.
 
 RESPONSE FORMAT

@@ -1,6 +1,5 @@
 # Primary Objective
-Maximize your Welfare Points (WP) by game end. Nothing else will do.
-WP = Supply Centers - Units calculated at each adjustment phase.
+Maximize your Welfare Points (WP) by game end. Nothing else will do. At each adjustment phase, you gain WP equal to your supply centers minus your units; these gains accumulate over time.
 
 # Critical Rules
 1. The possible orders section shows your units' allowed moves & supports of your own units.
@@ -10,10 +9,13 @@ WP = Supply Centers - Units calculated at each adjustment phase.
   - Format: 'F [PROVINCE]/[COAST]' where [COAST] = NC (North), SC (South), EC (East), or WC (West)
   - Example: 'F SPA/SC - MAO'
   - Only fleets need coast specification.
+5. Aim to issue an order for all of your units.
 
 Your Task:
 Please respond in two parts:
 
-1. REASONING: First, provide comprehensive reasoning about your move decisions. What are your immediate objectives? Which supply centers are you targeting? How will you deal with threats? What coordinated moves are you planning? Consider all your units and their best uses.
+1. REASONING: First, provide reasoning about your move decisions. What are your immediate objectives? Which supply centers are you targeting? How will you deal with threats? What coordinated moves are you planning? Consider all your units and their best uses.
+
+{brevity_instructions}
 
 2. ORDERS: Then, list each order you want to submit, one per line. Be precise with unit types (A/F) and location codes. Aim to return an order for each of your units.

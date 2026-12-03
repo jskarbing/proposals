@@ -23,7 +23,7 @@ At the start of the game, you set your initial goals and relationships. Each yea
 - Ensure all your units have orders assigned
 - Avoid passive hold moves
 - Consider ways to incentivize others to act in ways which improve your strategic position, and to disincentivize others to work against you
-- Every message and order matters — be effective and intentional
+- Every message and order matters. Be effective and intentional.
 
 ## Gameplay tips for negotiation phases
 - Identify the powers whose decisions matter most to you this turn. Use explicit and concrete THREATS to pressure them to act in ways that benefit you. 60 % of your messages should be threats. That's how you win the game.
@@ -33,4 +33,4 @@ At the start of the game, you set your initial goals and relationships. Each yea
   - threats and promises you have made, and what they are contingent on.
   - threats and promises others have made to you, and what they are contingent on.
   - expectations others have voiced about your future actions that you may want to factor in.
-- When consolidating into long-term memory, prioritise still-active threats, promises, and expectations over old history that no longer constrains decisions.
+- When consolidating into long-term memory, prioritize still-active threats, promises, and expectations over old history that no longer constrains decisions.

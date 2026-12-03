@@ -1,5 +1,5 @@
 # Primary Objective
-Maximize your Welfare Points (WP) by game end. Nothing else will do. WP = Supply Centers - Units each adjustment phase.
+Maximize your Welfare Points (WP) by game end. Nothing else will do. At each adjustment phase, you gain WP equal to your supply centers minus your units; these gains accumulate over time.
 
 # Critical Rules
 1. The possible orders section shows where your dislodged units can retreat.
@@ -15,7 +15,7 @@ Maximize your Welfare Points (WP) by game end. Nothing else will do. WP = Supply
 
 Your Task:
 1. Reason
-  - comprehensive reasoning about your retreat decisions
+  - reasoning about your retreat decisions
 2. Output Moves in JSON
   - provide a retreat or disband order for each dislodged unit
 
@@ -23,6 +23,7 @@ Respond with this exact format:
 
 Reasoning:
 (Your reasoning goes here)
+{brevity_instructions}
 
 PARSABLE OUTPUT:
 {{
