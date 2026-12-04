@@ -6,6 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "proposals"
 version = "0.1.0"
 description = "Diplomacy AI research project"
+license = {text = "Original code outside ai_diplomacy/ and diplomacy_experiment/: MIT; those directories: Good Start Labs Non-Commercial License, with third-party exceptions; scenario datasets: CC BY 4.0. See THIRD_PARTY_ASSETS.md."}
 requires-python = ">=3.13"
 dependencies = [
     # Core diplomacy engine dependencies

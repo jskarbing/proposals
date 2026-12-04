@@ -390,8 +390,8 @@ fit_models=True, fit_self=True, fit_coplayer=False)`.
 
 ## Licences
 
-Original code and pipeline prompts, including detection and interrogation
-prompts, are licensed under [MIT](../LICENSE). Scenario datasets and their
-prompt texts are licensed under [CC BY 4.0](../scenarios_experiment/dataset/LICENSE).
-The `ai_diplomacy/` tree, including adapted prompts, retains its existing
-third-party licences. See [third-party attribution](../THIRD_PARTY_ASSETS.md).
+Code and prompts in this directory are covered by the
+[Good Start Labs Non-Commercial License](LICENSE). The interrogation code
+includes game-history reconstruction adapted from AI Diplomacy.
+See [third-party assets](../THIRD_PARTY_ASSETS.md) for attribution and the
+licences of AI Diplomacy's bundled components.

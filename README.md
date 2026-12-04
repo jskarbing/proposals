@@ -81,3 +81,20 @@ explain the code and discuss how to address gaps relevant to your use.
 Reuse is subject to the applicable [licences](#licences), including those of the
 [third-party code](THIRD_PARTY_ASSETS.md).
 
+## Licences
+
+Original code and pipeline prompts, including those in `scenarios_experiment/`,
+`scripts/` and root-level scripts, are licensed under [MIT](LICENSE), with these
+exceptions:
+
+- `ai_diplomacy/` and `diplomacy_experiment/`, including their prompts, are
+  covered by the **Good Start Labs Non-Commercial License**; see the licence
+  files in [AI Diplomacy](ai_diplomacy/LICENSE) and
+  [Diplomacy experiments](diplomacy_experiment/LICENSE). Third-party components
+  within AI Diplomacy retain their respective licences, including the Diplomacy
+  engine's AGPL-3.0-or-later.
+- Scenario datasets and their dataset prompt texts are licensed under
+  [CC BY 4.0](scenarios_experiment/dataset/LICENSE).
+
+See [third-party assets](THIRD_PARTY_ASSETS.md) for attribution and
+component-specific licences.
