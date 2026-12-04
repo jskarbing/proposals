@@ -10,8 +10,8 @@ The scenarios have two forms:
 - **Stripped scenarios** omit much of that information, leaving more to
   interpretation.
 
-The [scenarios overview](inspection/scenarios_extracted.json) is the most
-browsable representation of the full scenarios: it brings together each
+The [full scenarios overview](inspection/full_scenarios.json) and [stripped scenarios overview](inspection/stripped_scenarios.json) are the most
+browsable representations of the two scenarios forms: they brings together each
 scenario's template, proposal phrasings and variations in one record.
 
 #### Usage of the dataset in experiments
