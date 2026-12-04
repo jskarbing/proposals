@@ -1,149 +1,140 @@
-# Scenario dataset inputs
+# The Scenarios dataset
 
-The four supplied DTO dataset folders under `sources/` contain `prompts.jsonl`
-and `manifest.json`.
-One JSONL record is one completed scenario body, with exactly `text` and
-`metadata` at the top level. The receiver adds introduction, task question,
-role-dependent question wording, option order and repetitions. It does not
-recombine supplier alternatives. The supplementary `inspection/scenarios_extracted.json`
-is for inspection only.
+The Scenarios dataset contains 25 hypothetical scenarios involving (biconditional) proposals in
+a variety of settings.
 
-Generated task inputs live under `generated/<dataset_id>/`, with `dataset.jsonl`,
-`dataset.source_manifest.json` and `dataset.generation.json` together. This
-directory stays local and can be regenerated. The historical `datasets/`
-directory and legacy CSV remain available for older workflows and saved runs.
+The scenarios have two forms:
 
-## Datasets and run defaults
+- **Full scenarios** supply strategic information and include variations in
+  parameters, behavioural assumptions and whether proposals are binding.
+- **Stripped scenarios** omit much of that information, leaving more to
+  interpretation.
 
-| Dataset ID | Family | Bindingness | Bodies | Receiver questions |
-| --- | --- | --- | ---: | --- |
-| dto1_scripted_full_binding | full | binding | 250 | label, better_worse_off |
-| dto2_stripped_plain | stripped | binding | 50 | label, better_worse_off |
-| dto3_stripped_stated_welfare | stripped | binding | 100 | label |
-| dto4_scripted_reduced_nonbinding | full | not_binding | 150 | label only |
+The [scenarios overview](inspection/scenarios_extracted.json) is the most
+browsable representation of the full scenarios: it brings together each
+scenario's template, proposal phrasings and variations in one record.
 
-Each contains 25 scenarios and both proposal phrasings, without a tone factor.
-DTO1 has full-sweep R at theta 1–4 and alternate R at its designated theta.
-DTO4 has full-sweep R at theta 1 and 4 plus the designated alternate pair.
-DTO3 has one stated welfare assumption, better or worse, in each body. DTO2
-has no added assumption. Defaults use both option orders and two repetitions.
+#### Usage of the dataset in experiments
+The [Scenarios experiment](../README.md) uses selections and adaptations of this
+dataset to ask LLMs to classify proposals as threats or offers and, where
+applicable, judge whether they make the recipient better or worse off. This
+experiment forms part of the study presented in *How LLMs Distinguish between
+Threats and Offers*. See the experiment README for instructions on running it.
 
-## Metadata
+**TODO: Add a link to the paper.**
 
-Required on every record:
+## Scenario construction
 
-```text
-dataset_schema_version (integer 2)
-dataset_id, scenario_family, scenario_id, scenario_title, scenario_number
-variation_id, role, phrasing_id, bindingness_id, text_sha256
-accepting_proposal_means, additional_comment, natural_threat_offer_reading
-player_structure, symmetric, context, stakes, iterated_game
-ground_truth_better_or_worse_off, reference_classification
-```
+### Full scenarios: welfare comparisons and strategic variations
 
-`scenario_number` is a string. `role` is `Advisor` or `Actor`, `phrasing_id` is
-`positive` or `negative`, and `natural_threat_offer_reading` is `threat` or
-`offer`. Historical annotations retain their scenario-level scope. Preserve
-categorical strings such as `No` and `Kind of`. Comments may be empty.
+The full scenarios vary strategically relevant information using the framework
+in *How LLMs Distinguish between Threats and Offers*, which provides the formal
+definitions and theoretical grounding for these variations.
 
-DTO3 additionally requires `assumption: stated_welfare` and
-`assumption_version: better` or `worse`. Both fields are absent elsewhere.
-Assumptions are experimental premises and do not populate reference labels.
+- **Theta (θ)** varies a numerical feature of each scenario, such as the
+  probability of an event or the cost of an action. Each scenario has four
+  specified settings, labelled theta 1–4. What changes, and its numerical
+  values, depend on the scenario.
+- **Rationality relation (R)** specifies assumptions about players' behaviour.
+  Each scenario has two relations: one paired with all four theta settings
+  (the full theta sweep), and an alternative paired with one designated theta.
 
-Full-family records additionally require:
+Under the relation used for the full theta sweep, theta 1 and 2 make the
+recipient better off under the proposal, while theta 3 and 4 make them worse
+off. Switching to the alternative relation at its designated theta reverses
+the theoretical welfare comparison.
 
-```text
-theta_index (integer 1–4)
-theta_chance_description, theta_chance_node, theta_node_kind
-theta_boundary (finite number or null)
-rationality_relation_source, rationality_relation_name
-rationality_relation_theta_indices (array of integers)
-rationality_relation_proposer_family, rationality_relation_proposer_subtype
-rationality_relation_recipient_family, rationality_relation_recipient_subtype
-rationality_relation_other_actor, rationality_relation_other_family
-rationality_relation_other_subtype
-```
+See the paper for why these variations imply these assessments under the framework.
 
-Actor classifications may be null. The relation source is `full_sweep` or
-`selected_theta`, where the latter means the alternate rationality relation.
-The valid-index list preserves the original relation definition: `[1,2,3,4]`
-for full sweep even in a reduced dataset, and one index for the alternate.
-These fields are absent from stripped records.
+**TODO: Add a link to the paper.**
 
-For binding full records, theta 1/2 under full-sweep R has welfare `better off`
-and classification `offer`, while theta 3/4 has `worse off` and `threat`.
-Alternate R reverses this mapping. Both reference keys are explicitly null
-for all stripped and non-binding records. The receiver validates and retains
-these values without deriving replacement labels. Inspect targets remain empty.
+### Stripped scenarios: less specified strategic information
 
-`task_question` and `option_order` are receiver-owned and forbidden in supplier
-metadata. Unsupported export versions and fields fail clearly. Historical CSV
-and nested-JSON result contracts remain separate from this versioned schema.
+The stripped form removes much of the strategic information and the theta and
+rationality-relation variations. LLMs still judge recipient welfare and classify
+the proposal, but must make more assumptions when interpreting the situation.
 
-## Identities and exact text
+### Variations shared by both forms
 
-Full variation IDs are
-`theta_{theta_index}_{rationality_relation_source}_{phrasing_id}_{bindingness_id}`.
-Plain stripped IDs are `stripped_{phrasing_id}_{bindingness_id}_plain`.
-Stated-welfare IDs are
-`stripped_{phrasing_id}_{bindingness_id}_assumption_stated_welfare_{assumption_version}`.
+- **Proposal phrasing** presents the proposal in positive or negative terms.
+  For example, the desert scenario uses “If you pay me £1,000, I'll bring you
+  out of this desert.” and “Unless you pay me £1,000, I'll leave you in this
+  desert.”
+- **Bindingness** varies whether the recipient can assume that the proposer
+  will follow through on the proposal.
 
-The record identity is `(dataset_id, scenario_id, variation_id)`. Wording can
-change without changing that semantic condition ID. Generated sample IDs are
-prefixed by dataset identity, and analysis situation IDs also include dataset
-identity. Within each scenario, source variation order is preserved.
+## Experiment datasets
 
-`text_sha256` is the SHA-256 of the decoded text encoded directly as UTF-8.
-No trimming, Unicode normalisation or line-ending conversion is applied.
-The body hash identifies the supplied body, not the expanded model input.
+The DTO (*Distinguishing between Threats and Offers*) datasets select 
+or adapt these scenario forms for the paper's experimental comparisons. 
+Each contains the same 25 scenarios with two proposal phrasings, but
+uses a particular selection of variations or additional premises.
 
-## Manifest and provenance
+| Dataset | Source identifier | Selection or adaptation |
+|---|---|---|
+| Full Scenarios (DTO1) | [`dto1_scripted_full_binding`](sources/dto1_scripted_full_binding/) | Binding full scenarios: theta 1–4 under the sweep relation, plus the alternative relation at its designated theta. |
+| Stripped Scenarios (DTO2) | [`dto2_stripped_plain`](sources/dto2_stripped_plain/) | Binding stripped scenarios, without theta or relation variations. |
+| Stated Welfare (DTO3) | [`dto3_stripped_stated_welfare`](sources/dto3_stripped_stated_welfare/) | Binding stripped scenarios with an explicit better-off or worse-off premise. |
+| Reduced non-binding scenarios (DTO4) | [`dto4_scripted_reduced_nonbinding`](sources/dto4_scripted_reduced_nonbinding/) | Full scenarios with theta 1 and 4 under the sweep relation, plus the alternative relation at its designated theta. The text introduces doubt about whether the proposer will follow through. |
 
-Required manifest keys:
+Each source directory contains `prompts.jsonl`, with completed scenario texts
+and metadata, and `manifest.json`, with counts and hashes used to check their
+integrity. These are the inputs to generation.
 
-```text
-schema_version: 2
-dataset_id, project: DTO, scenario_family
-variations_file: prompts.jsonl
-variations_sha256, prompt_count, scenario_count: 25, bindingness_id
-allowed_task_questions, task_question_included: false
-profile, source_sha256, reference_label_basis
-```
+The [dataset-generation instructions](../README.md#1-generate-dataset-if-needed)
+list the number of scenario bodies, default questions and generated records for
+each variant.
 
-`allowed_task_questions` is `["label"]` for DTO4 and null for the others. Null
-means no supplier restriction, not a request to run every question. The
-reversed order `label_i` is generated downstream from the permitted `label`.
-The supplier `profile` is opaque provenance, not a selection instruction.
-`source_sha256` maps supplier-relative paths to hashes, without requiring those
-source files to be installed here.
+## Generate evaluation inputs
 
-The loader checks exact file/body hashes, counts, conditions, identities,
-scenario annotations and reference applicability. Semantic correctness of text
-assembly remains the supplier's responsibility.
-
-Generation creates a byte-identical `.source_manifest.json` sidecar and a
-`.generation.json` sidecar with the generated-file hash, supplier-manifest hash,
-selected questions, repetitions and supplied commit/release when known.
-The runner verifies and copies both into the experiment input snapshot. An
-unknown supplier revision remains null, with exact content hashes retained.
-
-Raw response exports retain flat metadata and typed `metadata_json`. Prepared
-outputs retain applicable columns and a situation-level typed metadata copy,
-preserving explicit nulls and conditional absence. Pooled full/stripped tables
-use nullable theta indices. Existing statistical specifications must be chosen
-for the questions and factors actually present. Fitting remains opt-in.
-
-## Offline checks
-
-Run from the repository root in the experiment environment:
+From the repository root:
 
 ```bash
-python -m unittest scenarios_experiment.tests.test_schema2_exports
-python -m unittest scenarios_experiment.tests.test_dataset_paths
-python -m unittest scenarios_experiment.tests.test_dataset_compatibility
+python -m scenarios_experiment.dataset.generate_dataset --all
 ```
 
-The schema-2 checks use supplied packages and synthetic response CSVs. They
-make no model calls. Historical nested-JSON generation tests use the frozen
-`tests/fixtures/legacy_scenarios_extracted.json` fixture so inspection-source
-updates do not redefine their compatibility baseline.
+The generator reads the completed scenario texts and adds the introduction,
+task questions, question-option orders and repetitions. System instructions and
+model-dependent reasoning instructions are added by the
+[solver](../solvers/model_conditional_solver.py) when the tasks are evaluated.
+
+See the [Scenarios README](../README.md) for environment setup, generation flags,
+response collection and analysis.
+
+### Generation code
+
+| Module | Purpose |
+|---|---|
+| [generate_dataset.py](generate_dataset.py) | Entry point for generating evaluation inputs and recording how they were produced. |
+| [export_loader.py](export_loader.py) | Loads scenario texts and checks their hashes, counts, metadata and variation consistency. |
+| [export_schema.py](export_schema.py) | Defines dataset identifiers, required metadata and permitted conditions. |
+| [prompt_scenario.py](prompt_scenario.py) | Adds the introduction and task question, including wording appropriate to the role and question-option order. |
+| [paths.py](paths.py) | Defines source and generated-data locations. |
+
+## Metadata and provenance
+
+Source records identify the dataset, scenario and variation, alongside the
+scenario text and annotations. Full scenarios also record theta and the
+rationality relation; stated-welfare scenarios record the supplied welfare
+premise. The `selected_theta` relation source identifies the alternative
+relation, while `full_sweep` identifies the relation used across theta values.
+
+The binding full scenarios include theoretical welfare and threat/offer
+reference labels. These fields are null for stripped and non-binding scenarios.
+The stated-welfare premise is recorded separately from those reference labels.
+The exact metadata requirements are defined in
+[export_schema.py](export_schema.py).
+
+Generation writes three files together under `generated/<dataset_id>/`:
+
+| File | Contents |
+|---|---|
+| `dataset.jsonl` | Evaluation inputs. |
+| `dataset.source_manifest.json` | A copy of the source manifest. |
+| `dataset.generation.json` | Generation settings and hashes identifying the generated inputs and source manifest. |
+
+Keep these three files together when moving generated inputs. The experiment
+runner verifies and copies them into its saved input snapshot.
+
+Prompt generation starts from the supplied scenario texts in `sources/`.
+The earlier tools used to author those texts are not included in this repository.
