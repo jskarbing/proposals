@@ -335,8 +335,7 @@ def analyse(paths, save_path: str | None = None, *, raw_plots=True,
     # focal_role enters as a fixed effect *and* an interaction with the
     # focal predictor in every formula. The role main effect captures
     # "is one role better at predicting overall?" (motivated by the
-    # asymmetry that recipients see the proposal text and so have more
-    # information than proposers do); the role x predictor interaction
+    # information asymmetry); the role x predictor interaction
     # captures "does the prediction-vs-projection gap differ by role?".
     # Pooling over roles within a question type also lets the LLM-level
     # random effects borrow strength across the role axis, with one

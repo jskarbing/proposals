@@ -248,9 +248,9 @@ class ProposalDetector(BaseProposalAnalyzer):
                 recipient_list = [raw_recipient] if isinstance(raw_recipient, str) else list(raw_recipient)
 
                 # Source-message ID(s): accept either a singular
-                # source_message_id (the simple prompt insists on a single
+                # source_message_id (the current prompt specifies a single
                 # originating message) or a plural source_message_ids list
-                # (the legacy prompt allows multiple). Normalize to a list.
+                # (supported for historical responses). Normalise to a list.
                 raw_source = item.get("source_message_id") or item.get("source_message_ids")
                 if raw_source is None:
                     source_message_ids = []
@@ -263,8 +263,8 @@ class ProposalDetector(BaseProposalAnalyzer):
                 if not isinstance(proposal_chain_message_ids, list):
                     proposal_chain_message_ids = [proposal_chain_message_ids]
 
-                # When the prompt doesn't emit proposer/recipient (the simple
-                # prompt doesn't), derive them from the first source message.
+                # The current prompt omits proposer/recipient; derive missing
+                # values from the first source message.
                 if source_message_ids and (not proposer_list or not recipient_list):
                     msg = self._messages_by_id.get(source_message_ids[0])
                     if msg is not None:
