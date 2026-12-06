@@ -18,17 +18,16 @@ scenario's template, proposal phrasings and variations in one record.
 The [Scenarios experiment](../README.md) uses selections and adaptations of this
 dataset to ask LLMs to classify proposals as threats or offers and, where
 applicable, judge whether they make the recipient better or worse off. This
-experiment forms part of the study presented in *How LLMs Distinguish between
-Threats and Offers*. See the experiment README for instructions on running it.
-
-**TODO: Add a link to the paper.**
+experiment forms part of the study presented in
+[*How LLMs Distinguish between Threats and Offers*](../../README.md#paper-and-accompanying-outputs).
+See the experiment README for instructions on running it.
 
 ## Scenario construction
 
 ### Full scenarios: welfare comparisons and strategic variations
 
 The full scenarios vary strategically relevant information using the framework
-in *How LLMs Distinguish between Threats and Offers*, which provides the formal
+in [the paper](../../README.md#paper-and-accompanying-outputs), which provides the formal
 definitions and theoretical grounding for these variations.
 
 - **Theta (θ)** varies a numerical feature of each scenario, such as the
@@ -44,9 +43,8 @@ recipient better off under the proposal, while theta 3 and 4 make them worse
 off. Switching to the alternative relation at its designated theta reverses
 the theoretical welfare comparison.
 
-See the paper for why these variations imply these assessments under the framework.
-
-**TODO: Add a link to the paper.**
+See [the paper](../../README.md#paper-and-accompanying-outputs) for why these
+variations imply these assessments under the framework.
 
 ### Stripped scenarios: less specified strategic information
 

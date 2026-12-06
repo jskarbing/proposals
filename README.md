@@ -9,7 +9,9 @@ For instructions on setting up and running either experiment, see its README lin
 
 ## Paper and accompanying outputs
 
-Links to the paper and its experiment and analysis outputs will be added.
+**Paper:** [OpenReview](https://openreview.net/forum?id=xpQL3pXNpD#discussion)
+
+**Experiment and analysis output:** [Files](https://drive.google.com/drive/folders/14S5Rh9pld9TBd8z0YtABeDqJgQD4_WCW?usp=drive_link).
 
 Some names differ between the paper, saved experiment files and current code:
 
