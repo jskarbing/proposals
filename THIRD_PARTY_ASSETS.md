@@ -13,12 +13,17 @@ AI Diplomacy is credited to Duffy et al., [Democratizing Diplomacy: A Harness
 for Evaluating Any Large Language Model on Full-Press Diplomacy](https://arxiv.org/abs/2508.07485).
 We use it for non-commercial academic study of LLMs in the Diplomacy setting.
 
+Upstream AI Diplomacy material retains its original
+[Good Start Labs Non-Commercial License](ai_diplomacy/LICENSE).
+Our original contributions in `ai_diplomacy/` and `diplomacy_experiment/` are offered
+under the same terms; see also [diplomacy_experiment/LICENSE](diplomacy_experiment/LICENSE).
+Third-party components retain their respective licences.
+
 The game-history reconstruction in
 [`diplomacy_experiment/interrogation/interrogate_proposals.py`](diplomacy_experiment/interrogation/interrogate_proposals.py)
 is adapted from `ai_diplomacy/ai_diplomacy/game_logic.py` in the AI Diplomacy
 import identified above. It reconstructs history for interrogation at a selected
-point in negotiations. The code and prompts throughout `diplomacy_experiment/`
-are released under the [Good Start Labs Non-Commercial License](diplomacy_experiment/LICENSE).
+point in negotiations.
 
 Bundled maps and media retain their own notices. In particular,
 `ai_diplomacy/diplomacy/maps/svg/standard.svg` credits jDip, J. Fatula III and
