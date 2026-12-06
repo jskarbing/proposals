@@ -67,12 +67,18 @@ class ExperimentInputTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Dataset conflict'):
             self.preserve(reuse_existing=True)
 
-    def test_lfs_attributes(self):
+    def test_experiment_outputs_are_ignored_without_lfs(self):
         paths = ['scenarios_experiment/experiments/example/input/dataset.jsonl',
-                 'scenarios_experiment/experiments/example/input/manifest.json']
-        output = subprocess.check_output(['git', 'check-attr', 'filter', '--', *paths], text=True)
-        self.assertIn(paths[0] + ': filter: lfs', output)
-        self.assertIn(paths[1] + ': filter: unset', output)
+                 'scenarios_experiment/experiments/example/input/manifest.json',
+                 'scenarios_experiment/experiments/example/results/model.pkl',
+                 'diplomacy_experiment/experiments/example/results/posterior.nc']
+        source = 'scenarios_experiment/dataset/sources/dto1_scripted_full_binding/prompts.jsonl'
+        output = subprocess.check_output(
+            ['git', 'check-attr', 'filter', '--', *paths, source], text=True)
+        self.assertNotIn(': filter: lfs', output)
+        ignored = subprocess.check_output(
+            ['git', 'check-ignore', '--no-index', '--', *paths], text=True)
+        self.assertEqual(set(ignored.splitlines()), set(paths))
 
     def test_runner_evaluates_snapshot_before_analysis(self):
         from scenarios_experiment import run_pipeline

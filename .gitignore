@@ -38,3 +38,12 @@ CLAUDE.md
 
 # Generated task datasets and their provenance sidecars.
 /scenarios_experiment/dataset/generated/
+
+# Historical experiment output locations remain local.
+/inspect_experiment/experiments/
+/initial_check_experiment/responses/
+/results/
+/visualization_results/
+/diplomacy_experiment/power_analysis/*results*/
+/diplomacy_experiment/power_analysis/power_analysis_report.pdf
+/diplomacy_experiment/power_analysis/power_analysis_report.tex
