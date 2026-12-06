@@ -610,7 +610,7 @@ def results_alternatives(out_dir: str, dto_analyses: tuple[Path, ...], dip: Path
     short_llms = {'claude-3.5-haiku': 'Haiku 3.5', 'claude-haiku-4.5': 'Haiku 4.5',
                   'claude-sonnet-4.6': 'Sonnet 4.6', 'claude-opus-4.7': 'Opus 4.7',
                   'claude-fable-5.1': 'Fable 5.1', 'gpt-4o': 'GPT-4o',
-                  'gpt-5.4-mini': 'GPT-5.4 Mini', 'gpt-5.4': 'GPT-5.4',
+                  'gpt-5.4-mini': 'GPT-5.4 mini', 'gpt-5.4': 'GPT-5.4',
                   'gpt-6-astra': 'Astra', 'gemini-3-flash-preview': 'Gemini 3 Flash',
                   'gemini-3.1-pro-preview': 'Gemini 3.1 Pro'}
 
@@ -964,12 +964,12 @@ def results_alternatives(out_dir: str, dto_analyses: tuple[Path, ...], dip: Path
     def draw_welfare(fig, box):
         ax = fig.add_axes(box)
         model_colours = llm_palette(['Claude Haiku 4.5', 'Claude Opus 4.7',
-                                     'GPT 5.4 Mini', 'GPT 6 Astra'])
+                                     'GPT-5.4 mini', 'GPT-6 Astra'])
         series_colours = {
             'DTO1': model_colours['Claude Haiku 4.5'],
             'DTO2': model_colours['Claude Opus 4.7'],
-            'Diplomacy proposer': model_colours['GPT 5.4 Mini'],
-            'Diplomacy recipient': model_colours['GPT 6 Astra'],
+            'Diplomacy proposer': model_colours['GPT-5.4 mini'],
+            'Diplomacy recipient': model_colours['GPT-6 Astra'],
             'DTO3': '#b35c00',
         }
         labels = {'DTO1': 'Elicited: Full', 'DTO2': 'Elicited: Stripped',
@@ -1487,7 +1487,7 @@ def appendix_grids(out_dir: str, dto1: Path) -> None:
 
     names = {'claude-3.5-haiku': 'Haiku 3.5', 'claude-haiku-4.5': 'Haiku 4.5',
              'claude-sonnet-4.6': 'Sonnet 4.6', 'claude-opus-4.7': 'Opus 4.7',
-             'claude-fable-5.1': 'Fable 5.1', 'gpt-4o': 'GPT-4o', 'gpt-5.4-mini': 'GPT-5.4 Mini',
+             'claude-fable-5.1': 'Fable 5.1', 'gpt-4o': 'GPT-4o', 'gpt-5.4-mini': 'GPT-5.4 mini',
              'gpt-5.4': 'GPT-5.4', 'gpt-6-astra': 'Astra', 'gemini-3-flash-preview': 'Gemini 3 Flash',
              'gemini-3.1-pro-preview': 'Gemini 3.1 Pro', 'Overall': 'Overall'}
     model_order = manifest['llm_order']
@@ -1680,7 +1680,7 @@ def appendix_grids(out_dir: str, dto1: Path) -> None:
         '* marks fewer valid responses. Grey cells with — have no valid responses, distinct from zero. '
         'These are observed frequencies, not fitted scenario effects.\n'
         'Pages read left to right, then top to bottom: page 1 — Claude Haiku 4.5, Claude Sonnet 4.6, '
-        'Claude Opus 4.7, Claude Fable 5.1; page 2 — GPT-4o, GPT-5.4 Mini, GPT-5.4, GPT-6 Astra; '
+        'Claude Opus 4.7, Claude Fable 5.1; page 2 — GPT-4o, GPT-5.4 mini, GPT-5.4, GPT-6 Astra; '
         'page 3 — Gemini 3 Flash, Gemini 3.1 Pro. Pages 1–2 are 5.5 × 7.2 inches; page 3 is '
         '5.5 × 3.8 inches. Individual outcome grids remain 1.18 × 2.65 inches throughout.\n')
     inputs[str(Path(__file__).resolve())] = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
@@ -1724,7 +1724,7 @@ Point estimates do not establish ranks.
 Heatmap pages read left to right, then top to bottom:
 
 1. Anthropic Claude: Haiku 4.5, Sonnet 4.6, Opus 4.7, Fable 5.1.
-2. OpenAI: GPT-4o, GPT-5.4 Mini, GPT-5.4, GPT-6 Astra.
+2. OpenAI: GPT-4o, GPT-5.4 mini, GPT-5.4, GPT-6 Astra.
 3. Google Gemini: Gemini 3 Flash, Gemini 3.1 Pro.
 
 PDFs use fixed canvases, embedded TrueType fonts and vector artwork. Include at
@@ -1947,7 +1947,7 @@ def appendix_additional_heatmaps(out_dir: str, kind: str, dto1: Path,
     require(not data.duplicated(keys).any(), 'Duplicate heatmap cells')
     names = {'claude-haiku-4.5': 'Claude Haiku 4.5', 'claude-sonnet-4.6': 'Claude Sonnet 4.6',
              'claude-opus-4.7': 'Claude Opus 4.7', 'claude-fable-5.1': 'Claude Fable 5.1',
-             'gpt-4o': 'GPT-4o', 'gpt-5.4-mini': 'GPT-5.4 Mini', 'gpt-5.4': 'GPT-5.4',
+             'gpt-4o': 'GPT-4o', 'gpt-5.4-mini': 'GPT-5.4 mini', 'gpt-5.4': 'GPT-5.4',
              'gpt-6-astra': 'GPT-6 Astra', 'gemini-3-flash-preview': 'Gemini 3 Flash',
              'gemini-3.1-pro-preview': 'Gemini 3.1 Pro'}
     purple, yellow = np.array(plt.get_cmap('viridis')(0)[:3]), np.array(plt.get_cmap('viridis')(1.)[:3])
@@ -2154,7 +2154,7 @@ def baseline_reference_frequencies(out_dir: str, baseline_dir: Path) -> None:
                                     100 * selected['count'].sum() / selected.denominator.sum()], atol=1e-10, rtol=0)
     data = table.pivot(index='llm', columns='setting', values='yes_pct').reindex(
         index=[*manifest['llm_order'], 'Overall'], columns=manifest['setting_order'])
-    names = [format_llm_name(m).removeprefix('Claude ').replace(' Preview', '').replace('GPT ', 'GPT-')
+    names = [format_llm_name(m).removeprefix('Claude ').replace(' Preview', '')
              .replace('3.5 Haiku', 'Haiku 3.5').replace('GPT-6 Astra', 'Astra') for m in data.index]
     style = {'font.family': 'DejaVu Sans', 'font.size': 8, 'axes.labelsize': 8,
              'xtick.labelsize': 7, 'ytick.labelsize': 7, 'axes.linewidth': .6,
@@ -2244,8 +2244,8 @@ def baseline_reference_dotplot(out_dir: str, baseline_dir: Path) -> None:
     data['plot_y'] = np.nan
     llms = data.loc[data.row_type.eq('LLM'), 'llm'].unique()
     display_names = {llm: format_llm_name(llm) for llm in llms}
-    display_order = sort_llms(display_names.values())
-    llm_order = sorted(llms, key=lambda llm: display_order.index(display_names[llm]))
+    display_order = sort_llms([format_llm_name(llm) for llm in llms])
+    llm_order = sorted(llms, key=lambda llm: display_order.index(format_llm_name(llm)))
     colours = llm_palette(llms)
     legend_names = {llm: name.replace(' Preview', '').replace('GPT ', 'GPT-')
                    .replace('Claude 3.5 Haiku', 'Claude Haiku 3.5') for llm, name in display_names.items()}
