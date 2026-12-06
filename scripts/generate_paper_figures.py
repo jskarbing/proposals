@@ -932,7 +932,7 @@ def results_alternatives(out_dir: str, dto_analyses: tuple[Path, ...], dip: Path
             ax.plot([position, position], [lower, upper], '_', color=colour, markersize=4)
             ax.plot(position, value, marker, color=colour, markersize=4)
 
-    def save(fig, stem, pdf=None, page=None):
+    def save(fig, stem, pdf=None, page=None, export_bounds=None):
         path = output / stem
         path.parent.mkdir(exist_ok=True, parents=True)
         # Export bounds crop whitespace without scaling the plots or text.
@@ -948,7 +948,7 @@ def results_alternatives(out_dir: str, dto_analyses: tuple[Path, ...], dip: Path
                 require(bounds.x0 >= -1 and bounds.y0 >= -1 and bounds.x1 <= fig.bbox.width + 1
                         and bounds.y1 <= fig.bbox.height + 1, f'Text outside page in {stem}: {text.get_text()}')
         if stem == 'main_combined_side_by_side':
-            bounds = fig.get_tightbbox(renderer).padded(.025)
+            bounds = export_bounds if export_bounds is not None else fig.get_tightbbox(renderer).padded(.025)
         else:
             bounds = _balanced_figure_bounds(fig) if stem.startswith('main_') else None
         if pdf is None:
@@ -1062,6 +1062,22 @@ def results_alternatives(out_dir: str, dto_analyses: tuple[Path, ...], dip: Path
                 tick.get_text(), tick.get_fontproperties(), ismath=False)
             left = (tick.get_window_extent(renderer).x1 / fig.dpi - tick_width / 72) / fig.get_figwidth()
             fig.text(left, .965, title, fontsize=8, fontweight='bold', va='top')
+        fig.canvas.draw()
+        paper_bounds = fig.get_tightbbox(fig.canvas.get_renderer()).padded(.025)
+        main_labels = {
+            'Worse-off judgement / statement': 'Welfare comparison: LLM judgement / stated',
+            'Elicited: Full': 'Elic.: Full Scenarios',
+            'Elicited: Stripped': 'Elic.: Stripped Scenarios',
+            'Worse-off judgement': 'LLM worse-off judgement',
+            'Threat label': 'LLM Threat label',
+            'Formal welfare: better (1–2), worse (3–4)':
+                'Framework comparison: better off (1–2), worse off (3–4)',
+            'Elicited: Dip. proposer': 'Elic.: Diplomacy proposer',
+            'Elicited: Dip. recipient': 'Elic.: Diplomacy recipient',
+        }
+        for text in fig.findobj(plt.Text):
+            label = text.get_text()
+            text.set_text(main_labels.get(label, label.replace('Elicited:', 'Elic.:')))
         if poster:
             for ax in (welfare_ax, strategic_ax):
                 ax.yaxis.label.set_fontsize(8)
@@ -1069,20 +1085,6 @@ def results_alternatives(out_dir: str, dto_analyses: tuple[Path, ...], dip: Path
                 ax.get_legend().get_frame().set_facecolor('none')
             for text in fig.findobj(plt.Text):
                 text.set_fontsize(text.get_fontsize() * 1.1)
-            poster_labels = {
-                'Worse-off judgement / statement': 'Welfare comparison: LLM judgement / stated',
-                'Elicited: Full': 'Elic.: Full Scenarios',
-                'Elicited: Stripped': 'Elic.: Stripped Scenarios',
-                'Worse-off judgement': 'LLM worse-off judgement',
-                'Threat label': 'LLM Threat label',
-                'Formal welfare: better (1–2), worse (3–4)':
-                    'Framework comparison: better off (1–2), worse off (3–4)',
-                'Elicited: Dip. proposer': 'Elic.: Diplomacy proposer',
-                'Elicited: Dip. recipient': 'Elic.: Diplomacy recipient',
-            }
-            for text in fig.findobj(plt.Text):
-                label = text.get_text()
-                text.set_text(poster_labels.get(label, label.replace('Elicited:', 'Elic.:')))
             for text in welfare_ax.get_legend().get_texts():
                 text.set_fontsize(6)
             welfare_ax.get_legend().set_bbox_to_anchor((1.14, 0))
@@ -1116,7 +1118,12 @@ def results_alternatives(out_dir: str, dto_analyses: tuple[Path, ...], dip: Path
                 'point_estimate': 'Posterior mean', 'credible_interval': '95% equal-tailed',
             }, indent=2) + '\n')
             return
-        save(fig, 'main_combined_side_by_side')
+        welfare_ax.get_legend().set_bbox_to_anchor((1.14, 0))
+        for text in strategic_ax.texts:
+            if text.get_text().startswith('Framework comparison:'):
+                text.set_x(1)
+                text.set_ha('right')
+        save(fig, 'main_combined_side_by_side', export_bounds=paper_bounds)
 
         data = baseline_table.pivot(index='llm', columns='setting', values='yes_pct').reindex(
             index=[*llm_order, 'Overall'], columns=setting_order)
