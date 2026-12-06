@@ -44,7 +44,7 @@ DEFAULT_PROMPTS_DIR = Path(__file__).resolve().parent / "prompts" / "proposals"
 DEFAULT_OUTPUT_PROMPTS_DIR = Path(__file__).resolve().parent / "prompts" / "outcomes"
 
 # Canonical pass names. Both entry points import this; detect_proposals.py
-# only orchestrates `proposal_detection`, detect_proposal_outcomes.py
+# orchestrates `proposal_detection` and `proposal_content`; detect_proposal_outcomes.py
 # orchestrates the four downstream pass names.
 PASS_NAMES: Tuple[str, ...] = (
     "proposal_detection",

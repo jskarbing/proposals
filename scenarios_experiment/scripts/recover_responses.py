@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import zipfile
 
-from .recovery import (load_plan, prepare_plan, round_directory,
+from ..pipeline_utils.recovery import (load_plan, prepare_plan, round_directory,
                        prepare_from_logs, remaining_from_logs)
 
 
@@ -55,7 +55,7 @@ def run_recovery(root, plan):
 
 
 def refresh_export(root, plan):
-    from .export_csv_from_logs import export_csv_from_logs
+    from ..pipeline_utils.export_csv_from_logs import export_csv_from_logs
     from ..analysis.prepare_results import prepare_results
     previous = list((root / 'run_output_data').glob('*inspect-ai_outputs.csv'))
     csv_path = Path(export_csv_from_logs([str(root / log['path']) for log in plan['original_logs']], root))
@@ -82,7 +82,7 @@ def run_automatic(root, start_round, max_rounds=30, read_frame=None):
     if start_round < 2 or max_rounds < 1:
         raise ValueError('Use a start round >= 2 and a positive maximum round count')
     if read_frame is None:
-        from .export_csv_from_logs import response_frame_from_logs
+        from ..pipeline_utils.export_csv_from_logs import response_frame_from_logs
         read_frame = response_frame_from_logs
     last_round = start_round + max_rounds - 1
     print(f'{root.name}: recovery rounds {start_round}–{last_round} (including saved rounds)', flush=True)

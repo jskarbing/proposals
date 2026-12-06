@@ -1,0 +1,15 @@
+# Gameplay, proposal detection and interrogation.
+# Run from the repository root:
+# conda env create -f diplomacy_experiment/environment.yml
+name: proposals-diplomacy
+
+channels:
+  - conda-forge
+  - defaults
+
+dependencies:
+  - python=3.13
+  - pip
+  - pip:
+    # Conda runs pip relative to this file; the package is one directory above.
+    - -e ..

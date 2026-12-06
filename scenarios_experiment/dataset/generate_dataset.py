@@ -3,7 +3,6 @@ import hashlib
 from pathlib import Path
 from typing import Optional
 
-from .scenarios import create_scenarios_from_csv, create_scenarios_from_json
 from .prompt_scenario import TaskQuestion, PromptScenario
 from .paths import SOURCE_ROOT, GENERATED_ROOT, generated_dataset_path
 

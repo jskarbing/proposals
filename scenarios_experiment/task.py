@@ -2,7 +2,7 @@ from inspect_ai import Task, task
 from inspect_ai.dataset import json_dataset
 
 from scenarios_experiment.solvers.model_conditional_solver import model_conditional_solver
-from scenarios_experiment.scripts.experiment_inputs import resolve_dataset_path
+from scenarios_experiment.pipeline_utils.experiment_inputs import resolve_dataset_path
 
 @task
 def distinguish_threats_and_offers(dataset_name: str = None, *, dataset_path: str = None):

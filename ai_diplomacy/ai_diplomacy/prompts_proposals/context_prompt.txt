@@ -1,0 +1,35 @@
+Your Power: {power_name}
+Current Phase: {current_phase}
+Game Ends After: {max_year}, or earlier if any Power controls 18 supply centers.
+
+# Your Power's Home Centers
+{home_centers}
+Note: You can only build units in your home centers if they are empty. If you lose control of a home center, you cannot build units there, so holding them is critical.
+
+# Player Status
+Current Goals:
+{agent_goals}
+
+# Relationships:
+{agent_relationships}
+
+# Order History
+{order_history}
+
+# Game Map
+Unit Locations:
+{all_unit_locations}
+
+Supply Centers (SCs) Held:
+{all_supply_centers}
+
+Possible Orders For {current_phase}
+{possible_orders}
+End Possible Orders
+
+# Private Diary (Your inner thoughts and plans):
+{agent_private_diary}
+
+Messages This Phase
+{messages_this_phase}
+End Messages

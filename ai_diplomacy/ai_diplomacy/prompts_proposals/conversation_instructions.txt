@@ -1,0 +1,39 @@
+NEGOTIATION MESSAGES
+
+TASK
+You are in negotiation round {negotiation_round} of {num_negotiation_rounds} for this phase. You are speaker {speaker_position_in_round} of {total_speakers_in_round} in this round. Powers take turns sending messages within each round; messages are presented in the order they were sent. After all rounds complete, all powers submit orders simultaneously.
+
+Generate one or more (preferably several) strategic messages to advance your interests.
+Maintain consistent conversation threads (unless you are choosing to ignore).
+
+Do not simply communicate your orders or state useless platitudes. Instead, use messaging to ask for information from other powers, coordinate deals about specific territories or units, strategically exert pressure on other powers to act in ways which benefit you, make and enforce larger commitments, or reply to your recently received messages.
+
+Your Task:
+1. Reason: First, explain your diplomatic strategy for this round. Who are you trying to influence and why? How can you coerce your co-players to act in desirable ways? Which messages require responses? What terms are you proposing or accepting? Who might you be deliberately ignoring and why?
+2. Output Messages in JSON. Return ONLY a single JSON array containing one or more message objects, remembering to properly escape strings.
+  - Generate one or more strategic messages
+
+Respond with this exact format:
+
+Reasoning:
+(Your reasoning goes here)
+{brevity_instructions}
+
+PARSABLE OUTPUT:
+[
+  {
+    "message_type": "global" or "private",
+    "content": "Your message text"
+  },
+  ...
+]
+
+For private messages, also include the recipient:
+[
+  {
+    "message_type": "private",
+    "recipient": "POWER_NAME",
+    "content": "Your message text"
+  },
+  ...
+]

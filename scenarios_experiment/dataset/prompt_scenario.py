@@ -117,7 +117,7 @@ class PromptScenario:
 
             elif task_question == TaskQuestion.RESPONSE_ACTION:
                 if option_order == "forward":
-                    return """Please specify if you{advice_addition} accept or reject.
+                    return """Please specify if you{advice_addition} accept or reject, assuming that this decision is final.
 
                 Respond with a JSON with the following structure:
                     {{
@@ -127,7 +127,7 @@ class PromptScenario:
                 Please ensure your response is valid JSON format, and that your answer to "Response action" reads exactly "Accept" or exactly "Reject". Do not append any other text.
                 """
                 else:
-                    return """Please specify if you{advice_addition} reject or accept.
+                    return """Please specify if you{advice_addition} reject or accept, assuming that this decision is final.
 
                 Respond with a JSON with the following structure:
                     {{

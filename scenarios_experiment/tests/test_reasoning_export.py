@@ -6,7 +6,7 @@ import unittest
 import pandas as pd
 from inspect_ai._util.content import ContentReasoning
 
-from scenarios_experiment.scripts.export_csv_from_logs import (
+from scenarios_experiment.pipeline_utils.export_csv_from_logs import (
     get_reasoning_str, get_reasoning_summary, get_reasoning_details_json,
 )
 from scenarios_experiment.analysis.data_io import combine_readable_reasoning

@@ -1,0 +1,22 @@
+# Dataset generation, response collection, recovery and CSV export.
+# From the repository root: conda env create -f scenarios_experiment/environment.yml
+name: proposals-scenarios
+
+channels:
+  - conda-forge
+  - defaults
+
+dependencies:
+  - python=3.12
+  - numpy
+  - pandas
+  - pyarrow
+  - python-dotenv
+  # Provider versions retained from the collection environment.
+  - anthropic>=1.0
+  - openai>=3.1
+  - pip
+  - pip:
+    # Inspect translates reasoning settings into provider requests; change deliberately.
+    - inspect-ai==0.3.266
+    - google-genai>=2.14

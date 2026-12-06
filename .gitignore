@@ -34,25 +34,7 @@ CLAUDE.md
 /diplomacy_experiment/experiments/
 /scenarios_experiment/experiments/
 /paper_assets/
+/baseline_reference/
 
-#temporary
-working_docs/
-tests/
-dcc_paper/
-
-# Regenerated locally during development. Remove this entry to publish the final dataset.
-/scenarios_experiment/dataset/datasets/scenarios_full.jsonl
 # Generated task datasets and their provenance sidecars.
 /scenarios_experiment/dataset/generated/
-
-# Temporary files from the separate baseline-mention workflow.
-/scripts/baseline_mention/LOCAL_NOTES.md
-/scripts/baseline_mention/aggregate_proposals.py
-/scripts/baseline_mention/compare_models.py
-/scripts/baseline_mention/descriptive_report.py
-/scripts/baseline_mention/run_prompt_trials.py
-/scripts/baseline_mention/sample.py
-/scripts/baseline_mention/test_aggregate_proposals.py
-/scripts/baseline_mention/test_compare_models.py
-/scripts/baseline_mention/test_descriptive_report.py
-/scripts/baseline_mention/test_prompt_trials.py

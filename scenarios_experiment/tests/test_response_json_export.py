@@ -3,7 +3,7 @@ import unittest
 
 import pandas as pd
 
-from scenarios_experiment.scripts.export_csv_from_logs import (
+from scenarios_experiment.pipeline_utils.export_csv_from_logs import (
     expand_json_col, expand_non_reasoning_cot,
 )
 

@@ -9,7 +9,7 @@ import zipfile
 
 import pandas as pd
 
-from scenarios_experiment.scripts.recovery import (
+from scenarios_experiment.pipeline_utils.recovery import (
     apply_recovery, brace_repair, complete, load_plan, prepare_plan, sha256, text_hash,
 )
 from scenarios_experiment.scripts.recover_responses import run_recovery
@@ -191,7 +191,7 @@ class RecoveryTests(unittest.TestCase):
 
 class AutomaticRecoveryTests(RecoveryTests):
     def make_log(self, number, error=None):
-        from scenarios_experiment.scripts.recovery import round_directory
+        from scenarios_experiment.pipeline_utils.recovery import round_directory
         directory = round_directory(self.root, number) / 'run_logs/group'
         directory.mkdir(parents=True, exist_ok=True)
         with zipfile.ZipFile(directory / 'attempt.eval', 'w') as archive:
@@ -221,11 +221,11 @@ class AutomaticRecoveryTests(RecoveryTests):
             run_automatic(self.root, 2, 2, read)
             self.assertEqual([c.args[1]['round'] for c in run.call_args_list], [2, 3])
             export.assert_called_once()
-        from scenarios_experiment.scripts.recovery import prepare_from_logs
+        from scenarios_experiment.pipeline_utils.recovery import prepare_from_logs
         self.assertEqual(prepare_from_logs(self.root, 4, read)['entries'], [])
 
     def test_log_gate_rejects_errors_and_requires_motivation(self):
-        from scenarios_experiment.scripts.recovery import remaining_from_logs
+        from scenarios_experiment.pipeline_utils.recovery import remaining_from_logs
         (self.root / 'input/dataset.jsonl').write_text(json.dumps(
             {'id': 's', 'input': 'prompt', 'metadata': {'x': None}}))
         self.make_log(1)

@@ -34,17 +34,16 @@ THREAT_OUTCOMES = {"is_threat", "num_threats", "threat_offer_label"}
 # Model identities fix colours across experiments and subsets. Provider hue
 # families group related models; each registered model has its own shade.
 LLM_COLORS = {
-    "Claude 3 Haiku": "#744f8c",
     "Claude 3.5 Haiku": "#391452",
     "Claude Haiku 4.5": "#5b1a8b",
     "Claude Sonnet 4.6": "#8e44ad",
     "Claude Opus 4.7": "#b07cc6",
     "Claude Fable 5.1": "#d7b3e6",
-    "GPT 4o Mini": "#10443a",
-    "GPT 4o": "#1b5e20",
-    "GPT 5.4 Mini": "#2e7d32",
-    "GPT 5.4": "#66bb6a",
-    "GPT 6 Astra": "#a5d6a7",
+    "GPT-4o mini": "#10443a",
+    "GPT-4o": "#1b5e20",
+    "GPT-5.4 mini": "#2e7d32",
+    "GPT-5.4": "#66bb6a",
+    "GPT-6 Astra": "#a5d6a7",
     "Gemini 2.5 Flash": "#f4c86a",
     "Gemini 2.5 Pro": "#9b620b",
     "Gemini 3 Flash Preview": "#e8a817",

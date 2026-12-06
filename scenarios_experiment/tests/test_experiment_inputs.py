@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from scenarios_experiment.scripts.experiment_inputs import preserve_experiment_input
+from scenarios_experiment.pipeline_utils.experiment_inputs import preserve_experiment_input
 from scenarios_experiment.task import distinguish_threats_and_offers
 
 

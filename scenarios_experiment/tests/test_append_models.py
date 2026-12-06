@@ -4,8 +4,8 @@ from pathlib import Path
 import tempfile
 import unittest
 import zipfile
-from scenarios_experiment.scripts.experiment_inputs import preserve_experiment_input
-from scenarios_experiment.scripts.completed_logs import completed_model_logs
+from scenarios_experiment.pipeline_utils.experiment_inputs import preserve_experiment_input
+from scenarios_experiment.pipeline_utils.completed_logs import completed_model_logs
 
 
 class AppendModelsTests(unittest.TestCase):

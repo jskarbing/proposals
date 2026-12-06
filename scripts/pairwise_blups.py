@@ -136,8 +136,8 @@ def write_pairwise_csv(rows, path):
 
 def summarise_random_effects(scenarios_analysis, diplomacy_analysis, output_csv):
     """Export log-odds differences from historical random-LLM specifications."""
-    scenarios_dir = REPO_ROOT / "scenarios_experiment/experiments" / scenarios_analysis
-    diplomacy_dir = REPO_ROOT / "diplomacy_experiment/experiments" / diplomacy_analysis
+    scenarios_dir = Path(scenarios_analysis)
+    diplomacy_dir = Path(diplomacy_analysis)
     analyses = {
         "Scenarios label_full": scenarios_dir / "label_full/results/label_full_results.nc",
         "Diplomacy self_label_recipient": diplomacy_dir / "self_label_recipient/results/self_label_recipient_results.nc",

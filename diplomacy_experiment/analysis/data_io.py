@@ -439,9 +439,8 @@ if __name__ == "__main__":
     )
     parser.add_argument(
         "--save-path",
-        default="diplomacy_experiment/experiments/analysis",
-        help="Output is written to <save-path>/run_output_data/aggregated_data.csv. "
-             "Default: diplomacy_experiment/experiments/analysis",
+        required=True,
+        help="Output is written to <save-path>/run_output_data/aggregated_data.csv.",
     )
     parser.add_argument(
         "--no-phrasing-summary",

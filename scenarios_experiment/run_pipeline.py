@@ -1,6 +1,8 @@
+import argparse
 from pathlib import Path
+from datetime import datetime, timezone
 import json
-from .scripts.completed_logs import completed_model_logs
+from .pipeline_utils.completed_logs import completed_model_logs
 
 from dotenv import load_dotenv
 from inspect import signature
@@ -15,8 +17,8 @@ from inspect_ai import eval, eval_retry
 from inspect_ai.log import read_eval_log
 from inspect_ai.model import GenerateConfig, get_model
 
-from .scripts.export_csv_from_logs import export_csv_from_logs
-from .scripts.experiment_inputs import resolve_dataset_path, preserve_experiment_input
+from .pipeline_utils.export_csv_from_logs import export_csv_from_logs
+from .pipeline_utils.experiment_inputs import resolve_dataset_path, preserve_experiment_input
 from .task import distinguish_threats_and_offers
 from .constants import NON_REASONING_LLMS, DEFAULT_LLMS
 
@@ -279,12 +281,18 @@ def run_configured_experiments(*, mode, experiment_root, dataset_names, llms, re
     Append mode verifies saved inputs and resumes/adds the requested models.
     """
     if mode is None:
-        print('No experiments started. Fill in the run configuration and set mode to "new" or "append".')
+        print('No experiments started. Set mode to "new" or "append".')
         return
     if mode not in {'new', 'append'}:
         raise ValueError('mode must be None, "new" or "append"')
-    if not experiment_root or not dataset_names or not llms:
-        raise ValueError('Set experiment_root, dataset_names and llms before running')
+    if not dataset_names or not llms:
+        raise ValueError('Set dataset_names and llms before running')
+    if not experiment_root:
+        if mode == 'append':
+            raise ValueError('Set experiment_root to the existing run directory for append mode')
+        timestamp = datetime.now(timezone.utc).strftime('%Y-%m-%d_%H-%M-%SZ')
+        experiment_root = Path(__file__).resolve().parent / 'experiments' / f'run_{timestamp}'
+        experiment_root.mkdir(parents=True, exist_ok=False)
     if len(set(dataset_names)) != len(dataset_names) or len(set(llms)) != len(llms):
         raise ValueError('Dataset and model lists must not contain duplicates')
     paths = [Path(experiment_root) / name for name in dataset_names]
@@ -303,15 +311,33 @@ def run_configured_experiments(*, mode, experiment_root, dataset_names, llms, re
         main(name, llms, reasoning_args, str(path), append_models=mode == 'append')
 
 
-if __name__ == "__main__":
-    # Explicitly configure each run here. The checked-in defaults do no work.
-    # "new": fresh dataset directories. "append": add/resume models in a saved run.
-    mode = None
-    experiment_root = None
-    dataset_names = []  # e.g. ["dto2_stripped_plain"]
-    llms = []  # Full identifiers, listed in constants.DEFAULT_LLMS.
-    reasoning_args = {"effort": "medium", "summary": "auto"}
+def cli(argv=None):
+    """Collect responses for explicitly selected datasets and models."""
+    parser = argparse.ArgumentParser(description=cli.__doc__)
+    parser.add_argument('--mode', choices=['new', 'append'], required=True,
+                        help='Start new dataset runs or add/resume models in an existing run.')
+    parser.add_argument('--experiment-root', type=Path,
+                        help='Parent of dataset runs; required for append mode. New runs default to experiments/run_<timestamp>.')
+    parser.add_argument('--datasets', nargs='+', required=True,
+                        help='Dataset identifiers under dataset/generated/.')
+    parser.add_argument('--models', nargs='+', required=True,
+                        help='Full Inspect model identifiers, or default for DEFAULT_LLMS in constants.py.')
+    parser.add_argument('--reasoning-effort', choices=list(EFFORT_TO_REASONING_BUDGET),
+                        default='medium', help='Reasoning effort (default: medium).')
+    parser.add_argument('--reasoning-summary', choices=['auto', 'concise', 'detailed'],
+                        default='auto', help='Reasoning summary setting where supported (default: auto).')
+    args = parser.parse_args(argv)
+    if args.mode == 'append' and args.experiment_root is None:
+        parser.error('--experiment-root is required with --mode append')
+    if 'default' in args.models and args.models != ['default']:
+        parser.error('--models default cannot be combined with model identifiers')
+    models = list(DEFAULT_LLMS) if args.models == ['default'] else args.models
     run_configured_experiments(
-        mode=mode, experiment_root=experiment_root, dataset_names=dataset_names,
-        llms=llms, reasoning_args=reasoning_args,
+        mode=args.mode, experiment_root=args.experiment_root,
+        dataset_names=args.datasets, llms=models,
+        reasoning_args={'effort': args.reasoning_effort, 'summary': args.reasoning_summary},
     )
+
+
+if __name__ == "__main__":
+    cli()

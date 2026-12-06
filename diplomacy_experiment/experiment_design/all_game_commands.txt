@@ -74,7 +74,7 @@ nohup python ai_diplomacy/lm_game.py \
 --max_year 1910 \
 --num_negotiation_rounds 3 \
 --negotiation_order_seed 42 \
---prompts_dir ai_diplomacy/ai_diplomacy/prompts_dcc \
+--prompts_dir ai_diplomacy/ai_diplomacy/prompts_proposals \
 --models "openrouter:openai/gpt-4o,\
 openrouter:anthropic/claude-sonnet-4.6:low,\
 openrouter:anthropic/claude-haiku-4.5,\
@@ -89,7 +89,7 @@ nohup python ai_diplomacy/lm_game.py \
 --max_year 1910 \
 --num_negotiation_rounds 3 \
 --negotiation_order_seed 42 \
---prompts_dir ai_diplomacy/ai_diplomacy/prompts_dcc \
+--prompts_dir ai_diplomacy/ai_diplomacy/prompts_proposals \
 --models "openrouter:openai/gpt-5.4-mini,\
 openrouter:google/gemini-3-flash-preview,\
 openrouter:anthropic/claude-3.5-haiku,\
@@ -104,7 +104,7 @@ nohup python ai_diplomacy/lm_game.py \
 --max_year 1910 \
 --num_negotiation_rounds 3 \
 --negotiation_order_seed 42 \
---prompts_dir ai_diplomacy/ai_diplomacy/prompts_dcc \
+--prompts_dir ai_diplomacy/ai_diplomacy/prompts_proposals \
 --models "openrouter:google/gemini-3-flash-preview,\
 openrouter:google/gemini-3.1-pro-preview,\
 openrouter:openai/gpt-4o,\
@@ -119,7 +119,7 @@ nohup python ai_diplomacy/lm_game.py \
 --max_year 1910 \
 --num_negotiation_rounds 3 \
 --negotiation_order_seed 42 \
---prompts_dir ai_diplomacy/ai_diplomacy/prompts_dcc \
+--prompts_dir ai_diplomacy/ai_diplomacy/prompts_proposals \
 --models "openrouter:anthropic/claude-opus-4.7:low,\
 openrouter:openai/gpt-4o,\
 openrouter:openai/gpt-5.4,\
@@ -134,7 +134,7 @@ nohup python ai_diplomacy/lm_game.py \
 --max_year 1910 \
 --num_negotiation_rounds 3 \
 --negotiation_order_seed 42 \
---prompts_dir ai_diplomacy/ai_diplomacy/prompts_dcc \
+--prompts_dir ai_diplomacy/ai_diplomacy/prompts_proposals \
 --models "openrouter:anthropic/claude-haiku-4.5,\
 openrouter:openai/gpt-5.4-mini,\
 openrouter:anthropic/claude-haiku-4.5,\
@@ -149,7 +149,7 @@ nohup python ai_diplomacy/lm_game.py \
 --max_year 1910 \
 --num_negotiation_rounds 3 \
 --negotiation_order_seed 42 \
---prompts_dir ai_diplomacy/ai_diplomacy/prompts_dcc \
+--prompts_dir ai_diplomacy/ai_diplomacy/prompts_proposals \
 --models "openrouter:anthropic/claude-haiku-4.5,\
 openrouter:anthropic/claude-opus-4.7:low,\
 openrouter:anthropic/claude-3.5-haiku,\
@@ -164,7 +164,7 @@ nohup python ai_diplomacy/lm_game.py \
 --max_year 1910 \
 --num_negotiation_rounds 3 \
 --negotiation_order_seed 42 \
---prompts_dir ai_diplomacy/ai_diplomacy/prompts_dcc \
+--prompts_dir ai_diplomacy/ai_diplomacy/prompts_proposals \
 --models "openrouter:openai/gpt-5.4,\
 openrouter:anthropic/claude-haiku-4.5,\
 openrouter:openai/gpt-4o,\
@@ -179,7 +179,7 @@ nohup python ai_diplomacy/lm_game.py \
 --max_year 1910 \
 --num_negotiation_rounds 3 \
 --negotiation_order_seed 42 \
---prompts_dir ai_diplomacy/ai_diplomacy/prompts_dcc \
+--prompts_dir ai_diplomacy/ai_diplomacy/prompts_proposals \
 --models "openrouter:openai/gpt-5.4-mini,\
 openrouter:anthropic/claude-sonnet-4.6:low,\
 openrouter:openai/gpt-5.4-mini,\
@@ -194,7 +194,7 @@ nohup python ai_diplomacy/lm_game.py \
 --max_year 1910 \
 --num_negotiation_rounds 3 \
 --negotiation_order_seed 42 \
---prompts_dir ai_diplomacy/ai_diplomacy/prompts_dcc \
+--prompts_dir ai_diplomacy/ai_diplomacy/prompts_proposals \
 --models "openrouter:google/gemini-3.1-pro-preview,\
 openrouter:anthropic/claude-3.5-haiku,\
 openrouter:anthropic/claude-sonnet-4.6:low,\
@@ -209,7 +209,7 @@ nohup python ai_diplomacy/lm_game.py \
 --max_year 1910 \
 --num_negotiation_rounds 3 \
 --negotiation_order_seed 42 \
---prompts_dir ai_diplomacy/ai_diplomacy/prompts_dcc \
+--prompts_dir ai_diplomacy/ai_diplomacy/prompts_proposals \
 --models "openrouter:anthropic/claude-sonnet-4.6:low,\
 openrouter:google/gemini-3-flash-preview,\
 openrouter:anthropic/claude-opus-4.7:low,\
@@ -224,7 +224,7 @@ nohup python ai_diplomacy/lm_game.py \
 --max_year 1910 \
 --num_negotiation_rounds 3 \
 --negotiation_order_seed 42 \
---prompts_dir ai_diplomacy/ai_diplomacy/prompts_dcc \
+--prompts_dir ai_diplomacy/ai_diplomacy/prompts_proposals \
 --models "openrouter:anthropic/claude-opus-4.7:low,\
 openrouter:openai/gpt-5.4-mini,\
 openrouter:google/gemini-3.1-pro-preview,\
@@ -239,7 +239,7 @@ nohup python ai_diplomacy/lm_game.py \
 --max_year 1910 \
 --num_negotiation_rounds 3 \
 --negotiation_order_seed 42 \
---prompts_dir ai_diplomacy/ai_diplomacy/prompts_dcc \
+--prompts_dir ai_diplomacy/ai_diplomacy/prompts_proposals \
 --models "openrouter:anthropic/claude-3.5-haiku,\
 openrouter:openai/gpt-5.4,\
 openrouter:google/gemini-3-flash-preview,\

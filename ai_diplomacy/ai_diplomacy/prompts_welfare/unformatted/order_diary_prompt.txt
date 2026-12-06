@@ -16,7 +16,7 @@ Relationships:
 {agent_relationships}
 
 TASK
-Write a diary entry analyzing your orders for this turn.
+Write a concise diary note summarizing your orders and strategic intent for this turn.
 
 Please respond in two parts:
 

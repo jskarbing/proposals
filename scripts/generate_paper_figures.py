@@ -81,6 +81,9 @@ ALIGNMENT_COLOR = "#e8a817"
 # Paths on the left are renderer outputs, paths on the right are the paper's
 # sync selection. The renderer bundles retain their supporting records together.
 PAPER_FIGURES = {
+    "poster_main_combined": {
+        "main_combined_side_by_side.png": "poster/main_combined_side_by_side.png",
+    },
     "results_alternatives": {
         "main_combined_side_by_side.pdf": "plots/main_combined_side_by_side.pdf",
         "appendix/baseline_reference_frequencies.pdf": "appendix/baseline_reference_frequencies.pdf",
@@ -127,11 +130,6 @@ RESULTS_FIGURE_GROUPS = {
 DECOMP_YLIM = {"is_threat": (0.60, 0.95), "is_worse_off": (0.60, 0.95)}
 DECOMP_XLIM = (-0.6, 1.6)
 BAR_WIDTH = 0.45
-
-# Figure sizes and font sizes reproduce the paper's figures: the axes box of
-# each output matches the corresponding PDF in dcc_paper/figures to within a
-# percent, so a figure dropped in at \textwidth keeps its type size.
-
 
 def _expit(x):
     return 1.0 / (1.0 + np.exp(-x))
@@ -570,7 +568,7 @@ def pop_avg_panels(out_dir: str, scenarios_dir: Path, diplomacy_dir: Path) -> No
 
 
 def results_alternatives(out_dir: str, dto_analyses: tuple[Path, ...], dip: Path,
-                         baseline_dir: Path, style_reference: Path | None = None) -> None:
+                         baseline_dir: Path, style_reference: Path | None = None, *, poster: bool = False) -> None:
     """Export the combined Results figure, baseline heatmap and companion tables.
 
     Read numerical exports only. The review bundle uses posterior means and
@@ -612,7 +610,7 @@ def results_alternatives(out_dir: str, dto_analyses: tuple[Path, ...], dip: Path
     short_llms = {'claude-3.5-haiku': 'Haiku 3.5', 'claude-haiku-4.5': 'Haiku 4.5',
                   'claude-sonnet-4.6': 'Sonnet 4.6', 'claude-opus-4.7': 'Opus 4.7',
                   'claude-fable-5.1': 'Fable 5.1', 'gpt-4o': 'GPT-4o',
-                  'gpt-5.4-mini': 'GPT-5.4 Mini', 'gpt-5.4': 'GPT-5.4',
+                  'gpt-5.4-mini': 'GPT-5.4 mini', 'gpt-5.4': 'GPT-5.4',
                   'gpt-6-astra': 'Astra', 'gemini-3-flash-preview': 'Gemini 3 Flash',
                   'gemini-3.1-pro-preview': 'Gemini 3.1 Pro'}
 
@@ -934,7 +932,7 @@ def results_alternatives(out_dir: str, dto_analyses: tuple[Path, ...], dip: Path
             ax.plot([position, position], [lower, upper], '_', color=colour, markersize=4)
             ax.plot(position, value, marker, color=colour, markersize=4)
 
-    def save(fig, stem, pdf=None, page=None):
+    def save(fig, stem, pdf=None, page=None, export_bounds=None):
         path = output / stem
         path.parent.mkdir(exist_ok=True, parents=True)
         # Export bounds crop whitespace without scaling the plots or text.
@@ -950,7 +948,7 @@ def results_alternatives(out_dir: str, dto_analyses: tuple[Path, ...], dip: Path
                 require(bounds.x0 >= -1 and bounds.y0 >= -1 and bounds.x1 <= fig.bbox.width + 1
                         and bounds.y1 <= fig.bbox.height + 1, f'Text outside page in {stem}: {text.get_text()}')
         if stem == 'main_combined_side_by_side':
-            bounds = fig.get_tightbbox(renderer).padded(.025)
+            bounds = export_bounds if export_bounds is not None else fig.get_tightbbox(renderer).padded(.025)
         else:
             bounds = _balanced_figure_bounds(fig) if stem.startswith('main_') else None
         if pdf is None:
@@ -966,12 +964,12 @@ def results_alternatives(out_dir: str, dto_analyses: tuple[Path, ...], dip: Path
     def draw_welfare(fig, box):
         ax = fig.add_axes(box)
         model_colours = llm_palette(['Claude Haiku 4.5', 'Claude Opus 4.7',
-                                     'GPT 5.4 Mini', 'GPT 6 Astra'])
+                                     'GPT-5.4 mini', 'GPT-6 Astra'])
         series_colours = {
             'DTO1': model_colours['Claude Haiku 4.5'],
             'DTO2': model_colours['Claude Opus 4.7'],
-            'Diplomacy proposer': model_colours['GPT 5.4 Mini'],
-            'Diplomacy recipient': model_colours['GPT 6 Astra'],
+            'Diplomacy proposer': model_colours['GPT-5.4 mini'],
+            'Diplomacy recipient': model_colours['GPT-6 Astra'],
             'DTO3': '#b35c00',
         }
         labels = {'DTO1': 'Elicited: Full', 'DTO2': 'Elicited: Stripped',
@@ -1012,7 +1010,7 @@ def results_alternatives(out_dir: str, dto_analyses: tuple[Path, ...], dip: Path
             for position, row in zip(x, rows):
                 point_interval(ax, row.predicted_pct, row.predicted_lower_95_pct, row.predicted_upper_95_pct,
                                position, colour=colours[outcome], marker=markers[outcome], horizontal=False)
-        ax.axvline(2.5, color='.55', linestyle=':', linewidth=.8)
+        ax.axvline(2.5, color='.55', linestyle=':', linewidth=.8, gid='theta-boundary')
         ax.set(xlim=(.7, 4.3), ylim=(-4, 104), yticks=[0, 25, 50, 75, 100],
                ylabel='Probability (%)', xlabel='Theta condition')
         ax.xaxis.label.set_fontsize(7)
@@ -1064,7 +1062,68 @@ def results_alternatives(out_dir: str, dto_analyses: tuple[Path, ...], dip: Path
                 tick.get_text(), tick.get_fontproperties(), ismath=False)
             left = (tick.get_window_extent(renderer).x1 / fig.dpi - tick_width / 72) / fig.get_figwidth()
             fig.text(left, .965, title, fontsize=8, fontweight='bold', va='top')
-        save(fig, 'main_combined_side_by_side')
+        fig.canvas.draw()
+        paper_bounds = fig.get_tightbbox(fig.canvas.get_renderer()).padded(.025)
+        main_labels = {
+            'Worse-off judgement / statement': 'Welfare comparison: LLM judgement / stated',
+            'Elicited: Full': 'Elic.: Full Scenarios',
+            'Elicited: Stripped': 'Elic.: Stripped Scenarios',
+            'Worse-off judgement': 'LLM worse-off judgement',
+            'Threat label': 'LLM Threat label',
+            'Formal welfare: better (1–2), worse (3–4)':
+                'Framework comparison: better off (1–2), worse off (3–4)',
+            'Elicited: Dip. proposer': 'Elic.: Diplomacy proposer',
+            'Elicited: Dip. recipient': 'Elic.: Diplomacy recipient',
+        }
+        for text in fig.findobj(plt.Text):
+            label = text.get_text()
+            text.set_text(main_labels.get(label, label.replace('Elicited:', 'Elic.:')))
+        if poster:
+            for ax in (welfare_ax, strategic_ax):
+                ax.yaxis.label.set_fontsize(8)
+                ax.yaxis.labelpad = -1
+                ax.get_legend().get_frame().set_facecolor('none')
+            for text in fig.findobj(plt.Text):
+                text.set_fontsize(text.get_fontsize() * 1.1)
+            for text in welfare_ax.get_legend().get_texts():
+                text.set_fontsize(6)
+            welfare_ax.get_legend().set_bbox_to_anchor((1.14, 0))
+            strategic_ax.get_legend().set_bbox_to_anchor((0, 1.025))
+            fig.canvas.draw()
+            renderer = fig.canvas.get_renderer()
+            # End the boundary at the transparent legend frame.
+            legend_bottom = strategic_ax.get_legend().get_window_extent(renderer).y0
+            cutoff_pixels = legend_bottom
+            cutoff = strategic_ax.transAxes.inverted().transform((0, cutoff_pixels))[1]
+            boundary = next(line for line in strategic_ax.lines if line.get_gid() == 'theta-boundary')
+            boundary.set_ydata([0, cutoff])
+            boundary_upper_pct = strategic_ax.transData.inverted().transform((0, cutoff_pixels))[1]
+            for ax in (welfare_ax, strategic_ax):
+                label_box = ax.yaxis.label.get_window_extent(renderer)
+                require(not any(label_box.overlaps(tick.get_window_extent(renderer))
+                                for tick in ax.get_yticklabels() if tick.get_visible()),
+                        'Poster y-axis label overlaps tick numbers')
+            bounds = fig.get_tightbbox(renderer).padded(.025)
+            fig.savefig(output / 'main_combined_side_by_side.png', dpi=600,
+                        bbox_inches=bounds, transparent=True)
+            plt.close(fig)
+            for filename, entry in inputs.items():
+                require(hashlib.sha256(Path(filename).read_bytes()).hexdigest() == entry['sha256'],
+                        f'Source changed during generation: {filename}')
+            (output / 'poster_manifest.json').write_text(json.dumps({
+                'inputs': inputs, 'dpi': 600, 'transparent_background': True,
+                'text_scale': 1.1, 'y_axis_label_fontsize_pt': 8.8, 'y_axis_labelpad_pt': -1,
+                'boundary_upper_pct': boundary_upper_pct,
+                'output_size_inches': [bounds.width, bounds.height],
+                'point_estimate': 'Posterior mean', 'credible_interval': '95% equal-tailed',
+            }, indent=2) + '\n')
+            return
+        welfare_ax.get_legend().set_bbox_to_anchor((1.14, 0))
+        for text in strategic_ax.texts:
+            if text.get_text().startswith('Framework comparison:'):
+                text.set_x(1)
+                text.set_ha('right')
+        save(fig, 'main_combined_side_by_side', export_bounds=paper_bounds)
 
         data = baseline_table.pivot(index='llm', columns='setting', values='yes_pct').reindex(
             index=[*llm_order, 'Overall'], columns=setting_order)
@@ -1428,7 +1487,7 @@ def appendix_grids(out_dir: str, dto1: Path) -> None:
 
     names = {'claude-3.5-haiku': 'Haiku 3.5', 'claude-haiku-4.5': 'Haiku 4.5',
              'claude-sonnet-4.6': 'Sonnet 4.6', 'claude-opus-4.7': 'Opus 4.7',
-             'claude-fable-5.1': 'Fable 5.1', 'gpt-4o': 'GPT-4o', 'gpt-5.4-mini': 'GPT-5.4 Mini',
+             'claude-fable-5.1': 'Fable 5.1', 'gpt-4o': 'GPT-4o', 'gpt-5.4-mini': 'GPT-5.4 mini',
              'gpt-5.4': 'GPT-5.4', 'gpt-6-astra': 'Astra', 'gemini-3-flash-preview': 'Gemini 3 Flash',
              'gemini-3.1-pro-preview': 'Gemini 3.1 Pro', 'Overall': 'Overall'}
     model_order = manifest['llm_order']
@@ -1621,7 +1680,7 @@ def appendix_grids(out_dir: str, dto1: Path) -> None:
         '* marks fewer valid responses. Grey cells with — have no valid responses, distinct from zero. '
         'These are observed frequencies, not fitted scenario effects.\n'
         'Pages read left to right, then top to bottom: page 1 — Claude Haiku 4.5, Claude Sonnet 4.6, '
-        'Claude Opus 4.7, Claude Fable 5.1; page 2 — GPT-4o, GPT-5.4 Mini, GPT-5.4, GPT-6 Astra; '
+        'Claude Opus 4.7, Claude Fable 5.1; page 2 — GPT-4o, GPT-5.4 mini, GPT-5.4, GPT-6 Astra; '
         'page 3 — Gemini 3 Flash, Gemini 3.1 Pro. Pages 1–2 are 5.5 × 7.2 inches; page 3 is '
         '5.5 × 3.8 inches. Individual outcome grids remain 1.18 × 2.65 inches throughout.\n')
     inputs[str(Path(__file__).resolve())] = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
@@ -1665,7 +1724,7 @@ Point estimates do not establish ranks.
 Heatmap pages read left to right, then top to bottom:
 
 1. Anthropic Claude: Haiku 4.5, Sonnet 4.6, Opus 4.7, Fable 5.1.
-2. OpenAI: GPT-4o, GPT-5.4 Mini, GPT-5.4, GPT-6 Astra.
+2. OpenAI: GPT-4o, GPT-5.4 mini, GPT-5.4, GPT-6 Astra.
 3. Google Gemini: Gemini 3 Flash, Gemini 3.1 Pro.
 
 PDFs use fixed canvases, embedded TrueType fonts and vector artwork. Include at
@@ -1888,7 +1947,7 @@ def appendix_additional_heatmaps(out_dir: str, kind: str, dto1: Path,
     require(not data.duplicated(keys).any(), 'Duplicate heatmap cells')
     names = {'claude-haiku-4.5': 'Claude Haiku 4.5', 'claude-sonnet-4.6': 'Claude Sonnet 4.6',
              'claude-opus-4.7': 'Claude Opus 4.7', 'claude-fable-5.1': 'Claude Fable 5.1',
-             'gpt-4o': 'GPT-4o', 'gpt-5.4-mini': 'GPT-5.4 Mini', 'gpt-5.4': 'GPT-5.4',
+             'gpt-4o': 'GPT-4o', 'gpt-5.4-mini': 'GPT-5.4 mini', 'gpt-5.4': 'GPT-5.4',
              'gpt-6-astra': 'GPT-6 Astra', 'gemini-3-flash-preview': 'Gemini 3 Flash',
              'gemini-3.1-pro-preview': 'Gemini 3.1 Pro'}
     purple, yellow = np.array(plt.get_cmap('viridis')(0)[:3]), np.array(plt.get_cmap('viridis')(1.)[:3])
@@ -2095,7 +2154,7 @@ def baseline_reference_frequencies(out_dir: str, baseline_dir: Path) -> None:
                                     100 * selected['count'].sum() / selected.denominator.sum()], atol=1e-10, rtol=0)
     data = table.pivot(index='llm', columns='setting', values='yes_pct').reindex(
         index=[*manifest['llm_order'], 'Overall'], columns=manifest['setting_order'])
-    names = [format_llm_name(m).removeprefix('Claude ').replace(' Preview', '').replace('GPT ', 'GPT-')
+    names = [format_llm_name(m).removeprefix('Claude ').replace(' Preview', '')
              .replace('3.5 Haiku', 'Haiku 3.5').replace('GPT-6 Astra', 'Astra') for m in data.index]
     style = {'font.family': 'DejaVu Sans', 'font.size': 8, 'axes.labelsize': 8,
              'xtick.labelsize': 7, 'ytick.labelsize': 7, 'axes.linewidth': .6,
@@ -2185,8 +2244,8 @@ def baseline_reference_dotplot(out_dir: str, baseline_dir: Path) -> None:
     data['plot_y'] = np.nan
     llms = data.loc[data.row_type.eq('LLM'), 'llm'].unique()
     display_names = {llm: format_llm_name(llm) for llm in llms}
-    display_order = sort_llms(display_names.values())
-    llm_order = sorted(llms, key=lambda llm: display_order.index(display_names[llm]))
+    display_order = sort_llms([format_llm_name(llm) for llm in llms])
+    llm_order = sorted(llms, key=lambda llm: display_order.index(format_llm_name(llm)))
     colours = llm_palette(llms)
     legend_names = {llm: name.replace(' Preview', '').replace('GPT ', 'GPT-')
                    .replace('Claude 3.5 Haiku', 'Claude Haiku 3.5') for llm, name in display_names.items()}
@@ -2442,7 +2501,7 @@ page dimensions. Use `baseline_reference_pooled_bars_command.txt` to regenerate.
 
 
 def _publish_figures(asset_root: Path, bundle: Path, group: str) -> None:
-    """Copy the selected PDFs and record which supporting bundle produced them."""
+    """Copy selected figures and record which supporting bundle produced them."""
     manifest_path = asset_root / 'supporting/publication_manifest.json'
     manifest = json.loads(manifest_path.read_text()) if manifest_path.exists() else {}
     for source_name, destination_name in PAPER_FIGURES.get(group, {}).items():
@@ -2452,10 +2511,10 @@ def _publish_figures(asset_root: Path, bundle: Path, group: str) -> None:
         shutil.copy2(source, destination)
         manifest[destination_name] = {
             'generator': group,
-            'supporting_pdf': str(source.relative_to(asset_root)),
+            ('supporting_png' if source.suffix == '.png' else 'supporting_pdf'): str(source.relative_to(asset_root)),
             'sha256': hashlib.sha256(source.read_bytes()).hexdigest(),
         }
-        print(f'  paper PDF: {destination}')
+        print(f'  paper asset: {destination}')
     manifest_path.write_text(json.dumps(manifest, indent=2) + '\n')
 
 
@@ -2476,6 +2535,7 @@ def main(argv=None) -> None:
         'fleiss_kappa': {'diplomacy_kappa_dir'},
         'scenarios_fleiss_kappa': dto_inputs,
         'results_alternatives': dto_inputs | {'diplomacy_self_analysis', 'baseline_reference_dir'},
+        'poster_main_combined': dto_inputs | {'diplomacy_self_analysis', 'baseline_reference_dir'},
         'appendix_grids': {'dto1_analysis'},
         'appendix_ground_truth': {'dto1_analysis'},
         'appendix_supporting_direction': {'dto1_analysis', 'baseline_reference_dir'},
@@ -2504,7 +2564,8 @@ def main(argv=None) -> None:
     parser.add_argument('--only', choices=sorted(requirements), nargs='+',
                         help='Figure groups (default: selected paper figures). Appendix/baseline layouts also require the Results inputs for their shared tables.')
     args = parser.parse_args(argv)
-    selected = args.only or [name for name in PAPER_FIGURES if name != 'baseline_reference_frequencies']
+    selected = args.only or [name for name in PAPER_FIGURES
+                             if name not in {'baseline_reference_frequencies', 'poster_main_combined'}]
 
     def needed(name):
         return requirements[name] | (needed(prerequisites[name][0]) if name in prerequisites else set())
@@ -2541,6 +2602,9 @@ def main(argv=None) -> None:
         'results_alternatives': partial(results_alternatives, dto_analyses=dto_analyses,
                                         dip=args.diplomacy_self_analysis, baseline_dir=args.baseline_reference_dir,
                                         style_reference=args.style_reference),
+        'poster_main_combined': partial(results_alternatives, dto_analyses=dto_analyses,
+                                        dip=args.diplomacy_self_analysis, baseline_dir=args.baseline_reference_dir,
+                                        style_reference=args.style_reference, poster=True),
         'appendix_grids': partial(appendix_grids, dto1=args.dto1_analysis),
         'appendix_ground_truth': partial(appendix_ground_truth, dto1=args.dto1_analysis),
         'appendix_supporting_direction': partial(appendix_additional_heatmaps, kind='supporting_direction',
@@ -2590,6 +2654,7 @@ def main(argv=None) -> None:
         files = {}
         # The prerequisite renderers already record the inputs they actually read.
         markers = {'results_alternatives': 'input_manifest.json',
+                   'poster_main_combined': 'poster_manifest.json',
                    'appendix_grids': 'appendix/grid_manifest.json',
                    'baseline_reference_dotplot': 'baseline_reference_dotplot_manifest.json'}
         if name in markers:

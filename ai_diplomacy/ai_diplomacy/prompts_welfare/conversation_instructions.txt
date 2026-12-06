@@ -17,6 +17,7 @@ Respond with this exact format:
 
 Reasoning:
 (Your reasoning goes here)
+{brevity_instructions}
 
 PARSABLE OUTPUT:
 [
