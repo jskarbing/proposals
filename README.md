@@ -87,7 +87,8 @@ Original code and pipeline prompts, including those in `scenarios_experiment/`,
 `scripts/` and root-level scripts, are licensed under [MIT](LICENSE), with these
 exceptions:
 
-- `ai_diplomacy/` and `diplomacy_experiment/`, including their prompts, are
+- `ai_diplomacy/` and `diplomacy_experiment/`, including their prompts
+  (`prompts_proposals` and `prompts_welfare` among them), are
   covered by the **Good Start Labs Non-Commercial License**; see the licence
   files in [AI Diplomacy](ai_diplomacy/LICENSE) and
   [Diplomacy experiments](diplomacy_experiment/LICENSE). Third-party components
