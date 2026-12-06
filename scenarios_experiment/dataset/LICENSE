@@ -2,8 +2,7 @@ Scripted Scenarios and related datasets
 Copyright (c) 2026 Julia Karbing
 
 The scenario texts, annotations and dataset prompt records in sources/,
-generated/, inspection/, datasets/ and 24_scenarios_and_variations.csv are
-licensed under Creative Commons Attribution 4.0 International (CC BY 4.0).
+generated/ and inspection/ (relative to this file) are licensed under Creative Commons Attribution 4.0 International (CC BY 4.0).
 When sharing or adapting them, credit Julia Karbing and this repository,
 link to the licence, and indicate changes.
 

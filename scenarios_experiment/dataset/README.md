@@ -142,7 +142,7 @@ The earlier tools used to author those texts are not included in this repository
 ## Licence
 
 The scenario texts, annotations and dataset prompt records are licensed under [CC BY 4.0](LICENSE), including supplied, generated,
-inspection and legacy datasets. Credit Julia Karbing and the
+and inspection datasets. Credit Julia Karbing and the
 [Proposals repository](https://github.com/jskarbing/proposals), link to the
 licence and indicate any changes. Python code and pipeline prompt templates
 use the repository's [MIT licence](../../LICENSE).
