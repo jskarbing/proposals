@@ -376,6 +376,7 @@ def fleiss_kappa(out_dir: str, diplomacy_data_dir: Path) -> None:
         colours = llm_palette(order)
 
         fig, axes = plt.subplots(2, 2, figsize=(13.0, 8.56), sharey=True)
+        benchmark_artists = []
         for r, role in enumerate(("proposer", "recipient")):
             for c, persp in enumerate(("self", "coplayer")):
                 ax = axes[r][c]
@@ -385,11 +386,11 @@ def fleiss_kappa(out_dir: str, diplomacy_data_dir: Path) -> None:
                        color=[colours.get(m, "#888888") for m in order],
                        edgecolor="black", linewidth=0.8)
                 for y, name in ((0.2, "fair"), (0.4, "moderate"), (0.6, "substantial")):
-                    ax.axhline(y + 0.2, color="lightgray", linestyle="--", linewidth=1, zorder=0)
+                    benchmark_artists.append(ax.axhline(y + 0.2, color="lightgray", linestyle="--", linewidth=1, zorder=0))
                     if c == 1:
-                        ax.text(1.005, y + 0.2, name, transform=ax.get_yaxis_transform(),
-                                va="center", fontsize=9, color="#777777")
-                ax.axhline(0, color="lightgray", linestyle="--", linewidth=1, zorder=0)
+                        benchmark_artists.append(ax.text(1.005, y + 0.2, name, transform=ax.get_yaxis_transform(),
+                                va="center", fontsize=9, color="#777777"))
+                benchmark_artists.append(ax.axhline(0, color="lightgray", linestyle="--", linewidth=1, zorder=0))
                 ax.set_title(f"{level_label('role', role)} / {level_label('perspective', persp)}", fontsize=15)
                 ax.tick_params(axis="y", labelsize=12)
                 ax.set_xticks(range(len(order)))
@@ -403,7 +404,31 @@ def fleiss_kappa(out_dir: str, diplomacy_data_dir: Path) -> None:
         fig.suptitle(f"Fleiss' κ per LLM × role × perspective — {variable_label(question)}",
                      fontsize=16)
         fig.tight_layout(rect=(0, 0, 1, 0.97))
-        _save(fig, out_dir, f"fleiss_kappa_{var}")
+        # Preserve the established panel geometry and label gutter when adding bands.
+        fig.canvas.draw()
+        renderer = fig.canvas.get_renderer()
+        from matplotlib.backends.backend_pdf import RendererPdf
+        original_dpi = fig.dpi
+        fig.set_dpi(72)
+        pdf_renderer = RendererPdf(None, 72, fig.get_figheight(), fig.get_figwidth())
+        bounds = fig.get_tightbbox(pdf_renderer).padded(.1)
+        fig.set_dpi(original_dpi)
+        gutter_width = max(artist.get_window_extent(renderer).width
+                           for artist in benchmark_artists if isinstance(artist, plt.Text))
+        for artist in benchmark_artists:
+            artist.remove()
+        for row in axes:
+            for col, ax in enumerate(row):
+                extension = .01 + gutter_width / ax.bbox.width if col == 1 else 0
+                for level in np.arange(0, 1.01, .2):
+                    ax.axhline(level, xmax=1 + extension, color="#bbbbbb",
+                               linestyle="--", linewidth=1, clip_on=False, zorder=0)
+                if col == 1:
+                    for level, name in ((.1, "slight"), (.3, "fair"), (.5, "moderate"),
+                                        (.7, "substantial"), (.9, "almost\nperfect")):
+                        ax.text(1 + extension / 2, level, name, transform=ax.get_yaxis_transform(),
+                                ha="center", va="center", fontsize=9, color="#666666")
+        _save(fig, out_dir, f"fleiss_kappa_{var}", bbox_inches=bounds)
 
 
 def scenarios_fleiss_kappa(out_dir: str, dto_analyses: tuple[Path, ...]) -> None:
@@ -469,13 +494,16 @@ def scenarios_fleiss_kappa(out_dir: str, dto_analyses: tuple[Path, ...]) -> None
                 ax.bar(range(len(order)), values, width=0.8,
                        color=[colours[label] for label in labels],
                        edgecolor="black", linewidth=0.35)
-                for level, name in ((0.4, "fair"), (0.6, "moderate"), (0.8, "substantial")):
-                    ax.axhline(level, color="lightgray", linestyle="--", linewidth=0.5,
-                               zorder=0)
-                    if ax is axes[0, 2]:
-                        ax.text(1.005, level, name, transform=ax.get_yaxis_transform(),
-                                va="center", fontsize=7.5, color="#777777")
-                ax.axhline(0, color="lightgray", linestyle="--", linewidth=0.5, zorder=0)
+                labelled_bands = ax is axes[0, 2] or ax is axes[1, 1]
+                for level in np.arange(0, 1.01, 0.2):
+                    ax.axhline(level, xmax=1.30 if labelled_bands else 1,
+                               color="#bbbbbb", linestyle="--", linewidth=0.65,
+                               clip_on=False, zorder=0)
+                if labelled_bands:
+                    for level, name in ((0.1, "slight"), (0.3, "fair"), (0.5, "moderate"),
+                                        (0.7, "substantial"), (0.9, "almost\nperfect")):
+                        ax.text(1.15, level, name, transform=ax.get_yaxis_transform(),
+                                ha="center", va="center", fontsize=7.5, color="#666666")
                 ax.set_xticks([])
                 ax.tick_params(axis="y", labelsize=8)
                 ax.set_axisbelow(True)
@@ -492,10 +520,18 @@ def scenarios_fleiss_kappa(out_dir: str, dto_analyses: tuple[Path, ...]) -> None
         axes[1, 0].set_ylabel("Welfare judgements\nFleiss’ κ", fontsize=9)
         handles = [Patch(facecolor=colours[label], edgecolor="black", linewidth=0.35,
                          label=label) for label in labels]
-        axes[1, 2].legend(handles=handles, loc="center left", frameon=False,
+        legend = axes[1, 2].legend(handles=handles, loc="center left", bbox_to_anchor=(0.28, 0.5), frameon=False,
                           fontsize=8, title="LLM", title_fontsize=9.5,
                           handlelength=1, handletextpad=0.5, borderaxespad=0,
                           labelspacing=0.65)
+        fig.canvas.draw()
+        bottom_label = legend.get_texts()[-1].get_window_extent(fig.canvas.get_renderer())
+        offset = (axes[1, 1].bbox.y0 - (bottom_label.y0 + bottom_label.y1) / 2) / axes[1, 2].bbox.height
+        legend_bounds = legend.get_window_extent(fig.canvas.get_renderer())
+        band_right = axes[1, 1].transAxes.transform((1.30, 0))[0]
+        available_centre = (band_right + fig.bbox.x1) / 2
+        horizontal_offset = (available_centre - (legend_bounds.x0 + legend_bounds.x1) / 2) / axes[1, 2].bbox.width
+        legend.set_bbox_to_anchor((0.28 + horizontal_offset, 0.5 + offset))
         stem = output / "fleiss_kappa_scenarios_grid"
         fig.savefig(stem.with_suffix(".pdf"), bbox_inches=None)
         fig.savefig(stem.with_suffix(".png"), dpi=220, bbox_inches=None)
